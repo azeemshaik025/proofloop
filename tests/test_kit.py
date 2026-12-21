@@ -57,6 +57,7 @@ STEPS = {
     "hidden-crash": {"proof": get("/hidden-crash")},
     "exit": {"proof": get("/exit", "current.res.status == 502")},
     "claim": {"proof": {"exec": CLAIM, "test": "count(fromJSON(current.stdout).statuses, {# == 200}) == 1"}},
+    "no-body": {"proof": {"req": {"/leaky": {"post": {"body": None}}}, "test": "current.res.status == 422"}},
     "outside": {"proof": get("/outside", "current.res.body.ok == false")},
 }
 
@@ -115,6 +116,12 @@ def test_each_validator_catches_its_failure(kit, build, name, validator, message
     result = play(kit, build, name)
     assert any(f["validator"] == validator and message in f["message"] for f in result.failures), result.failures
     assert (Path(result.evidence) / "app.log").exists()
+
+
+def test_a_post_without_a_body_is_sent(kit, build):
+    result = play(kit, build, "no-body")
+    assert [f["validator"] for f in result.failures] == ["side effects"], result.failures
+    assert [(r["method"], r["sent"]) for r in result.traffic()] == [("POST", None)]
 
 
 def test_the_app_cannot_reach_the_internet(kit, build):

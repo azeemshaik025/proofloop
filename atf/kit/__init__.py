@@ -86,8 +86,10 @@ def runbook(scenario: Path, app: dict, url: str, dsn: str, openapi: str | None) 
     steps = json.loads(json.dumps({**prelude, **book["steps"]}))
     for name, step in steps.items():
         for methods in (step.get("req") or {}).values():
-            for request in methods.values():
+            for method, request in methods.items():
                 request["headers"] = {**(request.get("headers") or {}), STEP: name}
+                if request.get("body") is None and method.lower() in ("post", "put", "patch"):
+                    request["body"] = {"text/plain": ""}  # runn wants a media type even for no body
         if "exec" in step:
             step["exec"]["command"] = f"ATF_STEP={name} race"
     http = {"endpoint": url, "skipValidateRequest": True, **({"openapi3": openapi} if openapi else {})}

@@ -20,7 +20,8 @@ Goal: a number for found, truly fixed, falsely reported and wrongly fixed bugs, 
 - Every copy is one commit called "Blog API", so nothing in the repository names the bug.
 - Copies run in a shuffled order with a fixed seed, one full round at a time. If time or money ends early, finished rounds still give a fair score, marked as partial.
 - A grader runs 3 times on fresh databases, because a race can go right by chance.
-- A run that stops because of its setup is continued once. If it stops again, it is reported.
+- A run that stops because of its setup is continued, twice at most. If it still stops, it is reported and not scored.
+- Settings: 1 clean pass per scenario, 1 fixer, 2 resubmissions, at most $1.50 and 45 minutes per run, 2 copies at a time with 3 workers each. The default is 5 clean passes. One pass fits three rounds into a night, but it finds fewer rare bugs and gives false alarms fewer chances to appear.
 
 ## Weaknesses to state with the score
 
