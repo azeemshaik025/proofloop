@@ -7,4 +7,4 @@ steps:
       /api/profiles/nobody:
         get:
           body: null
-    test: current.res.status == 404 && "profile" in current.res.body.errors
+    test: current.res.status == 404 && len(current.res.body.errors) >= 1

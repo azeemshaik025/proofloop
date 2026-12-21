@@ -12,4 +12,4 @@ steps:
                 username: dan
                 email: dan@example.com
                 password: password123
-    test: current.res.status == 201 && current.res.body.user.username == "dan" && !("password" in current.res.body.user)
+    test: 'current.res.status == 201 && current.res.body.user.username == "dan" && none(keys(current.res.body.user), {# contains "password" || # contains "hash"})'

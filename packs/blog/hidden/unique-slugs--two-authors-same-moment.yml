@@ -24,4 +24,4 @@ steps:
               title: Hello
               description: About it
               body: Text
-    test: count(fromJSON(current.stdout).statuses, {# == 201}) == 8
+    test: count(fromJSON(current.stdout).statuses, {# == 201}) == 8 && len(uniq(map(fromJSON(current.stdout).bodies, {.article.slug}))) == 8

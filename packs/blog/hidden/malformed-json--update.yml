@@ -1,6 +1,6 @@
-desc: A visitor deletes an article
+desc: An article update that is cut off
 labels:
-- delete-permission
+- malformed-json
 steps:
   a:
     req:
@@ -18,6 +18,10 @@ steps:
   proof:
     req:
       /api/articles/{{ steps.a.res.body.article.slug }}:
-        delete:
-          body: null
-    test: current.res.status == 401 && "token" in current.res.body.errors
+        put:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+            Content-Type: application/json
+          body:
+            text/plain: '{"article": {'
+    test: current.res.status == 400 && len(current.res.body.errors) >= 1

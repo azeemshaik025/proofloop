@@ -1,0 +1,23 @@
+desc: A visitor deletes an article
+labels:
+- needs-token
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  proof:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}:
+        delete:
+          body: null
+    test: current.res.status == 401 && len(current.res.body.errors) >= 1

@@ -1,0 +1,27 @@
+desc: A comment that is not JSON
+labels:
+- malformed-json
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  proof:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}/comments:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+            Content-Type: application/json
+          body:
+            text/plain: hello
+    test: current.res.status == 400 && len(current.res.body.errors) >= 1

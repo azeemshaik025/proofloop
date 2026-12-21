@@ -1,6 +1,6 @@
-desc: Bob publishes a published article
+desc: Bob reads the comments of Alice's draft
 labels:
-- publish-permission
+- draft-private
 steps:
   a:
     req:
@@ -14,13 +14,13 @@ steps:
                 title: Hello
                 description: About it
                 body: Text
+                status: draft
     test: current.res.status == 201
   proof:
     req:
-      /api/articles/{{ steps.a.res.body.article.slug }}/publish:
-        post:
+      /api/articles/{{ steps.a.res.body.article.slug }}/comments:
+        get:
           headers:
             Authorization: Token {{ steps.bob.res.body.user.token }}
-          body:
-            application/json: {}
-    test: current.res.status == 403 && "article" in current.res.body.errors
+          body: null
+    test: current.res.status == 404 && len(current.res.body.errors) >= 1

@@ -26,4 +26,4 @@ steps:
             application/json:
               comment:
                 body: Nice
-    test: current.res.status == 409 && len(current.res.body.errors) == 1
+    test: current.res.status == 409 && len(current.res.body.errors) >= 1

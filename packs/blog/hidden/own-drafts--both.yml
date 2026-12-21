@@ -1,4 +1,4 @@
-desc: Most recent first
+desc: Every own draft is listed
 labels:
 - own-drafts
 steps:
@@ -32,9 +32,9 @@ steps:
     test: current.res.status == 201
   proof:
     req:
-      /api/articles/drafts?limit=1:
+      /api/articles/drafts:
         get:
           headers:
             Authorization: Token {{ steps.alice.res.body.user.token }}
           body: null
-    test: current.res.status == 200 && map(current.res.body.articles, {.title}) == ["Two"] && current.res.body.articlesCount == 2
+    test: current.res.status == 200 && len(current.res.body.articles) == 2 && "One" in map(current.res.body.articles, {.title}) && "Two" in map(current.res.body.articles, {.title}) && current.res.body.articlesCount == 2

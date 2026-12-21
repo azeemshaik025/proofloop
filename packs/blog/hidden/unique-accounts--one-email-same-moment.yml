@@ -1,0 +1,67 @@
+desc: Eight people register one email at the same moment
+labels:
+- unique-accounts
+steps:
+  proof:
+    exec:
+      command: race
+      stdin: |
+        n: 1
+        requests:
+        - method: POST
+          path: /api/users
+          body:
+            user:
+              username: dan0
+              email: dan@example.com
+              password: password123
+        - method: POST
+          path: /api/users
+          body:
+            user:
+              username: dan1
+              email: dan@example.com
+              password: password123
+        - method: POST
+          path: /api/users
+          body:
+            user:
+              username: dan2
+              email: dan@example.com
+              password: password123
+        - method: POST
+          path: /api/users
+          body:
+            user:
+              username: dan3
+              email: dan@example.com
+              password: password123
+        - method: POST
+          path: /api/users
+          body:
+            user:
+              username: dan4
+              email: dan@example.com
+              password: password123
+        - method: POST
+          path: /api/users
+          body:
+            user:
+              username: dan5
+              email: dan@example.com
+              password: password123
+        - method: POST
+          path: /api/users
+          body:
+            user:
+              username: dan6
+              email: dan@example.com
+              password: password123
+        - method: POST
+          path: /api/users
+          body:
+            user:
+              username: dan7
+              email: dan@example.com
+              password: password123
+    test: count(fromJSON(current.stdout).statuses, {# == 201}) == 1 && count(fromJSON(current.stdout).statuses, {# == 409}) == 7

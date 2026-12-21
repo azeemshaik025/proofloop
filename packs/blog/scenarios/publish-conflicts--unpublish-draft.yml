@@ -1,6 +1,6 @@
-desc: An editor cannot delete an article
+desc: Unpublishing a draft
 labels:
-- delete-permission
+- publish-conflicts
 steps:
   a:
     req:
@@ -14,12 +14,13 @@ steps:
                 title: Hello
                 description: About it
                 body: Text
+                status: draft
     test: current.res.status == 201
   proof:
     req:
-      /api/articles/{{ steps.a.res.body.article.slug }}:
+      /api/articles/{{ steps.a.res.body.article.slug }}/publish:
         delete:
           headers:
-            Authorization: Token {{ steps.erin.res.body.user.token }}
+            Authorization: Token {{ steps.alice.res.body.user.token }}
           body: null
-    test: current.res.status == 403 && "article" in current.res.body.errors
+    test: current.res.status == 409 && len(current.res.body.errors) >= 1

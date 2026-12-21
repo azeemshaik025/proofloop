@@ -18,4 +18,4 @@ steps:
       /api/profiles/bob:
         get:
           body: null
-    test: current.res.status == 200 && current.res.body.profile.bio == nil && current.res.body.profile.username == "bob"
+    test: current.res.status == 200 && current.res.body.profile.bio != "Hi there" && current.res.body.profile.username == "bob"

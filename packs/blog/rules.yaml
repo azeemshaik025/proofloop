@@ -81,7 +81,7 @@ draft-interactions:
   quote: A draft cannot be favorited or commented on. Trying to returns 409.
 list-order:
   source: docs/api.md
-  quote: '`GET /api/articles` and `GET /api/articles/feed` return the most recent articles first, without their bodies.'
+  quote: '`GET /api/articles` and `GET /api/articles/feed` return the most recently created articles first, without their bodies.'
 paging-limits:
   source: docs/api.md
   quote: '`limit` is between 1 and 100 and is 20 by default. `offset` is 0 or more and is 0 by default. Any other value returns 422.'
@@ -108,7 +108,7 @@ favorited-flag:
   quote: '`favorited` says whether the user making the request favorited it. It is `false` without a token.'
 favorite-conflicts:
   source: docs/api.md
-  quote: Favoriting an article twice returns 409, also when both requests arrive at the same moment. Unfavoriting an article that is not favorited returns 409.
+  quote: Favoriting an article twice returns 409, also when both requests arrive at the same moment. Unfavoriting an article that is not favorited returns 409, also when requests arrive at the same moment.
 read-comments:
   source: docs/api.md
   quote: Anyone who can see an article can read its comments, most recent first.
@@ -133,3 +133,6 @@ no-crash:
 editor-role:
   source: docs/api.md
   quote: An editor is a user with the editor role. The role cannot be gained through the API.
+malformed-json:
+  source: docs/api.md
+  quote: '| 400 | The request body is not valid JSON. |'

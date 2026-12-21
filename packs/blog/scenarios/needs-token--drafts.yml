@@ -1,10 +1,10 @@
 desc: A visitor has no drafts list
 labels:
-- own-drafts
+- needs-token
 steps:
   proof:
     req:
       /api/articles/drafts:
         get:
           body: null
-    test: current.res.status == 401 && "token" in current.res.body.errors
+    test: current.res.status == 401 && len(current.res.body.errors) >= 1

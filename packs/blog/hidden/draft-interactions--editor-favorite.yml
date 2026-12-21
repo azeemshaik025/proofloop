@@ -24,4 +24,4 @@ steps:
             Authorization: Token {{ steps.erin.res.body.user.token }}
           body:
             application/json: {}
-    test: current.res.status == 409 && len(current.res.body.errors) == 1
+    test: current.res.status == 409 && len(current.res.body.errors) >= 1

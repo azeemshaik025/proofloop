@@ -1,6 +1,6 @@
-desc: A visitor updates an article
+desc: Updating to a tag of 100 characters works
 labels:
-- edit-permission
+- text-lengths
 steps:
   a:
     req:
@@ -19,8 +19,11 @@ steps:
     req:
       /api/articles/{{ steps.a.res.body.article.slug }}:
         put:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
           body:
             application/json:
               article:
-                body: Mine now
-    test: current.res.status == 401 && "token" in current.res.body.errors
+                tagList:
+                - gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+    test: current.res.status == 200 && len(current.res.body.article.tagList[0]) == 100

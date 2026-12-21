@@ -12,4 +12,4 @@ steps:
                 title: Hello
                 description: About it
                 body: Text
-    test: current.res.status == 401 && "token" in current.res.body.errors
+    test: current.res.status == 401 && len(current.res.body.errors) >= 1

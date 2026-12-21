@@ -15,14 +15,174 @@ steps:
     exec:
       command: race
       stdin: |
-        n: 21
+        n: 1
         requests:
         - method: POST
           path: /api/articles
           token: '{{ steps.alice.res.body.user.token }}'
           body:
             article:
-              title: Hello
+              title: Article 1
+              description: About it
+              body: Text
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Article 2
+              description: About it
+              body: Text
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Article 3
+              description: About it
+              body: Text
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Article 4
+              description: About it
+              body: Text
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Article 5
+              description: About it
+              body: Text
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Article 6
+              description: About it
+              body: Text
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Article 7
+              description: About it
+              body: Text
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Article 8
+              description: About it
+              body: Text
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Article 9
+              description: About it
+              body: Text
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Article 10
+              description: About it
+              body: Text
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Article 11
+              description: About it
+              body: Text
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Article 12
+              description: About it
+              body: Text
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Article 13
+              description: About it
+              body: Text
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Article 14
+              description: About it
+              body: Text
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Article 15
+              description: About it
+              body: Text
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Article 16
+              description: About it
+              body: Text
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Article 17
+              description: About it
+              body: Text
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Article 18
+              description: About it
+              body: Text
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Article 19
+              description: About it
+              body: Text
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Article 20
+              description: About it
+              body: Text
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Article 21
               description: About it
               body: Text
     test: count(fromJSON(current.stdout).statuses, {# == 201}) == 21

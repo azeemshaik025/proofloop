@@ -1,6 +1,6 @@
-desc: Bob updates Alice's draft
+desc: A rejected update changes nothing
 labels:
-- draft-private
+- no-crash
 steps:
   a:
     req:
@@ -14,16 +14,24 @@ steps:
                 title: Hello
                 description: About it
                 body: Text
-                status: draft
     test: current.res.status == 201
-  proof:
+  x:
     req:
       /api/articles/{{ steps.a.res.body.article.slug }}:
         put:
           headers:
-            Authorization: Token {{ steps.bob.res.body.user.token }}
+            Authorization: Token {{ steps.alice.res.body.user.token }}
           body:
             application/json:
               article:
-                body: x
-    test: current.res.status == 404 && "article" in current.res.body.errors
+                body: New
+                tagList:
+                - ok
+                - ''
+    test: current.res.status == 422
+  proof:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}:
+        get:
+          body: null
+    test: current.res.status == 200 && current.res.body.article.body == "Text" && current.res.body.article.tagList == []

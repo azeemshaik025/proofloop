@@ -16,4 +16,4 @@ steps:
                 body: Text
                 tagList:
                 - ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-    test: current.res.status == 422 && len(current.res.body.errors) == 1
+    test: current.res.status == 422 && any(keys(current.res.body.errors), {# startsWith "tagList"})

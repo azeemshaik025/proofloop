@@ -1,0 +1,16 @@
+desc: Alice sends her own username again
+labels:
+- unique-accounts
+steps:
+  proof:
+    req:
+      /api/user:
+        put:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              user:
+                username: alice
+                bio: Hi there
+    test: current.res.status == 200 && current.res.body.user.username == "alice" && current.res.body.user.bio == "Hi there"

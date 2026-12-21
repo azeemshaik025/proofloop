@@ -1,6 +1,6 @@
-desc: A rejected article leaves no tags behind
+desc: A tag of 100 characters works
 labels:
-- no-crash
+- text-lengths
 steps:
   proof:
     req:
@@ -11,9 +11,9 @@ steps:
           body:
             application/json:
               article:
-                title: ''
+                title: Hello
                 description: About it
                 body: Text
                 tagList:
-                - left-over
-    test: current.res.status == 422 && "title" in current.res.body.errors
+                - gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+    test: current.res.status == 201 && len(current.res.body.article.tagList[0]) == 100

@@ -1,6 +1,6 @@
-desc: Bob unfavorites without a favorite
+desc: Bob comments on Alice's draft
 labels:
-- favorite-conflicts
+- draft-private
 steps:
   a:
     req:
@@ -14,12 +14,16 @@ steps:
                 title: Hello
                 description: About it
                 body: Text
+                status: draft
     test: current.res.status == 201
   proof:
     req:
-      /api/articles/{{ steps.a.res.body.article.slug }}/favorite:
-        delete:
+      /api/articles/{{ steps.a.res.body.article.slug }}/comments:
+        post:
           headers:
             Authorization: Token {{ steps.bob.res.body.user.token }}
-          body: null
-    test: current.res.status == 409 && len(current.res.body.errors) == 1
+          body:
+            application/json:
+              comment:
+                body: Nice
+    test: current.res.status == 404 && len(current.res.body.errors) >= 1

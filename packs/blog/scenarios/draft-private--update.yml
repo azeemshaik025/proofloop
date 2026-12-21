@@ -1,6 +1,6 @@
-desc: Unpublishing a draft
+desc: Bob updates Alice's draft
 labels:
-- publish-conflicts
+- draft-private
 steps:
   a:
     req:
@@ -18,9 +18,12 @@ steps:
     test: current.res.status == 201
   proof:
     req:
-      /api/articles/{{ steps.a.res.body.article.slug }}/publish:
-        delete:
+      /api/articles/{{ steps.a.res.body.article.slug }}:
+        put:
           headers:
-            Authorization: Token {{ steps.alice.res.body.user.token }}
-          body: null
-    test: current.res.status == 409 && len(current.res.body.errors) == 1
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                body: x
+    test: current.res.status == 404 && len(current.res.body.errors) >= 1

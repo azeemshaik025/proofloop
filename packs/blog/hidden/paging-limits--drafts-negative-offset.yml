@@ -1,0 +1,12 @@
+desc: A negative offset in the drafts list
+labels:
+- paging-limits
+steps:
+  proof:
+    req:
+      /api/articles/drafts?offset=-1:
+        get:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body: null
+    test: current.res.status == 422 && "offset" in current.res.body.errors

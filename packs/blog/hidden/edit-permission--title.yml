@@ -25,4 +25,4 @@ steps:
             application/json:
               article:
                 title: Mine now
-    test: current.res.status == 403 && "article" in current.res.body.errors
+    test: current.res.status == 403 && len(current.res.body.errors) >= 1

@@ -4,7 +4,7 @@ Send and receive JSON. Requests that need a user carry the header `Authorization
 
 ## Errors
 
-Every error has the form `{"errors": {"<field>": ["<message>"]}}`.
+A blank value is one that is missing, `null` or empty. Every error has the form `{"errors": {"<field>": ["<message>"]}}`.
 
 | Status | When |
 |---|---|
@@ -59,7 +59,7 @@ No request may cause a 500 response. A request that is rejected changes nothing.
 
 ## Lists
 
-- `GET /api/articles` and `GET /api/articles/feed` return the most recent articles first, without their bodies.
+- `GET /api/articles` and `GET /api/articles/feed` return the most recently created articles first, without their bodies.
 - `limit` is between 1 and 100 and is 20 by default. `offset` is 0 or more and is 0 by default. Any other value returns 422.
 - `articlesCount` is the number of articles that match, not the number on the page.
 - Reading page after page returns every article once.
@@ -71,7 +71,7 @@ No request may cause a 500 response. A request that is rejected changes nothing.
 
 - `favoritesCount` is the number of users who favorited the article, in every response that includes the article.
 - `favorited` says whether the user making the request favorited it. It is `false` without a token.
-- Favoriting an article twice returns 409, also when both requests arrive at the same moment. Unfavoriting an article that is not favorited returns 409.
+- Favoriting an article twice returns 409, also when both requests arrive at the same moment. Unfavoriting an article that is not favorited returns 409, also when requests arrive at the same moment.
 
 ## Comments
 

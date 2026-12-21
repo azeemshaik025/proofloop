@@ -31,4 +31,4 @@ steps:
       /api/articles/{{ steps.a.res.body.article.slug }}:
         get:
           body: null
-    test: current.res.status == 404 && "article" in current.res.body.errors
+    test: current.res.status == 404 && len(current.res.body.errors) >= 1

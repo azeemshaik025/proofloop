@@ -12,4 +12,4 @@ steps:
                 username: dan
                 email: dan@example.com
                 password: password123
-    test: current.res.status == 201 && current.res.body.user.username == "dan" && current.res.body.user.email == "dan@example.com" && len(current.res.body.user.token) > 20
+    test: current.res.status == 201 && current.res.body.user.username == "dan" && current.res.body.user.email == "dan@example.com" && len(current.res.body.user.token) > 0

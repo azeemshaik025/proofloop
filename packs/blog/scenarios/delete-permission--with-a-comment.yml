@@ -1,6 +1,6 @@
-desc: A visitor deletes a comment
+desc: Alice deletes an article that has a comment
 labels:
-- delete-comment
+- delete-permission
 steps:
   a:
     req:
@@ -26,9 +26,17 @@ steps:
               comment:
                 body: Nice
     test: current.res.status == 201
+  b:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}:
+        delete:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body: null
+    test: current.res.status == 204
   proof:
     req:
-      /api/articles/{{ steps.a.res.body.article.slug }}/comments/{{ steps.k.res.body.comment.id }}:
-        delete:
+      /api/articles/{{ steps.a.res.body.article.slug }}:
+        get:
           body: null
-    test: current.res.status == 401 && "token" in current.res.body.errors
+    test: current.res.status == 404 && len(current.res.body.errors) >= 1

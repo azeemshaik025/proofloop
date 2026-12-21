@@ -1,0 +1,24 @@
+desc: A rejected account update changes nothing
+labels:
+- no-crash
+steps:
+  x:
+    req:
+      /api/user:
+        put:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json:
+              user:
+                username: bobby
+                email: alice@example.com
+    test: current.res.status == 409
+  proof:
+    req:
+      /api/user:
+        get:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body: null
+    test: current.res.status == 200 && current.res.body.user.username == "bob" && current.res.body.user.email == "bob@example.com"
