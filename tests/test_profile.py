@@ -82,6 +82,13 @@ def test_problems_go_back_until_they_are_gone_and_a_failure_is_questioned_once(s
     assert "right--two" in agent.prompts[3] and "right--one" not in agent.prompts[3]
 
 
+def test_failures_that_did_not_fit_are_shown_next_time(source, tmp_path, monkeypatch):
+    agent, broken = Profiler(RULE, RULE, RULE), {f"right--{n}": "404" for n in range(50)}
+    drafted(source, tmp_path, monkeypatch, agent, [("", broken)] * 3)
+    assert "right--39" in agent.prompts[1] and "right--40" not in agent.prompts[1]
+    assert "right--40" in agent.prompts[2] and "right--39" not in agent.prompts[2]
+
+
 def test_stops_after_five_corrections(source, tmp_path, monkeypatch):
     agent = Profiler(*[RULE] * 9)
     ready, answers = drafted(source, tmp_path, monkeypatch, agent, [("Still wrong.", {})] * 9)

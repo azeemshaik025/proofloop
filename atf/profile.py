@@ -219,8 +219,9 @@ def draft(
         except PackError as exc:
             must, broken = f"The pack is not valid. {exc}", {}
         # Asked once. A failure that the agent then keeps is a bug, or a question for the person who approves.
-        doubts = [f"{name}\n{shown}" for name, shown in broken.items() if name not in questioned]
-        questioned |= broken.keys()
+        new = [name for name in broken if name not in questioned]
+        doubts = [f"{name}\n{broken[name]}" for name in new]
+        questioned |= set(new[:SHOWN])
         parts = [must] if must else []
         parts += listed(
             "The app does not do what these scenarios expect. Read each quote again. If the scenario expects something "
