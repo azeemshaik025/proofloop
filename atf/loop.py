@@ -1,0 +1,194 @@
+"""Decides what happens next, from saved state alone. Knows nothing about HTTP, Docker or databases."""
+
+import json
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+from pathlib import Path
+
+from atf.labels import passes_needed
+from atf.store import Store
+
+RERUNS = 4
+ESTIMATE_RUNS = 20
+
+
+@dataclass(frozen=True)
+class Settings:
+    workers: int = 5
+    passes: int = 5
+    max_usd: float = 50
+    max_hours: float = 8
+    fixers: int = 1
+    turns: int = 40
+    fixer_usd: float = 3
+    resubmissions: int = 2
+
+
+class StopRun(Exception):
+    """The setup is broken, so no result can be trusted."""
+
+
+class Loop:
+    """`kit` has build(src, version) and run(scenario, build). `fix(loop, bug)` does one step of fixing a bug."""
+
+    def __init__(self, store: Store, run_id: str, kit, repo, scenarios: list, work: Path, fix=None) -> None:
+        self.store, self.run_id, self.kit, self.repo, self.work = store, run_id, kit, repo, Path(work)
+        self.scenarios = {s.id: s for s in scenarios}
+        self.fix: Callable[[Loop, dict], None] | None = fix
+        self.settings = Settings(**json.loads(self.info["settings"]))
+        self.builds: dict[str, object] = {}
+
+    @property
+    def info(self):
+        return self.store.row("select * from runs where id = ?", self.run_id)
+
+    @property
+    def head(self) -> str:
+        return self.info["head"]
+
+    def run(self) -> str:
+        while not self.info["finished"]:
+            self.step()
+        return self.info["outcome"]
+
+    def step(self) -> None:
+        """One unit of work. Whatever a crash interrupts is chosen again by the next call."""
+        try:
+            if limit := self.limit_reached():
+                self.finish(limit)
+            elif bug := self.store.row("select * from bugs where run_id = ? and state = 'open'", self.run_id):
+                self.work_on(bug)
+            elif failure := self.unexplained_failure():
+                rule = self.scenarios[failure["scenario"]].rule
+                self.store.add(
+                    "bugs", run_id=self.run_id, head=self.head, scenario=failure["scenario"], rule=rule,
+                    result_id=failure["id"],
+                )  # fmt: skip
+            elif picks := self.picks():
+                self.measure(self.head, picks, "clean", stop_on_failure=True)
+            else:
+                self.finish("settled")
+        except StopRun as exc:
+            self.finish(f"stopped: {exc}")
+
+    def finish(self, outcome: str) -> None:
+        self.store.update("runs", self.run_id, finished=time.time(), outcome=outcome)
+
+    def limit_reached(self) -> str | None:
+        if time.time() - self.info["started"] > self.settings.max_hours * 3600:
+            return "time limit"
+        if self.store.spent(self.run_id) >= self.settings.max_usd:
+            return "money limit"
+        return None
+
+    def parked(self) -> set[str]:
+        rows = self.store.rows("select scenario from bugs where run_id = ? and state = 'parked'", self.run_id)
+        return {r["scenario"] for r in rows}
+
+    def unexplained_failure(self):
+        """A failed clean run on the current commit that has no bug yet."""
+        rows = self.store.rows(
+            "select * from results where run_id = ? and head = ? and purpose = 'clean' and not passed order by id",
+            self.run_id, self.head,
+        )  # fmt: skip
+        parked = self.parked()
+        return next((r for r in rows if r["scenario"] not in parked), None)
+
+    def picks(self) -> list[str]:
+        """The next scenarios to run: fewest clean passes first, then failed before, then least recent, then id."""
+        rows = self.store.rows(
+            "select scenario, sum(passed and head = ?) as passes, max(not passed) as failed, max(id) as latest "
+            "from results where run_id = ? and purpose in ('clean', 'confirm', 'estimate', 'others') group by scenario",
+            self.head, self.run_id,
+        )  # fmt: skip
+        seen = {r["scenario"]: r for r in rows}
+        parked = self.parked()
+        order = []
+        for name in self.scenarios:
+            if name in parked:
+                continue
+            row = seen.get(name)
+            passes, failed, latest = (row["passes"], row["failed"], row["latest"]) if row else (0, 0, 0)
+            for count in range(passes, self.settings.passes):
+                order.append((count, -failed, latest if count == passes else float("inf"), name))
+        return [name for *_, name in sorted(order)[: self.settings.workers * 4]]
+
+    def build(self, head: str):
+        """The build of a commit that is known to start."""
+        if head not in self.builds:
+            src = self.source(head)
+            self.builds[head] = self.trusted(lambda: self.kit.build(src, head[:12]))
+        return self.builds[head]
+
+    def source(self, head: str) -> Path:
+        src = self.work / "src" / head[:12]
+        return src if src.exists() else self.repo.export(head, src)
+
+    def trusted(self, call: Callable):
+        """Anything that breaks here is the setup, not a bug. Try twice, then stop."""
+        for last in (False, True):
+            try:
+                return call()
+            except Exception as exc:
+                if last:
+                    raise StopRun(f"{type(exc).__name__}: {exc}") from exc
+
+    def measure(
+        self, head: str, names: list[str], purpose: str, stop_on_failure: bool = False, build=None, **links
+    ) -> list[bool]:
+        """Run scenarios side by side. Each result is saved as soon as it exists."""
+        known = build is None
+        build = build or self.build(head)
+
+        def once(name: str):
+            call = lambda: self.kit.run(self.scenarios[name], build)  # noqa: E731
+            return name, self.trusted(call) if known else call()
+
+        passed = []
+        with ThreadPoolExecutor(self.settings.workers) as pool:
+            jobs = [pool.submit(once, name) for name in names]
+            try:
+                for job in as_completed(jobs):
+                    if job.cancelled():
+                        continue
+                    name, result = job.result()
+                    self.store.add(
+                        "results", run_id=self.run_id, head=head, scenario=name, purpose=purpose,
+                        passed=result.passed, failures=result.failures, seconds=result.seconds,
+                        evidence=result.evidence, **links,
+                    )  # fmt: skip
+                    passed.append(result.passed)
+                    if stop_on_failure and not result.passed:
+                        pool.shutdown(wait=False, cancel_futures=True)
+            finally:
+                pool.shutdown(wait=True, cancel_futures=True)
+        return passed
+
+    def outcomes(self, bug, purpose: str) -> list[bool]:
+        rows = self.store.rows("select passed from results where bug_id = ? and purpose = ?", bug["id"], purpose)
+        return [bool(r["passed"]) for r in rows]
+
+    def work_on(self, bug) -> None:
+        if bug["label"]:
+            if self.fix:
+                self.fix(self, bug)
+            else:
+                self.park(bug, "no fixer is configured")
+            return
+        reruns = self.outcomes(bug, "confirm")
+        if missing := RERUNS - len(reruns):
+            self.measure(bug["head"], [bug["scenario"]] * missing, "confirm", bug_id=bug["id"])
+        elif not any(reruns):
+            self.store.update("bugs", bug["id"], label="always", failure_rate=1.0, passes=passes_needed(1))
+        else:
+            estimate = self.outcomes(bug, "estimate")
+            if missing := ESTIMATE_RUNS - len(estimate):
+                self.measure(bug["head"], [bug["scenario"]] * missing, "estimate", bug_id=bug["id"])
+                return
+            rate = estimate.count(False) / len(estimate)
+            self.store.update("bugs", bug["id"], label="sometimes", failure_rate=rate, passes=passes_needed(rate))
+
+    def park(self, bug, reason: str) -> None:
+        self.store.update("bugs", bug["id"], state="parked", reason=reason)

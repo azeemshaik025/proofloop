@@ -1,6 +1,6 @@
 # Autonomous testing framework: design
 
-Date: 2026-12-22. Status: waiting for review.
+Date: 2026-12-22. Status: approved.
 
 This is a fresh build. It replaces the plan in `README.md` to extract a framework from existing code.
 

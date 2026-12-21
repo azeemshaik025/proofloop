@@ -1,0 +1,339 @@
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from http.client import HTTPConnection, HTTPException
+from pathlib import Path
+
+import psycopg
+import yaml
+
+from atf.kit.proxy import STEP, Proxy
+from atf.pack import Pack, Scenario
+
+POSTGRES = "postgres:17-alpine"
+PYTHON = "python:3.13-slim"
+TOOLS = Path(__file__).parents[2] / ".cache/bin"
+START_SECONDS = 60
+SCENARIO_SECONDS = 60
+CRASH_PATTERNS = ["Traceback (most recent call last)", "Internal Server Error"]
+CONTAINED = [
+    "--memory",
+    "512m",
+    "--pids-limit",
+    "256",
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges",
+]
+
+
+class SetupError(Exception):
+    """Docker, PostgreSQL or runn is not working. Says nothing about the app."""
+
+
+class AppWontStart(Exception):
+    def __init__(self, stage: str, log: str) -> None:
+        self.stage, self.log = stage, log
+        super().__init__(f"{stage} failed: {log.strip()[-2000:]}")
+
+
+@dataclass(frozen=True)
+class Build:
+    image: str
+    template: str
+
+
+@dataclass
+class Result:
+    failures: list[dict] = field(default_factory=list)
+    seconds: float = 0
+    evidence: str = ""
+
+    @property
+    def passed(self) -> bool:
+        return not self.failures
+
+    def traffic(self) -> list[dict]:
+        return json.loads((Path(self.evidence) / "traffic.json").read_text())
+
+
+def docker(*args: str, check: bool = True, timeout: float = 600) -> subprocess.CompletedProcess:
+    try:
+        done = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SetupError(f"docker {args[0]}: {exc}") from None
+    if check and done.returncode:
+        raise SetupError(f"docker {args[0]}: {done.stderr.strip()[-1000:]}")
+    return done
+
+
+def runbook(scenario: Path, app: dict, url: str, dsn: str, openapi: str | None) -> dict:
+    """The scenario with its runners, the login steps it uses, and step names in the request headers."""
+    text = scenario.read_text()
+    book = yaml.safe_load(text)
+    prelude = {k: v for k, v in (app.get("prelude") or {}).items() if re.search(rf"\b{re.escape(k)}\b", text)}
+    steps = json.loads(json.dumps({**prelude, **book["steps"]}))
+    for name, step in steps.items():
+        for methods in (step.get("req") or {}).values():
+            for request in methods.values():
+                request["headers"] = {**(request.get("headers") or {}), STEP: name}
+        if "exec" in step:
+            step["exec"]["command"] = f"ATF_STEP={name} race"
+    http = {"endpoint": url, "skipValidateRequest": True, **({"openapi3": openapi} if openapi else {})}
+    return {
+        "desc": book["desc"],
+        "runners": {"req": http, "db": dsn},
+        **({"vars": book["vars"]} if "vars" in book else {}),
+        "steps": steps,
+    }
+
+
+class Kit:
+    def __init__(self, pack: Pack, run_id: str, out: Path, runn: str = "runn") -> None:
+        self.pack, self.app, self.out = pack, pack.app, Path(out).resolve()
+        self.name = f"atf-{run_id}"
+        self.password = secrets.token_hex(12)
+        found = shutil.which(runn, path=f"{os.environ['PATH']}{os.pathsep}{TOOLS}")
+        if not found:
+            raise SetupError(f"{runn} is not installed")
+        self.runn = str(Path(found).resolve())
+        self.lock = threading.Lock()
+        self.close()
+        docker("network", "create", "--internal", "--label", f"atf={self.name}", self.name)
+        self.db_port = self._service(
+            "db", 5432, "--tmpfs", "/var/lib/postgresql/data", "-e", f"POSTGRES_PASSWORD={self.password}", POSTGRES,
+            *(x for s in ("fsync=off", "synchronous_commit=off", "full_page_writes=off", "max_connections=300")
+              for x in ("-c", s)),
+        )  # fmt: skip
+        gateway = (Path(__file__).parent / "gateway.py").read_text()
+        self.gate_port = self._service("gate", 8888, PYTHON, "python", "-c", gateway, self.name)
+        self._wait_for_database()
+        self.sql(f"create role app login password '{self.password}'")
+        self.bin = self.out / "bin"
+        self.bin.mkdir(parents=True, exist_ok=True)
+        helper = self.bin / "race"
+        helper.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m atf.kit.race\n')
+        helper.chmod(0o755)
+
+    def _service(self, name: str, port: int, *args: str) -> int:
+        full = f"{self.name}-{name}"
+        docker("run", "-d", "--name", full, "--label", f"atf={self.name}", "-p", f"127.0.0.1::{port}", *args)
+        docker("network", "connect", self.name, full)
+        return int(docker("port", full, str(port)).stdout.split()[0].rsplit(":", 1)[1])
+
+    def _wait_for_database(self) -> None:
+        for _ in range(300):
+            try:
+                # The image starts a temporary server first. Only the real one listens on TCP.
+                self.sql("select 1")
+                return
+            except SetupError:
+                time.sleep(0.1)
+        raise SetupError("PostgreSQL did not start")
+
+    def dsn(self, database: str, user: str = "app") -> str:
+        return f"postgresql://{user}:{self.password}@127.0.0.1:{self.db_port}/{database}"
+
+    def sql(self, statement: str) -> None:
+        try:
+            with psycopg.connect(self.dsn("postgres", "postgres"), autocommit=True, connect_timeout=10) as db:
+                db.execute(statement)
+        except psycopg.Error as exc:
+            raise SetupError(f"PostgreSQL: {exc}") from None
+
+    def close(self) -> None:
+        label = f"label=atf={self.name}"
+        if ids := docker("ps", "-aq", "--filter", label).stdout.split():
+            docker("rm", "-f", "-v", *ids)
+        if ids := docker("network", "ls", "-q", "--filter", label).stdout.split():
+            docker("network", "rm", *ids)
+        if ids := docker("images", "-q", "--filter", label).stdout.split():
+            docker("rmi", "-f", *set(ids), check=False)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def _env(self, database: str) -> list[str]:
+        url = f"postgresql://app:{self.password}@{self.name}-db:5432/{database}"
+        return [x for k, v in self.app["env"].items() for x in ("-e", f"{k}={str(v).replace('{db_url}', url)}")]
+
+    def _start(self, name: str, build: Build, database: str, *extra: str) -> list[str]:
+        labels = ["--name", name, "--label", f"atf={self.name}", "--network", self.name]
+        return ["run", *extra, *labels, *CONTAINED, *self._env(database), build.image]
+
+    def build(self, src: Path, version: str) -> Build:
+        build = Build(f"{self.name}:{version}", f"tpl_{version}")
+        done = docker("build", "-q", "--label", f"atf={self.name}", "-t", build.image, str(src), check=False)
+        if done.returncode:
+            raise AppWontStart("build", done.stderr)
+        self.sql(f'drop database if exists "{build.template}" with (force)')
+        self.sql(f'create database "{build.template}" owner app')
+        for stage in ("migrate", "seed"):
+            if command := self.app.get(stage):
+                name = f"{self.name}-{stage}-{secrets.token_hex(4)}"
+                done = docker(*self._start(name, build, build.template, "--rm"), "sh", "-c", command, check=False)
+                if done.returncode:
+                    self.check_setup()
+                    raise AppWontStart(stage, done.stdout + done.stderr)
+        return build
+
+    def check_setup(self) -> None:
+        self.sql("select 1")
+        for name in ("db", "gate"):
+            if docker("inspect", "-f", "{{.State.Running}}", f"{self.name}-{name}").stdout.strip() != "true":
+                raise SetupError(f"the {name} container stopped")
+
+    def connect(self, app: str, timeout: float = 30) -> HTTPConnection:
+        conn = HTTPConnection("127.0.0.1", self.gate_port, timeout=timeout)
+        conn.set_tunnel(app, self.app["port"])
+        return conn
+
+    def _wait_until_healthy(self, app: str) -> None:
+        deadline = time.monotonic() + START_SECONDS
+        while time.monotonic() < deadline:
+            conn = self.connect(app, timeout=5)
+            try:
+                conn.request("GET", self.app["health"])
+                if conn.getresponse().status < 500:
+                    return
+            except (OSError, HTTPException):
+                pass
+            finally:
+                conn.close()
+            if docker("inspect", "-f", "{{.State.Running}}", app, check=False).stdout.strip() != "true":
+                break
+            time.sleep(0.05)
+        self.check_setup()
+        logs = docker("logs", app, check=False)
+        raise AppWontStart("start", logs.stdout + logs.stderr or "no answer to the health check")
+
+    def run(self, scenario: Scenario, build: Build, tamper: tuple[str, str] | None = None) -> Result:
+        """One scenario on a fresh database and a fresh app process."""
+        started = time.monotonic()
+        with self._fresh(build) as (database, app):
+            out = self.out / f"{scenario.id}-{app[-8:]}"
+            out.mkdir(parents=True)
+            result = self._play(scenario, database, app, out, tamper)
+        result.seconds, result.evidence = round(time.monotonic() - started, 2), str(out)
+        return result
+
+    def snapshot(self, build: Build) -> dict[str, str]:
+        """Table hashes of a fresh database after the app has started on it."""
+        with self._fresh(build) as (database, _), psycopg.connect(self.dsn(database)) as db:
+            return dict(db.execute(self._hash_query(db)).fetchall())
+
+    @contextmanager
+    def _fresh(self, build: Build):
+        key = secrets.token_hex(4)
+        database, app = f"run_{key}", f"{self.name}-app-{key}"
+        self.sql(f'create database "{database}" template "{build.template}" owner app')
+        try:
+            docker(*self._start(app, build, database, "-d"))
+            self._wait_until_healthy(app)
+            yield database, app
+        finally:
+            docker("rm", "-f", "-v", app, check=False)
+            try:
+                self.sql(f'drop database if exists "{database}" with (force)')
+            except SetupError:
+                pass  # the next check_setup reports it
+
+    def _play(self, scenario: Scenario, database: str, app: str, out: Path, tamper) -> Result:
+        openapi = None if tamper else "openapi.yml"
+        with psycopg.connect(self.dsn(database), autocommit=True) as db:
+            lock = threading.Lock()
+            hashes = self._hash_query(db)
+
+            def fingerprint() -> dict[str, str]:
+                try:
+                    with lock:
+                        return dict(db.execute(hashes).fetchall())
+                except psycopg.Error:
+                    return {}  # check_setup reports a dead database
+
+            with Proxy(lambda: self.connect(app), fingerprint, tamper) as proxy:
+                book = runbook(scenario.path, self.app, proxy.url, self.dsn(database) + "?sslmode=disable", openapi)
+                # JSON, because runn's YAML reader does not know every escape that PyYAML writes
+                (out / "book.yml").write_text(json.dumps(book, ensure_ascii=False))
+                if openapi:
+                    shutil.copy(self.pack.dir / self.app["openapi"], out / openapi)
+                failures = self._runn(out, proxy.url)
+            logs = docker("logs", "--tail", "400", app, check=False)
+            log = logs.stdout + logs.stderr
+            if not tamper:
+                failures += self._crashes(proxy.records, log, app)
+                failures += [
+                    {"validator": "side effects", "message": f"{r['method']} {r['path']} was rejected with "
+                     f"{r['status']} but changed {', '.join(r['changed'])}"}
+                    for r in proxy.records if r["changed"]
+                ]  # fmt: skip
+            if failures:
+                self.check_setup()
+                (out / "app.log").write_text(log)
+                (out / "tables.json").write_text(json.dumps(self._tables(db), indent=1, default=str))
+                (out / "failures.json").write_text(json.dumps(failures, indent=1))
+            (out / "traffic.json").write_text(json.dumps(proxy.records, indent=1))
+        for name in ("book.yml", "openapi.yml"):
+            (out / name).unlink(missing_ok=True)
+        return Result(failures)
+
+    def _runn(self, out: Path, url: str) -> list[dict]:
+        env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "ATF_URL": url}
+        try:
+            done = subprocess.run(
+                [self.runn, "run", "book.yml", "--format", "json", "--scopes", "run:exec"],
+                cwd=out, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SCENARIO_SECONDS,
+            )  # fmt: skip
+        except subprocess.TimeoutExpired:
+            return [{"validator": "scenario", "message": f"no result after {SCENARIO_SECONDS} seconds"}]
+        except OSError as exc:
+            raise SetupError(f"runn: {exc}") from None
+        if done.returncode == 0:
+            return []
+        try:
+            steps = [s for r in json.loads(done.stdout)["results"] for s in r.get("steps") or []]
+        except (ValueError, KeyError):
+            raise SetupError(f"runn: {(done.stderr or done.stdout).strip()[-1000:]}") from None
+        failed = [(s["key"], s["error"]["message"]) for s in steps if s.get("error")]
+        if not failed:
+            raise SetupError(f"runn failed without naming a step: {done.stdout[-1000:]}")
+        return [
+            {
+                "validator": "api spec" if "openapi3 validation error" in message else "scenario",
+                "step": step,
+                "message": message.split("-----START HTTP REQUEST-----")[0].strip()[:4000],
+            }
+            for step, message in failed
+        ]
+
+    def _crashes(self, records: list[dict], log: str, app: str) -> list[dict]:
+        found = [f"{r['method']} {r['path']} returned {r['status']}" for r in records if r["status"] >= 500]
+        found += [f"the log has `{p}`" for p in self.app.get("crash_patterns", CRASH_PATTERNS) if p in log]
+        if docker("inspect", "-f", "{{.State.Running}}", app, check=False).stdout.strip() != "true":
+            found.append("the app process exited")
+        return [{"validator": "crash", "message": m} for m in found]
+
+    def _hash_query(self, db: psycopg.Connection) -> str:
+        skip = set(self.app.get("ignore_tables") or [])
+        names = [t for (t,) in db.execute("select tablename from pg_tables where schemaname = 'public' order by 1")]
+        return " union all ".join(
+            f"select '{t}', md5(coalesce(string_agg(x::text, chr(10) order by x::text), '')) from \"{t}\" x"
+            for t in names if t not in skip
+        )  # fmt: skip
+
+    def _tables(self, db: psycopg.Connection) -> dict[str, list]:
+        names = [t for (t,) in db.execute("select tablename from pg_tables where schemaname = 'public' order by 1")]
+        rows = {t: db.execute(f'select to_jsonb(x) from "{t}" x limit 50').fetchall() for t in names}
+        return {t: [r[0] for r in found] for t, found in rows.items() if found}

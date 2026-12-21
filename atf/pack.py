@@ -1,0 +1,140 @@
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+MIN_HIDDEN = 2
+FILE_KEYS = {"desc", "labels", "vars", "steps"}
+STEP_KEYS = {"desc", "req", "db", "exec", "test", "bind"}
+
+
+class PackError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Scenario:
+    id: str
+    rule: str
+    path: Path
+    hidden: bool
+
+    @property
+    def desc(self) -> str:
+        return yaml.safe_load(self.path.read_text())["desc"]
+
+
+def read_yaml(path: Path) -> dict:
+    try:
+        data = yaml.safe_load(path.read_text())
+    except (OSError, yaml.YAMLError) as exc:
+        raise PackError(f"{path.name}: {exc}") from None
+    if not isinstance(data, dict):
+        raise PackError(f"{path.name}: expected a mapping")
+    return data
+
+
+def squash(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def file_problems(path: Path, rules: dict) -> list[str]:
+    try:
+        data = read_yaml(path)
+    except PackError as exc:
+        return [str(exc)]
+    found = [f"unknown key `{k}`" for k in data.keys() - FILE_KEYS]
+    if not isinstance(data.get("desc"), str):
+        found.append("needs a `desc`")
+    labels = data.get("labels")
+    if not (isinstance(labels, list) and len(labels) == 1 and labels[0] in rules):
+        found.append("`labels` must hold the id of one rule")
+    steps = data.get("steps")
+    if not isinstance(steps, dict) or not all(isinstance(s, dict) for s in steps.values()):
+        return [f"{path.name}: {p}" for p in [*found, "`steps` must be a mapping of named steps"]]
+    for name, step in steps.items():
+        found += [f"step {name}: unknown key `{k}`" for k in step.keys() - STEP_KEYS]
+        if "exec" in step and not (
+            isinstance(step["exec"], dict)
+            and step["exec"].get("command") == "race"
+            and step["exec"].keys() == {"command", "stdin"}
+        ):
+            found.append(f"step {name}: `exec` may only run `race` with `stdin`")
+        if name.startswith("proof") and not ("test" in step and ("req" in step or "exec" in step)):
+            found.append(f"step {name}: a proof step needs a request and a `test`")
+    if not any(name.startswith("proof") for name in steps):
+        found.append("needs a step whose name starts with `proof`")
+    return [f"{path.name}: {p}" for p in found]
+
+
+class Pack:
+    def __init__(self, path: Path | str) -> None:
+        self.dir = Path(path).resolve()
+        self.app = read_yaml(self.dir / "app.yaml")
+        self.rules = read_yaml(self.dir / "rules.yaml")
+        self.scenarios = self.load("scenarios", hidden=False)
+        self.hidden = self.load("hidden", hidden=True)
+
+    def load(self, folder: str, hidden: bool) -> list[Scenario]:
+        found = []
+        for path in sorted((self.dir / folder).glob("*.yml")):
+            labels = read_yaml(path).get("labels") or [""]
+            found.append(Scenario(path.stem, str(labels[0]), path, hidden))
+        return found
+
+    def guesses(self, source: Path) -> list[str]:
+        """Rules whose quote is not in the file they name."""
+        texts: dict[str, str] = {}
+        found = []
+        for rule_id, rule in self.rules.items():
+            name = rule.get("source", "")
+            path = (source / name).resolve()
+            if name not in texts:
+                inside = path.is_relative_to(source.resolve()) and path.is_file()
+                texts[name] = squash(path.read_text()) if inside else ""
+            if not rule.get("quote") or squash(rule["quote"]) not in texts[name]:
+                found.append(rule_id)
+        return found
+
+    def problems(self) -> list[str]:
+        found = [p for s in (*self.scenarios, *self.hidden) for p in file_problems(s.path, self.rules)]
+        for key in ("port", "health", "migrate", "env", "openapi", "source"):
+            if key not in self.app:
+                found.append(f"app.yaml: needs `{key}`")
+        if "openapi" in self.app and not (self.dir / self.app["openapi"]).is_file():
+            found.append(f"app.yaml: {self.app['openapi']} is missing")
+        for rule in self.rules:
+            shown = sum(s.rule == rule for s in self.scenarios)
+            hidden = sum(s.rule == rule for s in self.hidden)
+            if not shown:
+                found.append(f"rule {rule}: needs a scenario")
+            if hidden < MIN_HIDDEN:
+                found.append(f"rule {rule}: needs {MIN_HIDDEN} hidden variants, has {hidden}")
+        names = [s.id for s in (*self.scenarios, *self.hidden)]
+        found += [f"{n}: used by a scenario and a hidden variant" for n in {n for n in names if names.count(n) > 1}]
+        return found
+
+    def digests(self) -> dict[str, str]:
+        return {
+            str(p.relative_to(self.dir)): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(self.dir.rglob("*"))
+            if p.is_file() and p.name not in {"pack.lock", ".DS_Store"}
+        }
+
+    def lock(self) -> None:
+        (self.dir / "pack.lock").write_text(json.dumps(self.digests(), indent=1) + "\n")
+
+    def changed_since_lock(self) -> list[str]:
+        """Files that differ from what was approved. Raises if nothing was approved."""
+        path = self.dir / "pack.lock"
+        if not path.is_file():
+            raise PackError("the pack is not approved: run `atf approve`")
+        locked, now = json.loads(path.read_text()), self.digests()
+        return sorted(n for n in locked.keys() | now.keys() if locked.get(n) != now.get(n))
+
+    def require_lock(self) -> None:
+        if changed := self.changed_since_lock():
+            raise PackError(f"changed since approval: {', '.join(changed)}")

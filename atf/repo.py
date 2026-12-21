@@ -1,0 +1,54 @@
+import io
+import os
+import subprocess
+import tarfile
+import tempfile
+from pathlib import Path
+
+
+class Repo:
+    """Reads and writes commits without touching the checkout, the index or any hook."""
+
+    def __init__(self, path: Path | str) -> None:
+        self.path = Path(path).resolve()
+
+    def git(self, *args: str, env: dict | None = None, text: bool = True):
+        done = subprocess.run(
+            ["git", "-C", str(self.path), *args],
+            env={**os.environ, **(env or {})},
+            capture_output=True,
+            text=text,
+        )
+        if done.returncode:
+            err = done.stderr if text else done.stderr.decode()
+            raise RuntimeError(f"git {args[0]} failed: {err.strip()}")
+        return done.stdout
+
+    def sha(self, ref: str) -> str:
+        return self.git("rev-parse", "--verify", f"{ref}^{{commit}}").strip()
+
+    def export(self, sha: str, dest: Path) -> Path:
+        dest.mkdir(parents=True)
+        with tarfile.open(fileobj=io.BytesIO(self.git("archive", "--format=tar", sha, text=False))) as tar:
+            tar.extractall(dest, filter="data")
+        return dest
+
+    def commit(self, parent: str | None, tree: Path, message: str) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"GIT_INDEX_FILE": f"{tmp}/index"}
+            git_dir = self.git("rev-parse", "--absolute-git-dir").strip()
+            self.git("--git-dir", git_dir, "--work-tree", str(tree.resolve()), "add", "-A", "-f", ".", env=env)
+            tree_sha = self.git("write-tree", env=env).strip()
+        parents = ["-p", parent] if parent else []
+        return self.git("commit-tree", tree_sha, *parents, "-m", message).strip()
+
+    def set_branch(self, name: str, sha: str) -> None:
+        self.git("update-ref", f"refs/heads/{name}", sha)
+
+    def changes(self, old: str, new: str) -> list[tuple[str, str]]:
+        """(mode after the change, path) for every changed file. Renames count as a delete and an add."""
+        out = self.git("diff-tree", "-r", "-z", "--no-renames", old, new).split("\0")
+        return [(out[i].split()[1], out[i + 1]) for i in range(0, len(out) - 1, 2)]
+
+    def diff(self, old: str, new: str) -> str:
+        return self.git("diff", "--no-ext-diff", old, new)

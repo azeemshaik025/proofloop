@@ -1,0 +1,111 @@
+import json
+import threading
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+import pytest
+
+from atf.kit.proxy import RACE, STEP, Proxy, falsify
+from atf.kit.race import race
+
+
+class App(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    tables: dict = {}
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.path == "/drop":
+            self.close_connection = True
+            return
+        if self.path == "/leak":
+            App.tables["posts"] = App.tables.get("posts", 0) + 1
+        answers = {
+            "/echo": (
+                201,
+                json.dumps({"got": body.decode(), "auth": self.headers.get("Authorization")}).encode(),
+            ),
+            "/text": (200, b"\xff not json"),
+            "/empty": (204, b""),
+            "/leak": (422, b'{"errors": {}}'),
+            "/clean": (404, b""),
+        }
+        status, out = answers[self.path]
+        self.send_response(status)
+        if status != 204:
+            self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def app():
+    App.tables = {}
+    server = ThreadingHTTPServer(("127.0.0.1", 0), App)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield lambda: HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+    server.shutdown()
+
+
+def post(proxy, path, body=None, **headers):
+    conn = HTTPConnection(urlsplit(proxy.url).netloc, timeout=5)
+    conn.request("POST", path, body, headers)
+    answer = conn.getresponse()
+    return answer.status, answer.read()
+
+
+def test_forwards_and_records(app):
+    with Proxy(app) as proxy:
+        status, body = post(proxy, "/echo", '{"a": 1}', Authorization="Token abc", **{STEP: "proof"})
+    assert (status, json.loads(body)) == (201, {"got": '{"a": 1}', "auth": "Token abc"})
+    record = proxy.records[0]
+    assert (record["step"], record["sent"], record["status"]) == ("proof", {"a": 1}, 201)
+
+
+def test_answers_that_are_not_json(app):
+    with Proxy(app) as proxy:
+        assert post(proxy, "/text") == (200, b"\xff not json")
+        assert post(proxy, "/empty") == (204, b"")
+        assert post(proxy, "/drop")[0] == 502
+    assert [r["status"] for r in proxy.records] == [200, 204, 502]
+    assert "error" in proxy.records[2]
+
+
+def test_flags_a_rejected_request_that_wrote_a_row(app):
+    with Proxy(app, fingerprint=lambda: {t: str(n) for t, n in App.tables.items()}) as proxy:
+        post(proxy, "/clean")
+        post(proxy, "/leak")
+        post(proxy, "/leak", **{RACE: "1"})
+    assert [r["changed"] for r in proxy.records] == [[], ["posts"], []]
+
+
+def test_falsifies_only_the_named_step(app):
+    with Proxy(app, tamper=("proof", "status")) as proxy:
+        assert post(proxy, "/echo", **{STEP: "setup"})[0] == 201
+        assert post(proxy, "/echo", **{STEP: "proof"})[0] == 404
+        assert post(proxy, "/clean", **{STEP: "proof"})[0] == 200
+    with Proxy(app, tamper=("proof", "body")) as proxy:
+        assert json.loads(post(proxy, "/echo", "x", **{STEP: "proof"})[1]) == {
+            "got": "x falsified",
+            "auth": "falsified",
+        }
+
+
+def test_falsify_changes_every_value():
+    assert falsify({"a": [1, 2], "b": [], "c": False, "d": None}) == {
+        "a": [3],
+        "b": ["falsified"],
+        "c": True,
+        "d": "falsified",
+    }
+
+
+def test_race_sends_every_copy(app):
+    with Proxy(app) as proxy:
+        got = race(proxy.url, "proof", {"n": 6, "requests": [{"method": "POST", "path": "/echo", "body": {"a": 1}}]})
+    assert got["statuses"] == [201] * 6
+    assert all(r["race"] and r["step"] == "proof" for r in proxy.records)
