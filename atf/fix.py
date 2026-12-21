@@ -149,7 +149,7 @@ class Fixer:
             tries += 1
             if tries > MAX_TRIES:
                 return "You have used all your tries. Finish with what you know."
-            return self.try_change(loop, bug, folder / "src")
+            return self.try_change(loop, bug, folder / "src", f"try-{attempt['id']}-{tries}")
 
         return self.agents.ask(
             "fixer", prompt, FIXER.format(folders=", ".join(f"/work/{p}" for p in self.writable)), FIX_SCHEMA,
@@ -171,13 +171,18 @@ class Fixer:
             f"What went wrong:\n\n{loop.kit.describe(failure['evidence'])}"
         )
 
-    def try_change(self, loop: Loop, bug, src: Path) -> str:
+    def try_change(self, loop: Loop, bug, src: Path, version: str) -> str:
         runs = 1 if bug["label"] == "always" else OLD_RUNS
         try:
-            build = loop.kit.build(src, "try")
+            build = loop.kit.build(src, version)
+        except BadBuild as exc:
+            return f"The app does not start with your change. {exc}"
+        try:
             results = [loop.kit.run(loop.scenarios[bug["scenario"]], build) for _ in range(runs)]
         except BadBuild as exc:
             return f"The app does not start with your change. {exc}"
+        finally:
+            loop.kit.drop(build)
         failed = [r for r in results if not r.passed]
         if not failed:
             return f"The scenario passes ({runs} of {runs} runs)."

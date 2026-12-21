@@ -49,10 +49,10 @@ class Proxy:
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
-            def handle_one(self) -> None:
-                outer.forward(self)
-
-            do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = do_OPTIONS = handle_one
+            def __getattr__(self, name: str):
+                if name.startswith("do_"):
+                    return lambda: outer.forward(self)
+                raise AttributeError(name)
 
             def log_message(self, *args) -> None:
                 pass

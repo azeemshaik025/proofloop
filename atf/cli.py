@@ -8,6 +8,7 @@ from pathlib import Path
 
 from atf.agents import MODELS, Agents
 from atf.check import check
+from atf.discover import discover
 from atf.fix import Fixer
 from atf.kit import AppWontStart, Kit, SetupError
 from atf.loop import Loop, Settings
@@ -83,6 +84,17 @@ def cmd_approve(args) -> int:
     return 0
 
 
+def cmd_discover(args) -> int:
+    pack, name = Pack(args.pack), f"discover-{secrets.token_hex(2)}"
+    with Kit(pack, name, args.state / name / "evidence") as kit:
+        found, need_more = discover(kit, pack, args.source, args.state / name / "proposed", args.seed, args.examples)
+    print(f"{len(found)} proposed scenarios that fail now. To accept one, name its rule and move it into the pack.")
+    print("\n".join(found))
+    if need_more:
+        print("\nThese failed only after other requests:\n" + "\n".join(need_more))
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="atf", description="Finds, fixes and proves bugs in API backends")
     parser.add_argument("--state", type=Path, default=Path("state"), help="where runs are kept")
@@ -109,6 +121,13 @@ def main() -> int:
     approve.add_argument("--source", type=Path, required=True, help="folder with the app's code")
     approve.add_argument("--yes", action="store_true", help="approve without asking")
     approve.set_defaults(call=cmd_approve)
+
+    find = commands.add_parser("discover", help="propose scenarios with Schemathesis")
+    find.add_argument("pack", type=Path)
+    find.add_argument("--source", type=Path, required=True, help="folder with the app's code")
+    find.add_argument("--seed", type=int, default=1)
+    find.add_argument("--examples", type=int, default=25, help="random requests per operation")
+    find.set_defaults(call=cmd_discover)
 
     args = parser.parse_args()
     try:

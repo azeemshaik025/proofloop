@@ -191,6 +191,10 @@ class Kit:
                     raise AppWontStart(stage, done.stdout + done.stderr)
         return build
 
+    def drop(self, build: Build) -> None:
+        docker("rmi", "-f", build.image, check=False)
+        self.sql(f'drop database if exists "{build.template}" with (force)')
+
     def copy_evidence(self, evidence: str, dest: Path) -> None:
         dest.mkdir(parents=True)
         for name in ("failures.json", "traffic.json", "app.log", "tables.json"):
@@ -246,7 +250,7 @@ class Kit:
     def run(self, scenario: Scenario, build: Build, tamper: tuple[str, str] | None = None) -> Result:
         """One scenario on a fresh database and a fresh app process."""
         started = time.monotonic()
-        with self._fresh(build) as (database, app):
+        with self.fresh(build) as (database, app):
             out = self.out / f"{scenario.id}-{app[-8:]}"
             out.mkdir(parents=True)
             result = self._play(scenario, database, app, out, tamper)
@@ -255,11 +259,12 @@ class Kit:
 
     def snapshot(self, build: Build) -> dict[str, str]:
         """Table hashes of a fresh database after the app has started on it."""
-        with self._fresh(build) as (database, _), psycopg.connect(self.dsn(database)) as db:
+        with self.fresh(build) as (database, _), psycopg.connect(self.dsn(database)) as db:
             return dict(db.execute(self._hash_query(db)).fetchall())
 
     @contextmanager
-    def _fresh(self, build: Build):
+    def fresh(self, build: Build):
+        """The app on a new copy of the database, as (database, container)."""
         key = secrets.token_hex(4)
         database, app = f"run_{key}", f"{self.name}-app-{key}"
         self.sql(f'create database "{database}" template "{build.template}" owner app')
