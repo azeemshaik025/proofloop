@@ -21,7 +21,11 @@ Goal: a number for found, truly fixed, falsely reported and wrongly fixed bugs, 
 - Copies run in a shuffled order with a fixed seed, one full round at a time. If time or money ends early, finished rounds still give a fair score, marked as partial.
 - A grader runs 3 times on fresh databases, because a race can go right by chance.
 - A run that stops because of its setup is continued, twice at most. If it still stops, it is reported and not scored.
-- Settings: 1 clean pass per scenario, 1 fixer, 2 resubmissions, at most $1.50 and 45 minutes per run, 2 copies at a time with 3 workers each. The default is 5 clean passes. One pass fits three rounds into a night, but it finds fewer rare bugs and gives false alarms fewer chances to appear.
+- Settings: 1 clean pass per scenario, 1 fixer, 2 resubmissions, at most $1.50 and 45 minutes per run, 3 copies at a time with 2 workers each. The default is 5 clean passes. One pass fits three rounds into a night, but it finds fewer rare bugs and gives false alarms fewer chances to appear.
+
+## Practice
+
+10 of 10 bugs were found, fixed and passed their graders, at $0.15 to $0.36 each. Nothing failed, so there was nothing for more fixers to improve, and 1 fixer against 3 was not measured.
 
 ## Weaknesses to state with the score
 
