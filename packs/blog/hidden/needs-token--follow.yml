@@ -1,0 +1,11 @@
+desc: Following without a token
+labels:
+- needs-token
+steps:
+  proof:
+    req:
+      /api/profiles/alice/follow:
+        post:
+          body:
+            application/json: {}
+    test: current.res.status == 401 && "token" in current.res.body.errors

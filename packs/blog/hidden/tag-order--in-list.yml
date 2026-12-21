@@ -1,0 +1,28 @@
+desc: Also in the article list
+labels:
+- tag-order
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+                tagList:
+                - c
+                - a
+                - b
+                - a
+    test: current.res.status == 201
+  proof:
+    req:
+      /api/articles:
+        get:
+          body: null
+    test: current.res.status == 200 && current.res.body.articles[0].tagList == ["a", "b", "c"]

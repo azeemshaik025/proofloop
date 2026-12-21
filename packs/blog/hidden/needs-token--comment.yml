@@ -1,0 +1,26 @@
+desc: Commenting without a token
+labels:
+- needs-token
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  proof:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}/comments:
+        post:
+          body:
+            application/json:
+              comment:
+                body: Nice
+    test: current.res.status == 401 && "token" in current.res.body.errors

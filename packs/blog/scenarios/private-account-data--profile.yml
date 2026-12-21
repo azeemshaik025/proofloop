@@ -1,0 +1,12 @@
+desc: A profile hides the email address
+labels:
+- private-account-data
+steps:
+  proof:
+    req:
+      /api/profiles/alice:
+        get:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body: null
+    test: current.res.status == 200 && current.res.body.profile.username == "alice" && !("email" in current.res.body.profile) && !("password" in current.res.body.profile)

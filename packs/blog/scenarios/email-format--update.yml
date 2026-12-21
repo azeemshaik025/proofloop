@@ -1,0 +1,15 @@
+desc: Changing the email to a malformed one
+labels:
+- email-format
+steps:
+  proof:
+    req:
+      /api/user:
+        put:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              user:
+                email: alice@
+    test: current.res.status == 422 && "email" in current.res.body.errors

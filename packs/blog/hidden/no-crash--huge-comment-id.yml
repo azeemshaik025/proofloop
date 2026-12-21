@@ -1,0 +1,25 @@
+desc: A comment id too large for the database
+labels:
+- no-crash
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  proof:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}/comments/99999999999999999999:
+        delete:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body: null
+    test: current.res.status == 404 && "comment" in current.res.body.errors

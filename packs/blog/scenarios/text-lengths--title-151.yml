@@ -1,0 +1,17 @@
+desc: A title of 151 characters
+labels:
+- text-lengths
+steps:
+  proof:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt
+                description: About it
+                body: Text
+    test: current.res.status == 422 && "title" in current.res.body.errors

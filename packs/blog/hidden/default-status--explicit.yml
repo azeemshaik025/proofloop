@@ -1,0 +1,18 @@
+desc: The status published works
+labels:
+- default-status
+steps:
+  proof:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+                status: published
+    test: current.res.status == 201 && current.res.body.article.status == "published"

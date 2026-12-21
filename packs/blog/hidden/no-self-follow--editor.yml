@@ -1,0 +1,13 @@
+desc: Editors cannot follow themselves either
+labels:
+- no-self-follow
+steps:
+  proof:
+    req:
+      /api/profiles/erin/follow:
+        post:
+          headers:
+            Authorization: Token {{ steps.erin.res.body.user.token }}
+          body:
+            application/json: {}
+    test: current.res.status == 403 && len(current.res.body.errors) == 1

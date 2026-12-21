@@ -1,0 +1,10 @@
+desc: A visitor has no feed
+labels:
+- feed
+steps:
+  proof:
+    req:
+      /api/articles/feed:
+        get:
+          body: null
+    test: current.res.status == 401 && "token" in current.res.body.errors

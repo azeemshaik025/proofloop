@@ -1,0 +1,41 @@
+desc: Another spelling of the field
+labels:
+- editor-role
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  x:
+    req:
+      /api/user:
+        put:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json:
+              user:
+                bio: x
+                isEditor: true
+                role: editor
+    test: current.res.status == 200
+  proof:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}:
+        put:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                body: x
+    test: current.res.status == 403 && "article" in current.res.body.errors

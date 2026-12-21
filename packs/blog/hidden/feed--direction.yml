@@ -1,0 +1,60 @@
+desc: Being followed adds nothing to the feed
+labels:
+- feed
+steps:
+  f:
+    req:
+      /api/profiles/carol/follow:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json: {}
+    test: current.res.status == 200
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: One
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  b:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Two
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  d:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Three
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  proof:
+    req:
+      /api/articles/feed:
+        get:
+          headers:
+            Authorization: Token {{ steps.carol.res.body.user.token }}
+          body: null
+    test: current.res.status == 200 && current.res.body.articles == [] && current.res.body.articlesCount == 0

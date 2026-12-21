@@ -1,0 +1,13 @@
+desc: Updating the account without a token
+labels:
+- needs-token
+steps:
+  proof:
+    req:
+      /api/user:
+        put:
+          body:
+            application/json:
+              user:
+                bio: x
+    test: current.res.status == 401 && "token" in current.res.body.errors

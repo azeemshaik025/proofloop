@@ -1,0 +1,10 @@
+desc: A negative offset
+labels:
+- paging-limits
+steps:
+  proof:
+    req:
+      /api/articles?offset=-1:
+        get:
+          body: null
+    test: current.res.status == 422 && "offset" in current.res.body.errors

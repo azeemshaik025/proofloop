@@ -1,0 +1,29 @@
+desc: An editor comments on a draft
+labels:
+- draft-interactions
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+                status: draft
+    test: current.res.status == 201
+  proof:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}/comments:
+        post:
+          headers:
+            Authorization: Token {{ steps.erin.res.body.user.token }}
+          body:
+            application/json:
+              comment:
+                body: Nice
+    test: current.res.status == 409 && len(current.res.body.errors) == 1

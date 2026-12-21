@@ -1,0 +1,33 @@
+desc: Unpublishing twice
+labels:
+- publish-conflicts
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  b:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}/publish:
+        delete:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body: null
+    test: current.res.status == 200
+  proof:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}/publish:
+        delete:
+          headers:
+            Authorization: Token {{ steps.erin.res.body.user.token }}
+          body: null
+    test: current.res.status == 409 && len(current.res.body.errors) == 1

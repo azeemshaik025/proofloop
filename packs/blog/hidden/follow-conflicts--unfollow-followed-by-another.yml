@@ -1,0 +1,21 @@
+desc: Carol unfollows Alice, whom only Bob follows
+labels:
+- follow-conflicts
+steps:
+  f:
+    req:
+      /api/profiles/alice/follow:
+        post:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json: {}
+    test: current.res.status == 200
+  proof:
+    req:
+      /api/profiles/alice/follow:
+        delete:
+          headers:
+            Authorization: Token {{ steps.carol.res.body.user.token }}
+          body: null
+    test: current.res.status == 409 && len(current.res.body.errors) == 1

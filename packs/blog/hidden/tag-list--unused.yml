@@ -1,0 +1,38 @@
+desc: A tag nobody uses any more is not listed
+labels:
+- tag-list
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: One
+                description: About it
+                body: Text
+                tagList:
+                - x
+                - y
+    test: current.res.status == 201
+  b:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}:
+        put:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                tagList:
+                - x
+    test: current.res.status == 200
+  proof:
+    req:
+      /api/tags:
+        get:
+          body: null
+    test: current.res.status == 200 && current.res.body.tags == ["x"]

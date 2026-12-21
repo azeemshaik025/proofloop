@@ -1,0 +1,47 @@
+desc: An update gives an article the title of another
+labels:
+- unique-slugs
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  b:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Other
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  d:
+    req:
+      /api/articles/{{ steps.b.res.body.article.slug }}:
+        put:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+    test: current.res.status == 200
+  proof:
+    req:
+      /api/articles/{{ steps.d.res.body.article.slug }}:
+        get:
+          body: null
+    test: current.res.status == 200 && current.res.body.article.author.username == "bob" && current.res.body.article.slug != steps.a.res.body.article.slug

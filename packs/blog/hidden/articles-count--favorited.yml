@@ -1,0 +1,67 @@
+desc: Several favorites do not inflate the count
+labels:
+- articles-count
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: One
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  b:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Two
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  d:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Three
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  x:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}/favorite:
+        post:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json: {}
+    test: current.res.status == 200
+  y:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}/favorite:
+        post:
+          headers:
+            Authorization: Token {{ steps.carol.res.body.user.token }}
+          body:
+            application/json: {}
+    test: current.res.status == 200
+  proof:
+    req:
+      /api/articles:
+        get:
+          body: null
+    test: current.res.status == 200 && len(current.res.body.articles) == 3 && current.res.body.articlesCount == 3

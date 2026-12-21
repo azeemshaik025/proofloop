@@ -1,0 +1,10 @@
+desc: An unknown profile
+labels:
+- missing-things
+steps:
+  proof:
+    req:
+      /api/profiles/nobody:
+        get:
+          body: null
+    test: current.res.status == 404 && "profile" in current.res.body.errors

@@ -1,0 +1,13 @@
+desc: Alice follows herself
+labels:
+- no-self-follow
+steps:
+  proof:
+    req:
+      /api/profiles/alice/follow:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json: {}
+    test: current.res.status == 403 && len(current.res.body.errors) == 1

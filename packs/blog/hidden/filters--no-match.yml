@@ -1,0 +1,74 @@
+desc: A tag nobody uses
+labels:
+- filters
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: One
+                description: About it
+                body: Text
+                tagList:
+                - x
+                - y
+    test: current.res.status == 201
+  b:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Two
+                description: About it
+                body: Text
+                tagList:
+                - x
+    test: current.res.status == 201
+  d:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Three
+                description: About it
+                body: Text
+                tagList:
+                - y
+    test: current.res.status == 201
+  f:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}/favorite:
+        post:
+          headers:
+            Authorization: Token {{ steps.carol.res.body.user.token }}
+          body:
+            application/json: {}
+    test: current.res.status == 200
+  g:
+    req:
+      /api/articles/{{ steps.b.res.body.article.slug }}/favorite:
+        post:
+          headers:
+            Authorization: Token {{ steps.carol.res.body.user.token }}
+          body:
+            application/json: {}
+    test: current.res.status == 200
+  proof:
+    req:
+      /api/articles?tag=zzz:
+        get:
+          body: null
+    test: current.res.status == 200 && current.res.body.articles == [] && current.res.body.articlesCount == 0

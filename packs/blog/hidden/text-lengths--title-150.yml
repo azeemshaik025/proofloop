@@ -1,0 +1,17 @@
+desc: A title of 150 characters works
+labels:
+- text-lengths
+steps:
+  proof:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt
+                description: About it
+                body: Text
+    test: current.res.status == 201 && len(current.res.body.article.title) == 150 && current.res.body.article.author.username == "alice"

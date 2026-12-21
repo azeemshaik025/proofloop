@@ -1,0 +1,15 @@
+desc: Commenting on an unknown article
+labels:
+- missing-things
+steps:
+  proof:
+    req:
+      /api/articles/nothing-here/comments:
+        post:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json:
+              comment:
+                body: Nice
+    test: current.res.status == 404 && "article" in current.res.body.errors

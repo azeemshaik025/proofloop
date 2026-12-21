@@ -1,0 +1,18 @@
+desc: Eight people register one username at the same moment
+labels:
+- unique-accounts
+steps:
+  proof:
+    exec:
+      command: race
+      stdin: |
+        n: 8
+        requests:
+        - method: POST
+          path: /api/users
+          body:
+            user:
+              username: dan
+              email: dan@example.com
+              password: password123
+    test: count(fromJSON(current.stdout).statuses, {# == 201}) == 1 && count(fromJSON(current.stdout).statuses, {# == 409}) == 7

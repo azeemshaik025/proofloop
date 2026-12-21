@@ -1,0 +1,27 @@
+desc: Eight favorite requests at the same moment
+labels:
+- favorite-conflicts
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  proof:
+    exec:
+      command: race
+      stdin: |
+        n: 8
+        requests:
+        - method: POST
+          path: /api/articles/{{ steps.a.res.body.article.slug }}/favorite
+          token: '{{ steps.bob.res.body.user.token }}'
+    test: count(fromJSON(current.stdout).statuses, {# == 200}) == 1 && count(fromJSON(current.stdout).statuses, {# == 409}) == 7

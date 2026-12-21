@@ -1,0 +1,14 @@
+desc: Logging in with a malformed email
+labels:
+- email-format
+steps:
+  proof:
+    req:
+      /api/users/login:
+        post:
+          body:
+            application/json:
+              user:
+                email: alice
+                password: password123
+    test: current.res.status == 422 && "email" in current.res.body.errors

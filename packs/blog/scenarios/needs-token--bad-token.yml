@@ -1,0 +1,12 @@
+desc: Reading the account with an invalid token
+labels:
+- needs-token
+steps:
+  proof:
+    req:
+      /api/user:
+        get:
+          headers:
+            Authorization: Token nonsense
+          body: null
+    test: current.res.status == 401 && "token" in current.res.body.errors

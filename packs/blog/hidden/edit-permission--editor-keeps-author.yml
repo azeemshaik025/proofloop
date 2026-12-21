@@ -1,0 +1,34 @@
+desc: The article stays with its author
+labels:
+- edit-permission
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  b:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}:
+        put:
+          headers:
+            Authorization: Token {{ steps.erin.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Edited
+    test: current.res.status == 200
+  proof:
+    req:
+      /api/articles?author=alice:
+        get:
+          body: null
+    test: current.res.status == 200 && map(current.res.body.articles, {.title}) == ["Edited"] && current.res.body.articles[0].author.username == "alice"

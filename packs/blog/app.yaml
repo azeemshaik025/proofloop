@@ -1,0 +1,19 @@
+port: 8000
+health: /api/tags
+openapi: openapi.yml
+migrate: python manage.py migrate -v0
+seed: python manage.py seed
+env:
+  DATABASE_URL: "{db_url}"
+  DEBUG: "True"
+  USE_FAST_HASHER: "True"
+
+# What a fixer may change
+source: [apps, config, helpers]
+
+# Login steps. A scenario that mentions a name gets its step.
+prelude:
+  alice: {req: {/api/users/login: {post: {body: {application/json: {user: {email: alice@example.com, password: password123}}}}}}}
+  bob: {req: {/api/users/login: {post: {body: {application/json: {user: {email: bob@example.com, password: password123}}}}}}}
+  carol: {req: {/api/users/login: {post: {body: {application/json: {user: {email: carol@example.com, password: password123}}}}}}}
+  erin: {req: {/api/users/login: {post: {body: {application/json: {user: {email: erin@example.com, password: password123}}}}}}}

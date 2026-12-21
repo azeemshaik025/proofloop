@@ -1,0 +1,31 @@
+desc: Also after an update
+labels:
+- tag-order
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  proof:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}:
+        put:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                tagList:
+                - z
+                - y
+                - z
+    test: current.res.status == 200 && current.res.body.article.tagList == ["y", "z"]

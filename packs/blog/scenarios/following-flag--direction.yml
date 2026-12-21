@@ -1,0 +1,21 @@
+desc: Alice does not follow Bob back
+labels:
+- following-flag
+steps:
+  f:
+    req:
+      /api/profiles/alice/follow:
+        post:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json: {}
+    test: current.res.status == 200
+  proof:
+    req:
+      /api/profiles/bob:
+        get:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body: null
+    test: current.res.status == 200 && current.res.body.profile.following == false

@@ -1,0 +1,26 @@
+desc: An editor opens a draft
+labels:
+- draft-private
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+                status: draft
+    test: current.res.status == 201
+  proof:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}:
+        get:
+          headers:
+            Authorization: Token {{ steps.erin.res.body.user.token }}
+          body: null
+    test: current.res.status == 200 && current.res.body.article.title == "Hello"

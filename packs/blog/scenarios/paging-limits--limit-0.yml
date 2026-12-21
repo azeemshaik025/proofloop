@@ -1,0 +1,10 @@
+desc: A limit of 0
+labels:
+- paging-limits
+steps:
+  proof:
+    req:
+      /api/articles?limit=0:
+        get:
+          body: null
+    test: current.res.status == 422 && "limit" in current.res.body.errors

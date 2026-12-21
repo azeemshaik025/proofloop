@@ -1,0 +1,23 @@
+desc: The token from registering opens the account
+labels:
+- register
+steps:
+  reg:
+    req:
+      /api/users:
+        post:
+          body:
+            application/json:
+              user:
+                username: dan
+                email: dan@example.com
+                password: password123
+    test: current.res.status == 201
+  proof:
+    req:
+      /api/user:
+        get:
+          headers:
+            Authorization: Token {{ steps.reg.res.body.user.token }}
+          body: null
+    test: current.res.status == 200 && current.res.body.user.username == "dan"

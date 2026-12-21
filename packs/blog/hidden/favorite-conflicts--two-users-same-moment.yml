@@ -1,0 +1,30 @@
+desc: Two users favorite at the same moment
+labels:
+- favorite-conflicts
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  proof:
+    exec:
+      command: race
+      stdin: |
+        n: 4
+        requests:
+        - method: POST
+          path: /api/articles/{{ steps.a.res.body.article.slug }}/favorite
+          token: '{{ steps.bob.res.body.user.token }}'
+        - method: POST
+          path: /api/articles/{{ steps.a.res.body.article.slug }}/favorite
+          token: '{{ steps.carol.res.body.user.token }}'
+    test: count(fromJSON(current.stdout).statuses, {# == 200}) == 2 && count(fromJSON(current.stdout).statuses, {# == 409}) == 6

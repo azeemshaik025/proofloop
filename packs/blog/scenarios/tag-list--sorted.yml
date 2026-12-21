@@ -1,0 +1,42 @@
+desc: Tags of two articles, sorted, once each
+labels:
+- tag-list
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: One
+                description: About it
+                body: Text
+                tagList:
+                - pear
+                - apple
+    test: current.res.status == 201
+  b:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Two
+                description: About it
+                body: Text
+                tagList:
+                - fig
+                - pear
+    test: current.res.status == 201
+  proof:
+    req:
+      /api/tags:
+        get:
+          body: null
+    test: current.res.status == 200 && current.res.body.tags == ["apple", "fig", "pear"]

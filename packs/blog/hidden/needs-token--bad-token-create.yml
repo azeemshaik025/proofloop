@@ -1,0 +1,17 @@
+desc: Creating an article with an invalid token
+labels:
+- needs-token
+steps:
+  proof:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token aaa.bbb.ccc
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+    test: current.res.status == 401 && "token" in current.res.body.errors

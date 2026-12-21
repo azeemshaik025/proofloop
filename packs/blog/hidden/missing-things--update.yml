@@ -1,0 +1,15 @@
+desc: Updating an unknown article
+labels:
+- missing-things
+steps:
+  proof:
+    req:
+      /api/articles/nothing-here:
+        put:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                body: x
+    test: current.res.status == 404 && "article" in current.res.body.errors

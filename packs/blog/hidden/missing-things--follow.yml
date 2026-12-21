@@ -1,0 +1,13 @@
+desc: Following an unknown profile
+labels:
+- missing-things
+steps:
+  proof:
+    req:
+      /api/profiles/nobody/follow:
+        post:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json: {}
+    test: current.res.status == 404 && "profile" in current.res.body.errors

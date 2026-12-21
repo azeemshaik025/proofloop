@@ -1,0 +1,56 @@
+desc: A comment's author shows the flag
+labels:
+- following-flag
+steps:
+  f:
+    req:
+      /api/profiles/alice/follow:
+        post:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json: {}
+    test: current.res.status == 200
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  k:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}/comments:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              comment:
+                body: Nice
+    test: current.res.status == 201
+  k2:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}/comments:
+        post:
+          headers:
+            Authorization: Token {{ steps.carol.res.body.user.token }}
+          body:
+            application/json:
+              comment:
+                body: Two
+    test: current.res.status == 201
+  proof:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}/comments:
+        get:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body: null
+    test: current.res.status == 200 && map(current.res.body.comments, {.author.following}) == [false, true]

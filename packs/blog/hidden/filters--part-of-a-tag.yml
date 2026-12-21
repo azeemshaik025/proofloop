@@ -1,0 +1,25 @@
+desc: Part of a tag does not match
+labels:
+- filters
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: One
+                description: About it
+                body: Text
+                tagList:
+                - python
+    test: current.res.status == 201
+  proof:
+    req:
+      /api/articles?tag=pyth:
+        get:
+          body: null
+    test: current.res.status == 200 && current.res.body.articles == [] && current.res.body.articlesCount == 0

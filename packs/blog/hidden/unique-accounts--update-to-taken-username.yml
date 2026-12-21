@@ -1,0 +1,15 @@
+desc: Bob changes his username to one that is taken
+labels:
+- unique-accounts
+steps:
+  proof:
+    req:
+      /api/user:
+        put:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json:
+              user:
+                username: alice
+    test: current.res.status == 409 && "username" in current.res.body.errors

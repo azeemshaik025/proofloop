@@ -1,0 +1,72 @@
+desc: Deleting removes the comments and nothing else
+labels:
+- delete-permission
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  o:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Other
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  k:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}/comments:
+        post:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json:
+              comment:
+                body: Nice
+    test: current.res.status == 201
+  k2:
+    req:
+      /api/articles/{{ steps.o.res.body.article.slug }}/comments:
+        post:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json:
+              comment:
+                body: Stays
+    test: current.res.status == 201
+  b:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}:
+        delete:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body: null
+    test: current.res.status == 204
+  proof:
+    req:
+      /api/articles/{{ steps.o.res.body.article.slug }}/comments:
+        get:
+          body: null
+    test: current.res.status == 200 && map(current.res.body.comments, {.body}) == ["Stays"]
+  proof_gone:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}/comments:
+        get:
+          body: null
+    test: current.res.status == 404 && "article" in current.res.body.errors

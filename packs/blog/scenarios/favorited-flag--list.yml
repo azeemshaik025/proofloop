@@ -1,0 +1,47 @@
+desc: The list shows who favorited what
+labels:
+- favorited-flag
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: One
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  b:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Two
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  f:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}/favorite:
+        post:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json: {}
+    test: current.res.status == 200
+  proof:
+    req:
+      /api/articles:
+        get:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body: null
+    test: current.res.status == 200 && map(current.res.body.articles, {.favorited}) == [false, true]

@@ -1,0 +1,35 @@
+desc: A draft published a second time
+labels:
+- publish-once
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  b:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}/publish:
+        delete:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body: null
+    test: current.res.status == 200
+  proof:
+    exec:
+      command: race
+      stdin: |
+        n: 8
+        requests:
+        - method: POST
+          path: /api/articles/{{ steps.a.res.body.article.slug }}/publish
+          token: '{{ steps.alice.res.body.user.token }}'
+    test: count(fromJSON(current.stdout).statuses, {# == 200}) == 1 && count(fromJSON(current.stdout).statuses, {# == 409}) == 7

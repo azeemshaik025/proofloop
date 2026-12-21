@@ -1,0 +1,22 @@
+desc: Tags come back sorted, once each
+labels:
+- tag-order
+steps:
+  proof:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+                tagList:
+                - pear
+                - apple
+                - pear
+                - fig
+    test: current.res.status == 201 && current.res.body.article.tagList == ["apple", "fig", "pear"]

@@ -1,0 +1,26 @@
+desc: Publishing an article that never was a draft
+labels:
+- publish-conflicts
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  proof:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}/publish:
+        post:
+          headers:
+            Authorization: Token {{ steps.erin.res.body.user.token }}
+          body:
+            application/json: {}
+    test: current.res.status == 409 && len(current.res.body.errors) == 1

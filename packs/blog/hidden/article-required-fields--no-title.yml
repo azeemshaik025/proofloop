@@ -1,0 +1,16 @@
+desc: No title
+labels:
+- article-required-fields
+steps:
+  proof:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                description: About it
+                body: Text
+    test: current.res.status == 422 && "title" in current.res.body.errors

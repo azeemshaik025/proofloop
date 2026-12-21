@@ -1,0 +1,15 @@
+desc: Registering with a malformed email
+labels:
+- email-format
+steps:
+  proof:
+    req:
+      /api/users:
+        post:
+          body:
+            application/json:
+              user:
+                username: dan
+                email: not-an-email
+                password: password123
+    test: current.res.status == 422 && "email" in current.res.body.errors

@@ -1,0 +1,21 @@
+desc: Alice's update does not change Bob
+labels:
+- account-update
+steps:
+  change:
+    req:
+      /api/user:
+        put:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              user:
+                bio: Hi there
+    test: current.res.status == 200
+  proof:
+    req:
+      /api/profiles/bob:
+        get:
+          body: null
+    test: current.res.status == 200 && current.res.body.profile.bio == nil && current.res.body.profile.username == "bob"

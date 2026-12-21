@@ -1,0 +1,34 @@
+desc: Updating the description keeps the rest
+labels:
+- article-partial-update
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  b:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}:
+        put:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                description: New
+    test: current.res.status == 200
+  proof:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}:
+        get:
+          body: null
+    test: current.res.status == 200 && current.res.body.article.description == "New" && current.res.body.article.body == "Text" && current.res.body.article.title == "Hello"

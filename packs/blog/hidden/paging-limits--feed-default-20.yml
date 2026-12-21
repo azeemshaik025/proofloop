@@ -1,0 +1,36 @@
+desc: The feed gives 20 by default
+labels:
+- paging-limits
+steps:
+  f:
+    req:
+      /api/profiles/alice/follow:
+        post:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json: {}
+    test: current.res.status == 200
+  m:
+    exec:
+      command: race
+      stdin: |
+        n: 21
+        requests:
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Hello
+              description: About it
+              body: Text
+    test: count(fromJSON(current.stdout).statuses, {# == 201}) == 21
+  proof:
+    req:
+      /api/articles/feed:
+        get:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body: null
+    test: current.res.status == 200 && len(current.res.body.articles) == 20 && current.res.body.articlesCount == 21

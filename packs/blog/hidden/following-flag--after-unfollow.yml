@@ -1,0 +1,29 @@
+desc: Unfollowing clears the flag
+labels:
+- following-flag
+steps:
+  f:
+    req:
+      /api/profiles/alice/follow:
+        post:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json: {}
+    test: current.res.status == 200
+  g:
+    req:
+      /api/profiles/alice/follow:
+        delete:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body: null
+    test: current.res.status == 200 && current.res.body.profile.following == false
+  proof:
+    req:
+      /api/profiles/alice:
+        get:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body: null
+    test: current.res.status == 200 && current.res.body.profile.following == false

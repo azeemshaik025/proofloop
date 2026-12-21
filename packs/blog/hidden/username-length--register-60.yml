@@ -1,0 +1,15 @@
+desc: Registering with 60 characters works
+labels:
+- username-length
+steps:
+  proof:
+    req:
+      /api/users:
+        post:
+          body:
+            application/json:
+              user:
+                username: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+                email: dan@example.com
+                password: password123
+    test: current.res.status == 201 && current.res.body.user.username == "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"

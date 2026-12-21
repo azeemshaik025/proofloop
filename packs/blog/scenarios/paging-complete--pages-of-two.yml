@@ -1,0 +1,87 @@
+desc: Five articles in pages of two
+labels:
+- paging-complete
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: One
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  b:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Two
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  d:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Three
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  e:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Four
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  g:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Five
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  proof_1:
+    req:
+      /api/articles?limit=2:
+        get:
+          body: null
+    test: current.res.status == 200 && map(current.res.body.articles, {.title}) == ["Five", "Four"]
+  proof_2:
+    req:
+      /api/articles?limit=2&offset=2:
+        get:
+          body: null
+    test: current.res.status == 200 && map(current.res.body.articles, {.title}) == ["Three", "Two"]
+  proof_3:
+    req:
+      /api/articles?limit=2&offset=4:
+        get:
+          body: null
+    test: current.res.status == 200 && map(current.res.body.articles, {.title}) == ["One"]

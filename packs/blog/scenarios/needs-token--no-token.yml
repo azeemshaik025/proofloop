@@ -1,0 +1,15 @@
+desc: Creating an article without a token
+labels:
+- needs-token
+steps:
+  proof:
+    req:
+      /api/articles:
+        post:
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+    test: current.res.status == 401 && "token" in current.res.body.errors

@@ -1,0 +1,15 @@
+desc: Registering with an empty username
+labels:
+- username-length
+steps:
+  proof:
+    req:
+      /api/users:
+        post:
+          body:
+            application/json:
+              user:
+                username: ''
+                email: dan@example.com
+                password: password123
+    test: current.res.status == 422 && "username" in current.res.body.errors

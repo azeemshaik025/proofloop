@@ -1,0 +1,15 @@
+desc: Registering a taken email
+labels:
+- unique-accounts
+steps:
+  proof:
+    req:
+      /api/users:
+        post:
+          body:
+            application/json:
+              user:
+                username: dan
+                email: alice@example.com
+                password: password123
+    test: current.res.status == 409 && "email" in current.res.body.errors

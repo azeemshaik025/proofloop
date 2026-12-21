@@ -1,0 +1,34 @@
+desc: Changing the image keeps the bio
+labels:
+- account-update
+steps:
+  one:
+    req:
+      /api/user:
+        put:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              user:
+                bio: Hi there
+    test: current.res.status == 200
+  two:
+    req:
+      /api/user:
+        put:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              user:
+                image: https://example.com/a.png
+    test: current.res.status == 200
+  proof:
+    req:
+      /api/user:
+        get:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body: null
+    test: current.res.status == 200 && current.res.body.user.bio == "Hi there" && current.res.body.user.image == "https://example.com/a.png"

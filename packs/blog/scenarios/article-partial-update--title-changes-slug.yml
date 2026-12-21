@@ -1,0 +1,28 @@
+desc: A new title gives a new slug
+labels:
+- article-partial-update
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  proof:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}:
+        put:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Goodbye
+    test: current.res.status == 200 && current.res.body.article.title == "Goodbye" && current.res.body.article.slug != steps.a.res.body.article.slug && current.res.body.article.body == "Text"

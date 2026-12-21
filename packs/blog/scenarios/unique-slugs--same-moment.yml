@@ -1,0 +1,19 @@
+desc: Eight articles with one title at the same moment
+labels:
+- unique-slugs
+steps:
+  proof:
+    exec:
+      command: race
+      stdin: |
+        n: 8
+        requests:
+        - method: POST
+          path: /api/articles
+          token: '{{ steps.alice.res.body.user.token }}'
+          body:
+            article:
+              title: Hello
+              description: About it
+              body: Text
+    test: count(fromJSON(current.stdout).statuses, {# == 201}) == 8

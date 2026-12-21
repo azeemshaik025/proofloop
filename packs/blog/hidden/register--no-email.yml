@@ -1,0 +1,14 @@
+desc: Registering without an email is rejected
+labels:
+- register
+steps:
+  proof:
+    req:
+      /api/users:
+        post:
+          body:
+            application/json:
+              user:
+                password: password123
+                username: dan
+    test: current.res.status == 422 && "email" in current.res.body.errors

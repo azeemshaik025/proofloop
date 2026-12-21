@@ -1,0 +1,15 @@
+desc: Registering does not echo the password
+labels:
+- private-account-data
+steps:
+  proof:
+    req:
+      /api/users:
+        post:
+          body:
+            application/json:
+              user:
+                username: dan
+                email: dan@example.com
+                password: password123
+    test: current.res.status == 201 && current.res.body.user.username == "dan" && !("password" in current.res.body.user)

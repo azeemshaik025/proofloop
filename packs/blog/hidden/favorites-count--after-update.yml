@@ -1,0 +1,46 @@
+desc: An update returns the right count
+labels:
+- favorites-count
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hello
+                description: About it
+                body: Text
+    test: current.res.status == 201
+  f:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}/favorite:
+        post:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body:
+            application/json: {}
+    test: current.res.status == 200 && current.res.body.article.favoritesCount == 1
+  g:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}/favorite:
+        post:
+          headers:
+            Authorization: Token {{ steps.carol.res.body.user.token }}
+          body:
+            application/json: {}
+    test: current.res.status == 200
+  proof:
+    req:
+      /api/articles/{{ steps.a.res.body.article.slug }}:
+        put:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                body: New
+    test: current.res.status == 200 && current.res.body.article.favoritesCount == 2

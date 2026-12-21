@@ -1,0 +1,40 @@
+desc: An editor does not get other people's drafts
+labels:
+- own-drafts
+steps:
+  a:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Mine
+                description: About it
+                body: Text
+                status: draft
+    test: current.res.status == 201
+  b:
+    req:
+      /api/articles:
+        post:
+          headers:
+            Authorization: Token {{ steps.erin.res.body.user.token }}
+          body:
+            application/json:
+              article:
+                title: Hers
+                description: About it
+                body: Text
+                status: draft
+    test: current.res.status == 201
+  proof:
+    req:
+      /api/articles/drafts:
+        get:
+          headers:
+            Authorization: Token {{ steps.erin.res.body.user.token }}
+          body: null
+    test: current.res.status == 200 && map(current.res.body.articles, {.title}) == ["Hers"] && current.res.body.articlesCount == 1

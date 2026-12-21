@@ -1,0 +1,10 @@
+desc: An offset too large for the database
+labels:
+- no-crash
+steps:
+  proof:
+    req:
+      /api/articles?offset=99999999999999999999:
+        get:
+          body: null
+    test: current.res.status == 422 && "offset" in current.res.body.errors

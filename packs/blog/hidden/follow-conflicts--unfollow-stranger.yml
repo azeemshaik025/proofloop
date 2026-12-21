@@ -1,0 +1,12 @@
+desc: Bob unfollows Alice without following her
+labels:
+- follow-conflicts
+steps:
+  proof:
+    req:
+      /api/profiles/alice/follow:
+        delete:
+          headers:
+            Authorization: Token {{ steps.bob.res.body.user.token }}
+          body: null
+    test: current.res.status == 409 && len(current.res.body.errors) == 1

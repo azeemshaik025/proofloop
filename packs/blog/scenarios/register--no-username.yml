@@ -1,0 +1,14 @@
+desc: Registering without a username is rejected
+labels:
+- register
+steps:
+  proof:
+    req:
+      /api/users:
+        post:
+          body:
+            application/json:
+              user:
+                email: dan@example.com
+                password: password123
+    test: current.res.status == 422 && "username" in current.res.body.errors

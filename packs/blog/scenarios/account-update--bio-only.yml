@@ -1,0 +1,15 @@
+desc: Changing the bio keeps the rest
+labels:
+- account-update
+steps:
+  proof:
+    req:
+      /api/user:
+        put:
+          headers:
+            Authorization: Token {{ steps.alice.res.body.user.token }}
+          body:
+            application/json:
+              user:
+                bio: Hi there
+    test: current.res.status == 200 && current.res.body.user.bio == "Hi there" && current.res.body.user.username == "alice" && current.res.body.user.email == "alice@example.com"
