@@ -12,6 +12,14 @@ class Repo:
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path).resolve()
 
+    @classmethod
+    def create(cls, path: Path) -> "Repo":
+        """A bare repository. Does nothing if it exists."""
+        if not (path / "HEAD").exists():
+            path.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["git", "init", "-q", "--bare", "--template=", "-b", "main", str(path)], check=True)
+        return cls(path)
+
     def git(self, *args: str, env: dict | None = None, text: bool = True):
         done = subprocess.run(
             ["git", "-C", str(self.path), *args],

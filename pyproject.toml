@@ -29,3 +29,6 @@ extend-exclude = ["targets", "packs"]
 
 [tool.ruff.lint]
 select = ["B", "C4", "E", "F", "I", "UP", "W"]
+
+[tool.ruff.lint.per-file-ignores]
+"exam/*" = ["E501"]

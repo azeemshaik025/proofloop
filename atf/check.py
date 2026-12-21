@@ -20,15 +20,21 @@ def falsifiable(result: Result) -> list[tuple[str, str]]:
     return sorted(set(found))
 
 
-def check(kit: Kit, pack: Pack, src: Path, workers: int = WORKERS) -> dict:
-    """Problems with the pack itself, rules the app already breaks, and scenarios that notice nothing."""
+def check(kit: Kit, pack: Pack, src: Path, settled: set[str] | None = None, workers: int = WORKERS) -> dict:
+    """Problems with the pack itself, rules the app already breaks, and scenarios that notice nothing.
+
+    `settled` remembers scenarios that need no second look while a pack is being written.
+    """
     report = {"problems": pack.problems(), "guesses": pack.guesses(src), "broken": [], "weak": []}
     if report["problems"]:
         return report
     build = kit.build(src, "check")
     if kit.snapshot(build) != kit.snapshot(build):
         report["problems"].append("two resets gave different data")
-    everything = [*pack.scenarios, *pack.hidden]
+    settled = set() if settled is None else settled
+    setup = (pack.dir / "app.yaml").read_text()
+    keys = {s: setup + s.path.read_text() for s in (*pack.scenarios, *pack.hidden)}
+    everything = [s for s, key in keys.items() if key not in settled]
 
     def tampered(job: tuple[Scenario, tuple[str, str]]) -> str | None:
         scenario, how = job
@@ -39,8 +45,11 @@ def check(kit: Kit, pack: Pack, src: Path, workers: int = WORKERS) -> dict:
         results = dict(zip(everything, pool.map(lambda s: kit.run(s, build), everything), strict=True))
         for scenario, result in results.items():
             if not result.passed:
-                report["broken"].append({"rule": scenario.rule, "scenario": scenario.id, "failures": result.failures})
+                report["broken"].append({"scenario": scenario.id, "shown": kit.describe(result.evidence)})
         jobs = [(s, how) for s, r in results.items() if r.passed for how in falsifiable(r)]
-        report["weak"] = [w for w in pool.map(tampered, jobs) if w]
+        weak = list(pool.map(tampered, jobs))
+    report["weak"] = [w for w in weak if w]
+    unsure = {s for (s, _), w in zip(jobs, weak, strict=True) if w}
+    settled |= {keys[s] for s, r in results.items() if r.passed and s not in unsure}
     report["runs"] = len(everything) + len(jobs)
     return report

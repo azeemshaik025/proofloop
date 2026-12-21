@@ -17,7 +17,7 @@ def race(url: str, step: str, plan: dict) -> dict:
 
     def send(i: int, job: dict) -> None:
         conn = HTTPConnection(urlsplit(url).netloc, timeout=30)
-        headers = {"Content-Type": "application/json", RACE: "1", STEP: step}
+        headers = {"Content-Type": "application/json", **(job.get("headers") or {}), RACE: "1", STEP: step}
         if job.get("token"):
             headers["Authorization"] = f"Token {job['token']}"
         body = json.dumps(job["body"]) if "body" in job else None

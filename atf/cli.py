@@ -9,10 +9,12 @@ from pathlib import Path
 from atf.agents import MODELS, Agents
 from atf.check import check
 from atf.discover import discover
+from atf.exam import Exam, load, score
 from atf.fix import Fixer
 from atf.kit import AppWontStart, Kit, SetupError
 from atf.loop import Loop, Settings
 from atf.pack import Pack, PackError
+from atf.profile import draft
 from atf.repo import Repo
 from atf.report import report
 from atf.store import Store
@@ -84,6 +86,22 @@ def cmd_approve(args) -> int:
     return 0
 
 
+def cmd_pack(args) -> int:
+    if args.out.exists() and any(args.out.iterdir()):
+        raise PackError(f"{args.out} is not empty")
+    name, repo = f"pack-{secrets.token_hex(2)}", Repo(args.repo)
+    work = args.state / name
+    source = repo.export(repo.sha(args.ref), work / "src")
+    with Agents(name, {"profiler": args.profiler}) as agents:
+        ready, answers = draft(
+            agents, source, args.out, work, lambda pack: Kit(pack, name, work / "runs"), args.max_usd
+        )
+    print(f"{answers[-1].data['summary'] if answers[-1].data else answers[-1].problem}\n")
+    print(f"{len(answers)} rounds, ${answers[-1].total_usd:.2f}. Notes: {work}")
+    print(f"Next: atf approve {args.out} --source {source}" if ready else "The pack still has problems.")
+    return 0 if ready else 1
+
+
 def cmd_discover(args) -> int:
     pack, name = Pack(args.pack), f"discover-{secrets.token_hex(2)}"
     with Kit(pack, name, args.state / name / "evidence") as kit:
@@ -93,6 +111,35 @@ def cmd_discover(args) -> int:
     if need_more:
         print("\nThese failed only after other requests:\n" + "\n".join(need_more))
     return 0
+
+
+def cmd_exam(args) -> int:
+    pack, copies = Pack(args.pack), load(args.copies)
+    exam = Exam(copies, pack, args.source, args.state / args.name)
+    if args.verify:
+        problems = exam.verify()
+        print("\n".join(problems) or f"All {len(copies)} copies are ready.")
+        return 1 if problems else 0
+    if args.rounds:
+        pack.require_lock()
+        settings = Settings(**{f.name: getattr(args, f.name) for f in fields(Settings)})
+        models = {r: getattr(args, r) for r in MODELS}
+
+        def run(*job) -> str:
+            return run_pack(*job, models)
+
+        exam.run(run, settings, args.rounds, args.parallel, args.budget)
+    text = score(exam.results(), copies)
+    (exam.work / "score.md").write_text(text)
+    print(text)
+    return 0
+
+
+def add_settings(command) -> None:
+    for f in fields(Settings):
+        command.add_argument(f"--{f.name.replace('_', '-')}", type=f.type, default=f.default)
+    for role, model in MODELS.items():
+        command.add_argument(f"--{role}", metavar="MODEL", default=model, help=f"model for the {role}")
 
 
 def main() -> int:
@@ -105,16 +152,21 @@ def main() -> int:
     run.add_argument("--repo", type=Path, help="git repository under test")
     run.add_argument("--ref", default="HEAD", help="commit to start from")
     run.add_argument("--resume", metavar="RUN", help="continue an interrupted run")
-    for f in fields(Settings):
-        run.add_argument(f"--{f.name.replace('_', '-')}", type=f.type, default=f.default)
-    for role, model in MODELS.items():
-        run.add_argument(f"--{role}", metavar="MODEL", default=model, help=f"model for the {role}")
+    add_settings(run)
     run.add_argument("--no-fix", action="store_true", help="only find bugs")
     run.set_defaults(call=cmd_run)
 
     show = commands.add_parser("report", help="print the report for a run")
     show.add_argument("run")
     show.set_defaults(call=cmd_report)
+
+    make = commands.add_parser("pack", help="draft a pack with AI and check it")
+    make.add_argument("out", type=Path, help="new folder for the pack")
+    make.add_argument("--repo", type=Path, required=True)
+    make.add_argument("--ref", default="HEAD")
+    make.add_argument("--max-usd", type=float, default=10)
+    make.add_argument("--profiler", metavar="MODEL", default=MODELS["profiler"])
+    make.set_defaults(call=cmd_pack)
 
     approve = commands.add_parser("approve", help="check a pack, show it, and lock it")
     approve.add_argument("pack", type=Path)
@@ -128,6 +180,18 @@ def main() -> int:
     find.add_argument("--seed", type=int, default=1)
     find.add_argument("--examples", type=int, default=25, help="random requests per operation")
     find.set_defaults(call=cmd_discover)
+
+    test = commands.add_parser("exam", help="score the framework on planted bugs")
+    test.add_argument("copies", type=Path, help="Python file with the planted bugs and their graders")
+    test.add_argument("--pack", type=Path, required=True)
+    test.add_argument("--source", type=Path, required=True, help="folder with the correct app")
+    test.add_argument("--name", required=True, help="folder for the results. The same name continues")
+    test.add_argument("--verify", action="store_true", help="only check the graders")
+    test.add_argument("--rounds", type=int, default=3, help="runs of each copy. 0 only prints the score")
+    test.add_argument("--parallel", type=int, default=1, help="copies tested at the same time")
+    test.add_argument("--budget", type=float, default=50, help="most dollars for the whole exam")
+    add_settings(test)
+    test.set_defaults(call=cmd_exam)
 
     args = parser.parse_args()
     try:
