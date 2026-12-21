@@ -15,7 +15,9 @@ from pathlib import Path
 import psycopg
 import yaml
 
+from atf.kit.compare import differences
 from atf.kit.proxy import STEP, Proxy
+from atf.loop import BadBuild
 from atf.pack import Pack, Scenario
 
 POSTGRES = "postgres:17-alpine"
@@ -40,7 +42,7 @@ class SetupError(Exception):
     """Docker, PostgreSQL or runn is not working. Says nothing about the app."""
 
 
-class AppWontStart(Exception):
+class AppWontStart(BadBuild):
     def __init__(self, stage: str, log: str) -> None:
         self.stage, self.log = stage, log
         super().__init__(f"{stage} failed: {log.strip()[-2000:]}")
@@ -188,6 +190,28 @@ class Kit:
                     self.check_setup()
                     raise AppWontStart(stage, done.stdout + done.stderr)
         return build
+
+    def copy_evidence(self, evidence: str, dest: Path) -> None:
+        dest.mkdir(parents=True)
+        for name in ("failures.json", "traffic.json", "app.log", "tables.json"):
+            if (Path(evidence) / name).exists():
+                shutil.copy(Path(evidence) / name, dest / name)
+
+    def describe(self, evidence: str) -> str:
+        """The failures and the last few requests of a failed run, short enough for a prompt."""
+        folder = Path(evidence)
+        out = [f"- {f['validator']}: {f['message'][:1500]}" for f in json.loads((folder / "failures.json").read_text())]
+        out.append("\nThe last requests:")
+        for r in json.loads((folder / "traffic.json").read_text())[-6:]:
+            sent = f" {json.dumps(r['sent'])[:800]}" if r["sent"] is not None else ""
+            out.append(f"- {r['method']} {r['path']}{sent} -> {r['status']} {json.dumps(r['body'])[:800]}")
+        log = (folder / "app.log").read_text()
+        if "Traceback" in log:
+            out.append("\nFrom the log:\n" + log[log.rindex("Traceback") :][:3000])
+        return "\n".join(out)
+
+    def differences(self, old: str, new: str) -> list[str]:
+        return differences(*(json.loads((Path(e) / "traffic.json").read_text()) for e in (old, new)))
 
     def check_setup(self) -> None:
         self.sql("select 1")

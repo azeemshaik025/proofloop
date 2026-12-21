@@ -30,12 +30,19 @@ class StopRun(Exception):
     """The setup is broken, so no result can be trusted."""
 
 
+class BadBuild(Exception):
+    """The code under test does not start."""
+
+
 class Loop:
     """`kit` has build(src, version) and run(scenario, build). `fix(loop, bug)` does one step of fixing a bug."""
 
-    def __init__(self, store: Store, run_id: str, kit, repo, scenarios: list, work: Path, fix=None) -> None:
+    def __init__(
+        self, store: Store, run_id: str, kit, repo, scenarios: list, work: Path, fix=None, hidden: list | None = None
+    ) -> None:
         self.store, self.run_id, self.kit, self.repo, self.work = store, run_id, kit, repo, Path(work)
         self.scenarios = {s.id: s for s in scenarios}
+        self.hidden = {s.id: s for s in hidden or []}
         self.fix: Callable[[Loop, dict], None] | None = fix
         self.settings = Settings(**json.loads(self.info["settings"]))
         self.builds: dict[str, object] = {}
@@ -100,7 +107,8 @@ class Loop:
         """The next scenarios to run: fewest clean passes first, then failed before, then least recent, then id."""
         rows = self.store.rows(
             "select scenario, sum(passed and head = ?) as passes, max(not passed) as failed, max(id) as latest "
-            "from results where run_id = ? and purpose in ('clean', 'confirm', 'estimate', 'others') group by scenario",
+            "from results where run_id = ? and purpose in ('clean', 'confirm', 'estimate', 'new', 'others') "
+            "group by scenario",
             self.head, self.run_id,
         )  # fmt: skip
         seen = {r["scenario"]: r for r in rows}
@@ -115,38 +123,39 @@ class Loop:
                 order.append((count, -failed, latest if count == passes else float("inf"), name))
         return [name for *_, name in sorted(order)[: self.settings.workers * 4]]
 
-    def build(self, head: str):
-        """The build of a commit that is known to start."""
+    def build(self, head: str, known: bool = True):
+        """The build of a commit. A known one has started before, so if it fails now the setup is broken."""
         if head not in self.builds:
             src = self.source(head)
-            self.builds[head] = self.trusted(lambda: self.kit.build(src, head[:12]))
+            self.builds[head] = self.trusted(lambda: self.kit.build(src, head[:12]), known)
         return self.builds[head]
 
     def source(self, head: str) -> Path:
         src = self.work / "src" / head[:12]
         return src if src.exists() else self.repo.export(head, src)
 
-    def trusted(self, call: Callable):
-        """Anything that breaks here is the setup, not a bug. Try twice, then stop."""
+    def trusted(self, call: Callable, known: bool = True):
+        """What fails here is the setup, not a bug. Try twice, then stop. Unproven code may fail to start."""
         for last in (False, True):
             try:
                 return call()
             except Exception as exc:
+                if isinstance(exc, BadBuild) and not known:
+                    raise
                 if last:
                     raise StopRun(f"{type(exc).__name__}: {exc}") from exc
 
     def measure(
         self, head: str, names: list[str], purpose: str, stop_on_failure: bool = False, build=None, **links
-    ) -> list[bool]:
+    ) -> None:
         """Run scenarios side by side. Each result is saved as soon as it exists."""
         known = build is None
         build = build or self.build(head)
+        everything = self.scenarios | self.hidden
 
         def once(name: str):
-            call = lambda: self.kit.run(self.scenarios[name], build)  # noqa: E731
-            return name, self.trusted(call) if known else call()
+            return name, self.trusted(lambda: self.kit.run(everything[name], build), known)
 
-        passed = []
         with ThreadPoolExecutor(self.settings.workers) as pool:
             jobs = [pool.submit(once, name) for name in names]
             try:
@@ -159,12 +168,12 @@ class Loop:
                         passed=result.passed, failures=result.failures, seconds=result.seconds,
                         evidence=result.evidence, **links,
                     )  # fmt: skip
-                    passed.append(result.passed)
                     if stop_on_failure and not result.passed:
-                        pool.shutdown(wait=False, cancel_futures=True)
+                        for waiting in jobs:
+                            waiting.cancel()
             finally:
-                pool.shutdown(wait=True, cancel_futures=True)
-        return passed
+                for waiting in jobs:
+                    waiting.cancel()
 
     def outcomes(self, bug, purpose: str) -> list[bool]:
         rows = self.store.rows("select passed from results where bug_id = ? and purpose = ?", bug["id"], purpose)

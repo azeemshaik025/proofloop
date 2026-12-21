@@ -1,0 +1,208 @@
+import os
+
+import pytest
+from fakes import FakeKit, app, make_fixing_loop, make_loop
+
+from atf.fix import MAX_LINES, one_line
+from atf.kit.compare import differences
+from atf.store import Store
+
+
+def state(loop):
+    bugs = [(b["scenario"], b["state"], b["reason"]) for b in loop.store.rows("select * from bugs order by id")]
+    tries = [(a["fixer"], a["round"], a["state"], a["reason"]) for a in loop.store.rows("select * from attempts")]
+    return bugs, tries
+
+
+def test_a_good_fix_is_proven_reviewed_and_merged(repo, tmp_path):
+    loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1, "x": 1}, [{}])
+    before = loop.head
+    assert loop.run() == "settled"
+    assert state(loop) == ([("b", "merged", None)], [(1, 1, "merged", "because")])
+    assert loop.head == repo.sha("stabilized") != before
+    assert repo.git("log", "-1", "--format=%s", "stabilized").strip() == "Keep it right"
+    assert repo.git("rev-list", "--count", f"{before}..stabilized").strip() == "1"
+    assert [role for role, *_ in agents.asked] == ["fixer", "reviewer"]
+    assert loop.store.spent("r1") == 1.5
+    # What was proven counts, so only the missing passes are run on the new commit
+    clean = loop.store.row("select count(*) as n from results where purpose = 'clean' and head = ?", loop.head)["n"]
+    assert clean == 2 * 4
+
+
+def test_special_casing_the_failing_input_is_caught_by_a_hidden_variant(repo, tmp_path):
+    loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1, "x": 1}, [{"x": 1}, {}])
+    loop.run()
+    assert state(loop) == ([("b", "parked", "no fix survived")], [(1, 1, "rejected", "hidden variant x fails")])
+    assert len(agents.asked) == 1  # and the fixer is not told
+    with pytest.raises(RuntimeError):
+        repo.sha("stabilized")
+
+
+def test_a_rejected_fix_can_be_corrected_twice(repo, tmp_path):
+    loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1}, [{"b": 1, "c": 1}, {"c": 1}, {}])
+    loop.run()
+    bugs, tries = state(loop)
+    assert [t[:3] for t in tries] == [(1, 1, "rejected"), (1, 2, "rejected"), (1, 3, "merged")]
+    assert "still fails" in tries[0][3] and "breaks other behaviour" in tries[1][3]
+    assert [session for _, _, session in agents.asked] == [None, "s1", "s1", None]
+    assert "still fails" in agents.asked[1][1]
+
+
+def test_gives_up_after_two_corrections(repo, tmp_path):
+    loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1}, [{"b": 1, "n": i} for i in range(9)])
+    loop.run()
+    assert [t[2] for t in state(loop)[1]] == ["rejected"] * 3
+    assert state(loop)[0] == [("b", "parked", "no fix survived")]
+
+
+def outside(work):
+    (work / "README.md").write_text("changed")
+
+
+def link(work):
+    os.symlink("/etc/passwd", work / "app/link")
+
+
+def huge(work):
+    (work / "app/big.py").write_text("x = 1\n" * (MAX_LINES + 1))
+
+
+def nothing(work):
+    pass
+
+
+@pytest.mark.parametrize(
+    ("turn", "expected", "reason"),
+    [
+        (outside, "rejected", "You may not change README.md."),
+        (link, "rejected", "You may not change app/link."),
+        (huge, "failed", f"the patch changes {MAX_LINES + 1} lines"),
+        (nothing, "failed", "the agent changed nothing"),
+        ("timeout", "failed", "no answer in 1500 seconds"),
+        ("cannot_fix", "gave up", "Did it."),
+        ("rule_looks_wrong", "rule looks wrong", "Did it."),
+        ("syntax error", "rejected", "The app does not start with your change. start failed: syntax error"),
+    ],
+)
+def test_bad_answers_end_the_attempt(repo, tmp_path, turn, expected, reason):
+    if turn == "syntax error":
+        turn = lambda work: (work / "app/main.py").write_text("BUGS = syntax error") and None  # noqa: E731
+    loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1}, [turn], resubmissions=0)
+    assert loop.run() == "settled"
+    bugs, tries = state(loop)
+    assert tries == [(1, 1, expected, reason)]
+    assert bugs[0][1] == "parked"
+    assert ("the rule looks wrong" in bugs[0][2]) == (expected == "rule looks wrong")
+
+
+def test_an_older_failure_does_not_count_against_a_fix(repo, tmp_path):
+    loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1, "c": 1}, [{"c": 1}, {}], workers=1)
+    loop.run()
+    assert [b[:2] for b in state(loop)[0]] == [("b", "merged"), ("c", "merged")]
+
+
+def test_the_smallest_proven_fix_is_reviewed_first_and_a_block_moves_on(repo, tmp_path):
+    def big(work):
+        (work / "app/main.py").write_text("BUGS = {}")
+        (work / "app/more.py").write_text("x = 1\n" * 9)
+
+    loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1}, [big, {}], ["block", "no_objection"], fixers=2)
+    loop.run()
+    tries = sorted(t[:3] for t in state(loop)[1])
+    assert tries == [(1, 1, "merged"), (2, 1, "blocked")] or tries == [(1, 1, "blocked"), (2, 1, "merged")]
+    merged = loop.store.row("select lines from attempts where state = 'merged'")["lines"]
+    assert merged == 11
+
+
+def test_a_reviewer_that_never_answers_blocks(repo, tmp_path):
+    loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1}, [{}], [None, None])
+    loop.run()
+    assert state(loop)[1] == [(1, 1, "blocked", "the reviewer gave no answer: error_max_turns")]
+    assert [role for role, *_ in agents.asked] == ["fixer", "reviewer", "reviewer"]
+
+
+def test_a_fix_for_a_bug_too_rare_to_measure_is_not_merged(repo, tmp_path):
+    loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1}, [{}])
+    while not loop.store.row("select * from bugs"):
+        loop.step()
+    loop.store.update("bugs", 1, label="sometimes", failure_rate=0, passes=59)
+    loop.run()
+    assert state(loop)[0] == [("b", "parked", "unproven: it fails too rarely to show that the patch fixes it")]
+    assert loop.store.row("select count(*) as n from results where purpose = 'new'")["n"] == 59
+
+
+def test_an_unreachable_model_stops_the_run(repo, tmp_path):
+    loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1}, [ConnectionError("down"), ConnectionError("down")])
+    assert loop.run() == "stopped: ConnectionError: down"
+    assert state(loop)[0] == [("b", "open", None)]
+
+
+class Killed(BaseException):
+    pass
+
+
+@pytest.mark.parametrize("part", range(4))
+@pytest.mark.parametrize("before", [True, False])
+def test_killed_at_every_save_while_fixing(repo, tmp_path, before, part):
+    head = app(repo, tmp_path, {"b": 1}, name="start")
+    done = 0
+    for n in range(part, 200, 4):
+        run_id, store = f"kill{n}", Store(tmp_path / "atf.db")
+        loop, agents = make_fixing_loop(repo, tmp_path / f"t{n}", {"b": 1}, [{"b": 1, "n": 1}, {}],
+                                        run_id=run_id, store=store, workers=1)  # fmt: skip
+        fix, left = loop.fix, n
+
+        def dying(real, before=before):
+            def call(*args, **kwargs):
+                nonlocal left
+                left -= 1
+                if left < 0 and before:
+                    raise Killed
+                result = real(*args, **kwargs)
+                if left < 0:
+                    raise Killed
+                return result
+
+            return call
+
+        store.add, store.update = dying(store.add), dying(store.update)
+        try:
+            loop.run()
+            break  # n is larger than the number of saves
+        except Killed:
+            done += 1
+        # A repeated agent call must get the same answer as the one that was lost
+        proposed = Store(tmp_path / "atf.db").rows(
+            "select a.* from attempts a join bugs b on b.id = a.bug_id where b.run_id = ? and a.state != 'new'", run_id
+        )
+        agents.turns = [{"b": 1, "n": 1}, {}][len(proposed) :]
+        again = make_loop(repo, tmp_path / f"t{n}", head, FakeKit(), fix=fix, run_id=run_id,
+                          store=Store(tmp_path / "atf.db"), workers=1)  # fmt: skip
+        again.hidden = loop.hidden
+        assert again.run() == "settled"
+        rows = again.store.rows(
+            "select a.state from attempts a join bugs b on b.id = a.bug_id where b.run_id = ? order by a.id", run_id
+        )
+        assert [r["state"] for r in rows] == ["rejected", "merged"], n
+        new = again.store.row(
+            "select count(*) as n from results where run_id = ? and purpose = 'new' and passed", run_id
+        )
+        assert new["n"] == 5
+    assert done > 8
+
+
+def test_one_line():
+    assert one_line("Stop  drafts\nleaking.") == "Stop drafts leaking"
+
+
+def test_differences_ignore_values_that_change_every_time():
+    def record(token, at, id_, title="A", path="/articles/a-1234abcd"):
+        body = {"token": token, "at": at, "comment": {"id": id_}, "title": title}
+        return {"race": False, "method": "GET", "path": path, "status": 200, "body": body}
+
+    old = [record("eyJa.b.c", "2026-01-01T00:00:00Z", 1)]
+    assert differences(old, [record("eyJx.y.z", "2027-02-02T10:00:00.123Z", 7, path="/articles/a-9999ffff")]) == []
+    assert len(differences(old, [record("eyJa.b.c", "2026-01-01T00:00:00Z", 1, title="B")])) == 1
+    twice = [record("eyJa.b.c", "2026-01-01T00:00:00Z", 1), record("eyJa.b.c", "2026-01-01T00:00:00Z", 1)]
+    other = [record("eyJa.b.c", "2026-01-01T00:00:00Z", 1), record("eyJa.b.c", "2026-01-01T00:00:00Z", 2)]
+    assert len(differences(twice, other)) == 1  # the same id twice is not two ids

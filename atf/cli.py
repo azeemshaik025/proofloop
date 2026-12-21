@@ -1,0 +1,122 @@
+import argparse
+import secrets
+import sys
+import time
+from contextlib import nullcontext
+from dataclasses import asdict, fields
+from pathlib import Path
+
+from atf.agents import MODELS, Agents
+from atf.check import check
+from atf.fix import Fixer
+from atf.kit import AppWontStart, Kit, SetupError
+from atf.loop import Loop, Settings
+from atf.pack import Pack, PackError
+from atf.repo import Repo
+from atf.report import report
+from atf.store import Store
+
+
+def cmd_run(args) -> int:
+    args.state.mkdir(parents=True, exist_ok=True)
+    store = Store(args.state / "atf.db")
+    if args.resume:
+        row = store.row("select * from runs where id = ?", args.resume)
+        if not row:
+            raise PackError(f"no run {args.resume}")
+        run_id, pack, repo = args.resume, Pack(row["pack"]), Repo(row["repo"])
+    else:
+        if not (args.pack and args.repo):
+            raise PackError("needs --pack and --repo, or --resume")
+        pack, repo = Pack(args.pack), Repo(args.repo)
+        run_id = time.strftime("%m%d-%H%M-") + secrets.token_hex(2)
+        settings = {f.name: getattr(args, f.name) for f in fields(Settings)}
+    pack.require_lock()
+    if not args.resume:
+        base = repo.sha(args.ref)
+        if repo.has("stabilized") and not repo.contains(base, "stabilized"):
+            raise PackError("`stabilized` has fixes that are not in this commit: use --ref stabilized")
+        store.start_run(run_id, str(pack.dir), str(repo.path), base, asdict(Settings(**settings)))
+    print(f"run {run_id}", flush=True)
+    run_pack(store, run_id, pack, repo, args.state / run_id, {r: getattr(args, r) for r in MODELS}, not args.no_fix)
+    work = args.state / run_id
+    text = report(store, run_id)
+    (work / "report.md").write_text(text)
+    print(text)
+    return 0
+
+
+def run_pack(store: Store, run_id: str, pack: Pack, repo: Repo, work: Path, models: dict, fix: bool = True) -> str:
+    with Kit(pack, run_id, work / "evidence") as kit, Agents(run_id, models) if fix else nullcontext() as agents:
+        fixer = Fixer(agents, pack.rules, pack.app["source"]) if fix else None
+        return Loop(store, run_id, kit, repo, pack.scenarios, work, fixer, pack.hidden).run()
+
+
+def cmd_report(args) -> int:
+    print(report(Store(args.state / "atf.db"), args.run))
+    return 0
+
+
+def cmd_approve(args) -> int:
+    pack = Pack(args.pack)
+    with Kit(pack, f"check-{secrets.token_hex(2)}", args.state / "check") as kit:
+        found = check(kit, pack, Path(args.source))
+    broken = {b["scenario"]: b for b in found["broken"]}
+    for scenario in (*pack.scenarios, *pack.hidden):
+        if scenario.id in broken:
+            print(f"The app breaks this now: {scenario.id} ({scenario.desc})")
+    print(f"{len(pack.rules)} rules, {len(pack.scenarios)} scenarios, {len(pack.hidden)} hidden variants\n")
+    for rule_id, rule in pack.rules.items():
+        guess = "  GUESS, not in its source" if rule_id in found["guesses"] else ""
+        print(f"{rule_id}{guess}\n  {rule['source']}: {rule['quote']}")
+        for scenario in (*pack.scenarios, *pack.hidden):
+            if scenario.rule == rule_id:
+                print(f"  - {scenario.desc}{' (hidden)' if scenario.hidden else ''}")
+    stop = [*found["problems"], *found["weak"]]
+    if stop:
+        print("\nCannot be approved:\n" + "\n".join(f"- {p}" for p in stop))
+        return 1
+    if not args.yes and input("\nApprove this pack? [y/N] ").strip().lower() != "y":
+        return 1
+    pack.lock()
+    print("Approved and locked.")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="atf", description="Finds, fixes and proves bugs in API backends")
+    parser.add_argument("--state", type=Path, default=Path("state"), help="where runs are kept")
+    commands = parser.add_subparsers(required=True)
+
+    run = commands.add_parser("run", help="run the loop")
+    run.add_argument("--pack", type=Path)
+    run.add_argument("--repo", type=Path, help="git repository under test")
+    run.add_argument("--ref", default="HEAD", help="commit to start from")
+    run.add_argument("--resume", metavar="RUN", help="continue an interrupted run")
+    for f in fields(Settings):
+        run.add_argument(f"--{f.name.replace('_', '-')}", type=f.type, default=f.default)
+    for role, model in MODELS.items():
+        run.add_argument(f"--{role}", metavar="MODEL", default=model, help=f"model for the {role}")
+    run.add_argument("--no-fix", action="store_true", help="only find bugs")
+    run.set_defaults(call=cmd_run)
+
+    show = commands.add_parser("report", help="print the report for a run")
+    show.add_argument("run")
+    show.set_defaults(call=cmd_report)
+
+    approve = commands.add_parser("approve", help="check a pack, show it, and lock it")
+    approve.add_argument("pack", type=Path)
+    approve.add_argument("--source", type=Path, required=True, help="folder with the app's code")
+    approve.add_argument("--yes", action="store_true", help="approve without asking")
+    approve.set_defaults(call=cmd_approve)
+
+    args = parser.parse_args()
+    try:
+        return args.call(args)
+    except (PackError, SetupError, AppWontStart) as exc:
+        print(f"atf: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

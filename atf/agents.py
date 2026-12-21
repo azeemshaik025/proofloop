@@ -1,0 +1,151 @@
+"""Every model call goes through `Agents.ask`. Another SDK would replace this file and `agent/`."""
+
+import json
+import os
+import queue
+import subprocess
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from atf.kit import CONTAINED, SetupError, docker
+
+KEY_FILE = Path(os.environ.get("ATF_KEY_FILE", "~/.config/testing-framework/anthropic-key")).expanduser()
+MODELS = {"fixer": "claude-opus-5-6", "reviewer": "claude-opus-5-6", "profiler": "claude-opus-5-6"}
+READ = ["Read", "Grep", "Glob"]
+WRITE = [*READ, "Edit", "Write"]
+SECONDS = 1500
+
+
+@dataclass
+class Answer:
+    data: dict | None  # what the agent returned, or None when it did not finish properly
+    problem: str
+    usd: float  # this call only
+    total_usd: float  # the whole conversation, including earlier calls
+    turns: int
+    session: str | None
+    model: str
+
+
+class Agents:
+    def __init__(self, run_id: str, models: dict[str, str] | None = None) -> None:
+        if not KEY_FILE.is_file():
+            raise SetupError(f"no API key at {KEY_FILE}")
+        self.name = f"atf-{run_id}-agents"
+        self.models = {**MODELS, **(models or {})}
+        self.close()
+        label = ["--label", f"atf={self.name}"]
+        docker("build", "-q", "-t", "atf-agent", str(Path(__file__).parent / "agent"))
+        docker("network", "create", "--internal", *label, self.name)
+        mount = f"type=bind,src={KEY_FILE},dst=/key,readonly"
+        docker(
+            "run", "-d", "--name", f"{self.name}-key", *label, *CONTAINED, "--mount", mount,
+            "atf-agent", "python", "/opt/keyproxy.py",
+        )  # fmt: skip
+        docker("network", "connect", "--alias", "models", self.name, f"{self.name}-key")
+
+    def close(self) -> None:
+        label = f"label=atf={self.name}"
+        if ids := docker("ps", "-aq", "--filter", label).stdout.split():
+            docker("rm", "-f", "-v", *ids)
+        if ids := docker("network", "ls", "-q", "--filter", label).stdout.split():
+            docker("network", "rm", *ids)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def command(self, container: str, work: Path, writable: list[str], evidence: Path, home: Path) -> list[str]:
+        """An agent sees its copy of the code, the evidence and its own notes. It can write to the last two lines."""
+        mounts = [
+            f"type=bind,src={work.resolve()},dst=/work,readonly",
+            f"type=bind,src={evidence.resolve()},dst=/evidence,readonly",
+            *(f"type=bind,src={(work / p).resolve()},dst=/work/{p}" for p in writable),
+            f"type=bind,src={home.resolve()},dst=/home/agent/.claude",
+        ]
+        env = {
+            "ANTHROPIC_BASE_URL": "http://models:8080",
+            "ANTHROPIC_API_KEY": "added-by-the-proxy",
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            "DISABLE_AUTOUPDATER": "1",
+        }
+        limits = [x if x != "512m" else "2g" for x in CONTAINED]
+        return [
+            "docker", "run", "-i", "--rm", "--name", container, "--label", f"atf={self.name}",
+            "--network", self.name, "--read-only", "--tmpfs", "/tmp", "--tmpfs", "/home/agent:uid=1000", *limits,
+            *(x for m in mounts for x in ("--mount", m)),
+            *(x for k, v in env.items() for x in ("-e", f"{k}={v}")),
+            "atf-agent", "python", "-u", "/opt/runner.py",
+        ]  # fmt: skip
+
+    def ask(
+        self, role: str, prompt: str, system: str, schema: dict, *, work: Path, evidence: Path, notes: Path,
+        max_turns: int, max_usd: float, writable: list[str] | None = None,
+        on_try: Callable[[], str] | None = None, session: str | None = None, spent: float = 0,
+    ) -> Answer:  # fmt: skip
+        """Runs one agent to the end. `notes` keeps its transcript and what is needed to resume it.
+
+        `spent` and `max_usd` count the whole conversation when `session` continues an earlier one.
+        """
+        home = notes / "home"
+        home.mkdir(parents=True, exist_ok=True)
+        model = self.models[role]
+        job = {
+            "model": model, "prompt": prompt, "system": system, "schema": schema, "session": session,
+            "tools": WRITE if writable else READ, "can_try": bool(on_try), "max_turns": max_turns, "max_usd": max_usd,
+        }  # fmt: skip
+        container = f"{self.name}-{role}-{os.urandom(4).hex()}"
+        process = subprocess.Popen(
+            self.command(container, work, writable or [], evidence, home),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )  # fmt: skip
+        lines: queue.Queue[str | None] = queue.Queue()
+
+        def read() -> None:
+            for line in process.stdout:
+                lines.put(line)
+            lines.put(None)
+
+        threading.Thread(target=read, daemon=True).start()
+        result, last, deadline = None, "", time.monotonic() + SECONDS
+        try:
+            with (notes / "transcript.jsonl").open("a") as transcript:
+                transcript.write(json.dumps({"event": "job", **job}) + "\n")
+                process.stdin.write(json.dumps(job) + "\n")
+                process.stdin.flush()
+                while (line := lines.get(timeout=max(1, deadline - time.monotonic()))) is not None:
+                    transcript.write(line)
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        last = line.strip()
+                        continue
+                    if event["event"] == "try":
+                        process.stdin.write(json.dumps({"text": on_try()}) + "\n")
+                        process.stdin.flush()
+                    elif event["event"] == "result":
+                        result = event
+                    elif event["event"] in ("broken", "stderr"):
+                        last = event.get("error") or event.get("line") or last
+        except queue.Empty:
+            # The real cost is unknown, so count the most it can have been
+            return Answer(None, f"no answer in {SECONDS} seconds", max_usd - spent, max_usd, 0, session, model)
+        except BrokenPipeError:
+            pass
+        finally:
+            docker("rm", "-f", container, check=False)
+            process.wait()
+        if result is None:
+            raise SetupError(f"the {role} did not start or lost its connection: {last[-500:]}")
+        if result["api_error"]:
+            raise SetupError(f"the model API answered {result['api_error']}: {str(result['text'])[:300]}")
+        done = result["outcome"] == "success" and isinstance(result["data"], dict)
+        problem = "" if done else f"{result['outcome']}: {result['errors'] or result['text']}"[:500]
+        total = result["usd"] or 0
+        data = result["data"] if done else None
+        return Answer(data, problem, max(0, total - spent), total, result["turns"], result["session"], model)

@@ -1,3 +1,4 @@
+import threading
 from collections import Counter
 
 import pytest
@@ -58,6 +59,15 @@ def test_a_bug_too_rare_to_measure_needs_59_passes(repo, tmp_path):
         loop.step()
     (bug,) = bugs(loop)
     assert (bug["label"], bug["failure_rate"], bug["passes"]) == ("sometimes", 0, 59)
+
+
+def test_a_failure_drops_the_runs_that_are_still_waiting(repo, tmp_path):
+    loop = make_loop(repo, tmp_path, app(repo, tmp_path, {"a": 1}), FakeKit(delay=0.02), workers=2)
+    worker = threading.Thread(target=loop.step, daemon=True)
+    worker.start()
+    worker.join(timeout=3)
+    assert not worker.is_alive()
+    assert len(loop.kit.calls) < 6
 
 
 def test_two_scenarios_with_one_cause_get_a_bug_each(repo, tmp_path):

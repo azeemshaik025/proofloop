@@ -1,0 +1,340 @@
+"""Fixes one bug: agents propose, code proves, a reviewer may block, and the smallest proven change is merged."""
+
+import json
+import re
+import shutil
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from atf.loop import BadBuild, Loop
+
+MAX_LINES = 400
+MAX_TRIES = 15
+OLD_RUNS = 5
+
+FIXER = """You fix one bug in a backend application.
+
+The code is in /work. You can change only these folders: {folders}. Everything else is read-only.
+The evidence of the failure is in /evidence: failures.json says what was wrong, traffic.json has every request and \
+response in order, app.log is the app's output, tables.json is the database afterwards.
+
+How to work:
+- Find the cause in the code. Fix the cause, not the one request in the evidence.
+- The rule must hold for every input, user and endpoint it covers. Your change is also tested with cases you do not \
+see. Look for other places in the code that break the same rule.
+- Make the smallest change that does this, in the style of the code around it. Do not refactor, and do not change \
+behaviour that the rule does not cover.
+- A model change needs a migration.
+- Call try_change to run the failing scenario on your change. It takes a few seconds.
+
+Never special-case the values in the evidence. If the code cannot be fixed within the folders you may change, answer \
+`cannot_fix`. If the rule contradicts the app's documentation or itself, answer `rule_looks_wrong`. Both are good \
+answers when they are true."""
+
+FIX_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["outcome", "explanation", "commit_message"],
+    "properties": {
+        "outcome": {"enum": ["fixed", "cannot_fix", "rule_looks_wrong"]},
+        "explanation": {"type": "string", "description": "The cause and what you did, in at most three sentences"},
+        "commit_message": {
+            "type": "string",
+            "description": "One line under 72 characters, imperative, naming the effect. Empty if not fixed",
+        },
+    },
+}
+
+REVIEWER = """You review one change to a backend application. Tests have already proven that the failing case now \
+passes and that known behaviour still works. Your job is what tests miss.
+
+The changed code is in /work, read-only. In /evidence, change.diff is the change, differences.txt lists every \
+response that changed across all tests, and the other files describe the original failure.
+
+Answer `block` only for a concrete problem you can point to in the code:
+- The change special-cases the failing input, so the rule is still broken for other inputs. Name one.
+- It breaks or weakens other behaviour, such as a permission, a validation or stored data. Name the case.
+- It hides the failure instead of fixing it.
+Do not block for style, naming, missing tests, or problems that were there before. Otherwise answer \
+`no_objection`."""
+
+REVIEW_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["verdict", "reason"],
+    "properties": {
+        "verdict": {"enum": ["block", "no_objection"]},
+        "reason": {"type": "string", "description": "At most three sentences"},
+    },
+}
+
+
+def one_line(text: str, limit: int = 72) -> str:
+    return re.sub(r"\s+", " ", text).strip().rstrip(".")[:limit]
+
+
+class Fixer:
+    """Called by the loop with a labelled bug. Each call does one step and saves it."""
+
+    def __init__(self, agents, rules: dict, writable: list[str]) -> None:
+        self.agents, self.rules, self.writable = agents, rules, writable
+
+    def __call__(self, loop: Loop, bug) -> None:
+        attempts = loop.store.rows("select * from attempts where bug_id = ? order by id", bug["id"])
+        in_state = {s: [a for a in attempts if a["state"] == s] for s in ("new", "proposed", "approved", "proven")}
+        if not attempts:
+            with loop.store.together():
+                for n in range(loop.settings.fixers):
+                    loop.store.add("attempts", bug_id=bug["id"], fixer=n + 1, round=1)
+        elif in_state["new"]:
+            self.propose(loop, bug, in_state["new"], attempts)
+        elif in_state["proposed"]:
+            self.prove(loop, bug, in_state["proposed"][0])
+        elif in_state["approved"]:
+            self.merge(loop, bug, in_state["approved"][0])
+        elif in_state["proven"] and bug["failure_rate"] > 0:
+            self.review(loop, bug, min(in_state["proven"], key=lambda a: (a["lines"], a["id"])))
+        elif in_state["proven"] or any(a["state"] == "unproven" for a in attempts):
+            loop.park(bug, "unproven: it fails too rarely to show that the patch fixes it")
+        else:
+            wrong = next((a["reason"] for a in attempts if a["state"] == "rule looks wrong"), None)
+            loop.park(bug, f"the rule looks wrong: {wrong}" if wrong else "no fix survived")
+
+    # Propose
+
+    def folder(self, loop: Loop, attempt, round_: int | None = None) -> Path:
+        return loop.work / "attempts" / f"{attempt['bug_id']}-{attempt['fixer']}" / f"round{round_ or attempt['round']}"
+
+    def propose(self, loop: Loop, bug, waiting: list, attempts: list) -> None:
+        def ask(attempt):
+            return attempt, loop.trusted(lambda: self.ask_fixer(loop, bug, attempt, attempts))
+
+        with ThreadPoolExecutor(len(waiting)) as pool:
+            for attempt, answer in pool.map(ask, waiting):
+                with loop.store.together():
+                    self.charge(loop, bug, "fixer", answer)
+                    loop.store.update("attempts", attempt["id"], **self.outcome(loop, bug, attempt, answer))
+
+    def charge(self, loop: Loop, bug, role: str, answer) -> None:
+        loop.store.add(
+            "costs", run_id=loop.run_id, bug_id=bug["id"], role=role, model=answer.model, usd=answer.usd,
+            turns=answer.turns, detail=answer.problem,
+        )  # fmt: skip
+
+    def ask_fixer(self, loop: Loop, bug, attempt, attempts: list):
+        """Starts from a clean copy every time, so an interrupted round leaves nothing behind."""
+        folder, evidence = self.folder(loop, attempt), self.folder(loop, attempt) / "evidence"
+        shutil.rmtree(folder, ignore_errors=True)
+        failure = loop.store.row("select * from results where id = ?", bug["result_id"])
+        earlier = [a for a in attempts if a["fixer"] == attempt["fixer"] and a["round"] < attempt["round"]]
+        loop.repo.export(earlier[-1]["head"] if earlier else bug["head"], folder / "src")
+        loop.kit.copy_evidence(failure["evidence"], evidence)
+        spent = 0.0
+        if earlier:
+            shutil.copytree(self.folder(loop, attempt, earlier[-1]["round"]) / "home", folder / "home")
+            if earlier[-1]["evidence"]:
+                loop.kit.copy_evidence(earlier[-1]["evidence"], evidence / "rejected")
+            spent = json.loads(earlier[-1]["session"])["usd"]
+            prompt = (
+                f"Your change was rejected.\n\n{earlier[-1]['reason']}\n\n"
+                + ("The evidence is in /evidence/rejected.\n\n" if earlier[-1]["evidence"] else "")
+                + "Correct your change and answer again."
+            )
+        else:
+            prompt = self.first_prompt(loop, bug, failure)
+        tries = 0
+
+        def on_try() -> str:
+            nonlocal tries
+            tries += 1
+            if tries > MAX_TRIES:
+                return "You have used all your tries. Finish with what you know."
+            return self.try_change(loop, bug, folder / "src")
+
+        return self.agents.ask(
+            "fixer", prompt, FIXER.format(folders=", ".join(f"/work/{p}" for p in self.writable)), FIX_SCHEMA,
+            work=folder / "src", evidence=evidence, notes=folder, writable=self.writable, on_try=on_try,
+            max_turns=loop.settings.turns, max_usd=loop.settings.fixer_usd, spent=spent,
+            session=json.loads(earlier[-1]["session"])["id"] if earlier else None,
+        )  # fmt: skip
+
+    def first_prompt(self, loop: Loop, bug, failure) -> str:
+        rule = self.rules[bug["rule"]]
+        often = (
+            "It fails every time."
+            if bug["label"] == "always"
+            else f"It fails in about {bug['failure_rate']:.0%} of runs, so look for a timing or ordering problem."
+        )
+        return (
+            f"The rule, from {rule['source']}:\n\n> {rule['quote']}\n\n"
+            f"The scenario that breaks it: {loop.scenarios[bug['scenario']].desc}. {often}\n\n"
+            f"What went wrong:\n\n{loop.kit.describe(failure['evidence'])}"
+        )
+
+    def try_change(self, loop: Loop, bug, src: Path) -> str:
+        runs = 1 if bug["label"] == "always" else OLD_RUNS
+        try:
+            build = loop.kit.build(src, "try")
+            results = [loop.kit.run(loop.scenarios[bug["scenario"]], build) for _ in range(runs)]
+        except BadBuild as exc:
+            return f"The app does not start with your change. {exc}"
+        failed = [r for r in results if not r.passed]
+        if not failed:
+            return f"The scenario passes ({runs} of {runs} runs)."
+        return f"The scenario fails in {len(failed)} of {runs} runs.\n\n{loop.kit.describe(failed[0].evidence)}"
+
+    def outcome(self, loop: Loop, bug, attempt, answer) -> dict:
+        session = json.dumps({"id": answer.session, "usd": answer.total_usd})
+        if answer.data is None:
+            return {"state": "failed", "reason": answer.problem, "session": session}
+        said = answer.data["explanation"]
+        if answer.data["outcome"] != "fixed":
+            state = "gave up" if answer.data["outcome"] == "cannot_fix" else "rule looks wrong"
+            return {"state": state, "reason": said, "session": session}
+        folder = self.folder(loop, attempt)
+        message = one_line(answer.data["commit_message"]) or f"Fix {bug['rule']}"
+        head = loop.repo.commit(bug["head"], folder / "src", message)
+        diff = loop.repo.diff(bug["head"], head)
+        (folder / "change.diff").write_text(diff)
+        lines = sum(bool(re.match(r"[+-](?![+-]{2} )", line)) for line in diff.splitlines())
+        if not lines or lines > MAX_LINES:
+            reason = f"the patch changes {lines} lines" if lines else "the agent changed nothing"
+            return {"state": "failed", "reason": reason, "session": session}
+        return {"state": "proposed", "head": head, "summary": said, "lines": lines, "session": session}
+
+    # Prove
+
+    def prove(self, loop: Loop, bug, attempt) -> None:
+        """The next unfinished check. Checks 1 to 4 give feedback, check 5 does not."""
+        links = {"bug_id": bug["id"], "attempt_id": attempt["id"]}
+        name, new = bug["scenario"], attempt["head"]
+
+        def results(purpose: str) -> list:
+            return loop.store.rows(
+                "select * from results where attempt_id = ? and purpose = ? order by id", attempt["id"], purpose
+            )
+
+        # 1. Only allowed paths changed
+        if bad := self.not_allowed(loop.repo.changes(bug["head"], new)):
+            return self.reject(loop, attempt, f"You may not change {', '.join(bad)}.")
+
+        # 2. The scenario still fails on the old code
+        old = results("old")
+        if all(r["passed"] for r in old):
+            needed = 1 if bug["label"] == "always" else bug["passes"]
+            if missing := needed - len(old):
+                loop.measure(bug["head"], [name] * missing, "old", stop_on_failure=True, **links)
+                return None
+            return loop.store.update(
+                "attempts", attempt["id"], state="unproven", reason="the scenario no longer fails on the old code"
+            )
+
+        # 3. It passes on the new code, often enough for its label
+        try:
+            build = loop.build(new, known=False)
+            done = results("new")
+            if failed := next((r for r in done if not r["passed"]), None):
+                often = f"The scenario still fails (run {len(done)} of {bug['passes']}).\n\n"
+                return self.reject(loop, attempt, often + loop.kit.describe(failed["evidence"]), failed["evidence"])
+            if missing := bug["passes"] - len(done):
+                loop.measure(new, [name] * missing, "new", stop_on_failure=True, build=build, **links)
+                return None
+
+            # 4. Every other scenario passes, unless it was broken before
+            others = results("others")
+            if missing := loop.scenarios.keys() - {name} - {r["scenario"] for r in others}:
+                loop.measure(new, sorted(missing), "others", build=build, **links)
+                return None
+            for r in others:
+                if r["passed"]:
+                    continue
+                before = [o for o in results("others-old") if o["scenario"] == r["scenario"]]
+                if all(o["passed"] for o in before):
+                    if missing := OLD_RUNS - len(before):
+                        loop.measure(
+                            bug["head"], [r["scenario"]] * missing, "others-old", stop_on_failure=True, **links
+                        )
+                        return None
+                    broke = f"Your change breaks other behaviour: {loop.scenarios[r['scenario']].desc}.\n\n"
+                    return self.reject(loop, attempt, broke + loop.kit.describe(r["evidence"]), r["evidence"])
+
+            # 5. Every hidden variant of the rule passes
+            hidden = results("hidden")
+            if failed := next((r for r in hidden if not r["passed"]), None):
+                reason = f"hidden variant {failed['scenario']} fails"
+                return loop.store.update("attempts", attempt["id"], state="rejected", reason=reason)
+            names = {s.id for s in loop.hidden.values() if s.rule == bug["rule"]}
+            if missing := names - {r["scenario"] for r in hidden}:
+                loop.measure(new, sorted(missing), "hidden", stop_on_failure=True, build=build, **links)
+                return None
+        except BadBuild as exc:
+            return self.reject(loop, attempt, f"The app does not start with your change. {exc}")
+
+        changed = self.differences(loop, bug, [*others, *done[:1]])
+        (self.folder(loop, attempt) / "differences.txt").write_text(changed)
+        return loop.store.update("attempts", attempt["id"], state="proven")
+
+    def not_allowed(self, changes: list[tuple[str, str]]) -> list[str]:
+        """Changed paths outside the allowed folders, and links, which can point anywhere."""
+        plain = {"000000", "100644", "100755"}
+        inside = tuple(f"{p.rstrip('/')}/" for p in self.writable)
+        return [p for mode, p in changes if mode not in plain or not (p.startswith(inside) or p in self.writable)]
+
+    def reject(self, loop: Loop, attempt, reason: str, evidence: str | None = None) -> None:
+        with loop.store.together():
+            loop.store.update("attempts", attempt["id"], state="rejected", reason=reason, evidence=evidence)
+            if attempt["round"] <= loop.settings.resubmissions:
+                loop.store.add("attempts", bug_id=attempt["bug_id"], fixer=attempt["fixer"], round=attempt["round"] + 1)
+
+    def differences(self, loop: Loop, bug, results: list) -> str:
+        """How answers changed in every scenario that ran on both versions."""
+        found = []
+        for r in results:
+            old = loop.store.row(
+                "select evidence from results where run_id = ? and head = ? and scenario = ? "
+                "and attempt_id is null order by id desc",
+                loop.run_id, bug["head"], r["scenario"],
+            )  # fmt: skip
+            if old and (changed := loop.kit.differences(old["evidence"], r["evidence"])):
+                found.append(f"## {loop.scenarios[r['scenario']].desc}\n\n" + "\n\n".join(changed))
+        return "\n\n".join(found) or "No response changed."
+
+    # Review and merge
+
+    def review(self, loop: Loop, bug, attempt) -> None:
+        folder = self.folder(loop, attempt)
+        rule = self.rules[bug["rule"]]
+        prompt = (
+            f"The rule, from {rule['source']}:\n\n> {rule['quote']}\n\n"
+            f"The scenario that failed: {loop.scenarios[bug['scenario']].desc}.\n\n"
+            f"The author's explanation: {attempt['summary']}\n\n"
+            f"The change:\n\n```diff\n{(folder / 'change.diff').read_text()}```"
+        )
+
+        def ask(notes: Path):
+            shutil.rmtree(notes, ignore_errors=True)
+            failure = loop.store.row("select evidence from results where id = ?", bug["result_id"])
+            loop.kit.copy_evidence(failure["evidence"], notes / "evidence")
+            for name in ("change.diff", "differences.txt"):
+                shutil.copy(folder / name, notes / "evidence" / name)
+            return self.agents.ask(
+                "reviewer", prompt, REVIEWER, REVIEW_SCHEMA, work=loop.source(attempt["head"]),
+                evidence=notes / "evidence", notes=notes, max_turns=loop.settings.turns,
+                max_usd=loop.settings.fixer_usd,
+            )  # fmt: skip
+
+        for n in (1, 2):
+            answer = loop.trusted(lambda n=n: ask(folder / f"review{n}"))
+            self.charge(loop, bug, "reviewer", answer)
+            if answer.data:
+                break
+        verdict = answer.data or {"verdict": "block", "reason": f"the reviewer gave no answer: {answer.problem}"}
+        state = "approved" if verdict["verdict"] == "no_objection" else "blocked"
+        loop.store.update("attempts", attempt["id"], state=state, reason=verdict["reason"])
+
+    def merge(self, loop: Loop, bug, attempt) -> None:
+        loop.repo.set_branch("stabilized", attempt["head"])
+        with loop.store.together():
+            loop.store.update("attempts", attempt["id"], state="merged")
+            loop.store.update("bugs", bug["id"], state="merged")
+            loop.store.update("runs", loop.run_id, head=attempt["head"])

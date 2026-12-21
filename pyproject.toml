@@ -9,7 +9,7 @@ dependencies = ["psycopg[binary]>=3.3", "pyyaml>=6.0"]
 atf = "atf.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=9", "ruff>=0.14"]
+dev = ["pytest>=9", "pytest-xdist>=3.8", "ruff>=0.14"]
 
 [build-system]
 requires = ["hatchling"]
@@ -20,6 +20,7 @@ packages = ["atf"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-n 4 --dist worksteal"
 markers = ["docker: needs a running Docker daemon"]
 
 [tool.ruff]

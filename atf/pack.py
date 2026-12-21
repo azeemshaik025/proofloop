@@ -1,5 +1,4 @@
 import hashlib
-import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -125,14 +124,16 @@ class Pack:
         }
 
     def lock(self) -> None:
-        (self.dir / "pack.lock").write_text(json.dumps(self.digests(), indent=1) + "\n")
+        """Same layout as `sha256sum`."""
+        (self.dir / "pack.lock").write_text("".join(f"{d}  {name}\n" for name, d in self.digests().items()))
 
     def changed_since_lock(self) -> list[str]:
         """Files that differ from what was approved. Raises if nothing was approved."""
         path = self.dir / "pack.lock"
         if not path.is_file():
             raise PackError("the pack is not approved: run `atf approve`")
-        locked, now = json.loads(path.read_text()), self.digests()
+        locked = {name: digest for digest, name in (line.split("  ", 1) for line in path.read_text().splitlines())}
+        now = self.digests()
         return sorted(n for n in locked.keys() | now.keys() if locked.get(n) != now.get(n))
 
     def require_lock(self) -> None:

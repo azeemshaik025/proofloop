@@ -26,3 +26,15 @@ def test_paths_with_spaces_and_accents_survive(repo, tmp_path):
     tree = repo.export(old, tmp_path / "copy")
     (tree / "app/a bé.py").write_text("1\n")
     assert repo.changes(old, repo.commit(old, tree, "Add a file")) == [("100644", "app/a bé.py")]
+
+
+def test_knows_which_commits_hold_a_branch(repo, tmp_path):
+    old = repo.sha("main")
+    tree = repo.export(old, tmp_path / "copy")
+    (tree / "app/new.py").write_text("1")
+    new = repo.commit(old, tree, "Add a file")
+    assert not repo.has("stabilized")
+    repo.set_branch("stabilized", new)
+    assert repo.has("stabilized")
+    assert not repo.contains(old, "stabilized")
+    assert repo.contains(new, "main")

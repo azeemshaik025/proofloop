@@ -1,6 +1,7 @@
 import json
 import sqlite3
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 SCHEMA = """
@@ -56,6 +57,17 @@ class Store:
     def update(self, table: str, row_id: int | str, **values) -> None:
         sets = ", ".join(f"{k} = ?" for k in values)
         self.db.execute(f"update {table} set {sets} where id = ?", (*values.values(), row_id))
+
+    @contextmanager
+    def together(self):
+        """Several changes that are saved as one."""
+        self.db.execute("begin immediate")
+        try:
+            yield
+        except BaseException:
+            self.db.execute("rollback")
+            raise
+        self.db.execute("commit")
 
     def start_run(self, run_id: str, pack: str, repo: str, head: str, settings: dict) -> None:
         self.db.execute(

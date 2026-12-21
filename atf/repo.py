@@ -27,6 +27,13 @@ class Repo:
     def sha(self, ref: str) -> str:
         return self.git("rev-parse", "--verify", f"{ref}^{{commit}}").strip()
 
+    def has(self, branch: str) -> bool:
+        return bool(self.git("for-each-ref", f"refs/heads/{branch}"))
+
+    def contains(self, sha: str, ref: str) -> bool:
+        """Whether `ref` is `sha` or one of its ancestors."""
+        return self.git("merge-base", sha, ref).strip() == self.sha(ref)
+
     def export(self, sha: str, dest: Path) -> Path:
         dest.mkdir(parents=True)
         with tarfile.open(fileobj=io.BytesIO(self.git("archive", "--format=tar", sha, text=False))) as tar:

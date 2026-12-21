@@ -1,0 +1,149 @@
+import json
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+import yaml
+
+from atf.kit import AppWontStart, Kit, SetupError, docker
+from atf.pack import Pack
+
+pytestmark = pytest.mark.docker
+MINIAPP = Path(__file__).parent / "miniapp"
+OK = {"type": "object", "required": ["ok"], "properties": {"ok": {"type": "boolean"}}}
+
+
+def operation(schema, *others):
+    answer = {"description": "x", "content": {"application/json": {"schema": schema}}}
+    return {"responses": {"200": answer, **{s: {"description": "x"} for s in others}}}
+
+
+OPENAPI = {
+    "openapi": "3.1.0",
+    "info": {"title": "Mini", "version": "1"},
+    "paths": {
+        "/notes": {"post": operation({}, "201", "422")},
+        "/leaky": {"post": operation({}, "422")},
+        "/claim": {"post": operation(OK, "409")},
+        "/off-spec": {"get": operation({"type": "object", "properties": {"id": {"type": "integer"}}})},
+        **{p: {"get": operation(OK, "500")} for p in ("/crash", "/hidden-crash", "/exit", "/outside", "/health")},
+    },
+}
+
+
+def get(path, test="current.res.status == 200"):
+    return {"req": {path: {"get": {"body": None}}}, "test": test}
+
+
+def post(path, body, test):
+    return {"req": {path: {"post": {"body": {"application/json": body}}}}, "test": test}
+
+
+CLAIM = {"command": "race", "stdin": yaml.safe_dump({"n": 4, "requests": [{"method": "POST", "path": "/claim"}]})}
+STEPS = {
+    "good": {
+        "note": post("/notes", {"text": "hi"}, "current.res.status == 201"),
+        "row": {"db": {"query": "select text from notes"}, "test": 'current.rows[0].text == "hi"'},
+        "proof": post("/notes", {"text": ""}, "current.res.status == 422"),
+    },
+    "wrong": {"proof": post("/notes", {"text": "hi"}, 'current.res.body.text == "bye"')},
+    "off-spec": {"proof": get("/off-spec")},
+    "leaky": {"proof": post("/leaky", {}, "current.res.status == 422")},
+    "crash": {"proof": get("/crash", "current.res.status == 500")},
+    "hidden-crash": {"proof": get("/hidden-crash")},
+    "exit": {"proof": get("/exit", "current.res.status == 502")},
+    "claim": {"proof": {"exec": CLAIM, "test": "count(fromJSON(current.stdout).statuses, {# == 200}) == 1"}},
+    "outside": {"proof": get("/outside", "current.res.body.ok == false")},
+}
+
+
+@pytest.fixture(scope="module")
+def pack(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("pack")
+    (folder / "scenarios").mkdir()
+    (folder / "openapi.yml").write_text(json.dumps(OPENAPI))
+    (folder / "rules.yaml").write_text("rule: {source: x, quote: y}")
+    (folder / "app.yaml").write_text(
+        "{port: 9000, health: /health, migrate: python app.py migrate, openapi: openapi.yml, source: [app.py],"
+        ' env: {DATABASE_URL: "{db_url}"}}'
+    )
+    for name, steps in STEPS.items():
+        path = folder / f"scenarios/{name}.yml"
+        path.write_text(yaml.safe_dump({"desc": name, "labels": ["rule"], "steps": steps}, sort_keys=False))
+    return Pack(folder)
+
+
+@pytest.fixture(scope="module")
+def kit(pack, tmp_path_factory):
+    with Kit(pack, f"kit-{os.getpid()}", tmp_path_factory.mktemp("out")) as kit:
+        yield kit
+
+
+@pytest.fixture(scope="module")
+def build(kit):
+    return kit.build(MINIAPP, "v1")
+
+
+def play(kit, build, name):
+    return kit.run(next(s for s in kit.pack.scenarios if s.id == name), build)
+
+
+def test_a_passing_scenario_starts_clean_each_time(kit, build):
+    for _ in range(2):
+        result = play(kit, build, "good")
+        assert result.failures == []
+    assert [r["status"] for r in result.traffic()] == [201, 422]
+
+
+@pytest.mark.parametrize(
+    ("name", "validator", "message"),
+    [
+        ("wrong", "scenario", '"hi"'),
+        ("off-spec", "api spec", "failed to validate schema"),
+        ("leaky", "side effects", "changed notes"),
+        ("crash", "crash", "returned 500"),
+        ("hidden-crash", "crash", "Traceback"),
+        ("exit", "crash", "the app process exited"),
+        ("claim", "scenario", "count("),
+    ],
+)
+def test_each_validator_catches_its_failure(kit, build, name, validator, message):
+    result = play(kit, build, name)
+    assert any(f["validator"] == validator and message in f["message"] for f in result.failures), result.failures
+    assert (Path(result.evidence) / "app.log").exists()
+
+
+def test_the_app_cannot_reach_the_internet(kit, build):
+    assert play(kit, build, "outside").failures == []
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "stage"),
+    [
+        ("create table notes", "create tabel notes", "migrate"),
+        ("import json", "import jsonn", "migrate"),
+        ('"0.0.0.0", 9000', '"0.0.0.0", "x"', "start"),
+    ],
+)
+def test_an_app_that_does_not_start(kit, tmp_path, old, new, stage):
+    src = shutil.copytree(MINIAPP, tmp_path / "src")
+    code = (src / "app.py").read_text()
+    assert old in code
+    (src / "app.py").write_text(code.replace(old, new))
+    with pytest.raises(AppWontStart) as caught:
+        play(kit, kit.build(src, f"bad{abs(hash(old)) % 1000}"), "good")
+    assert caught.value.stage == stage
+
+
+def test_a_dead_database_is_a_setup_error_and_nothing_is_left_behind(pack, tmp_path):
+    kit = Kit(pack, "kit-dead", tmp_path)
+    try:
+        build = kit.build(MINIAPP, "v1")
+        docker("stop", "-t", "0", "atf-kit-dead-db")
+        with pytest.raises(SetupError):
+            play(kit, build, "good")
+    finally:
+        kit.close()
+    for command in (["ps", "-aq"], ["network", "ls", "-q"], ["images", "-q"]):
+        assert docker(*command, "--filter", "label=atf=atf-kit-dead").stdout == ""
