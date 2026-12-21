@@ -77,8 +77,10 @@ class Proxy:
         sent = request.rfile.read(int(request.headers.get("Content-Length") or 0))
         watch = self.fingerprint if self.fingerprint and not raced else None
         before = watch() if watch else {}
-        conn = self.connect()
+        conn, reached = self.connect(), False
         try:
+            conn.connect()
+            reached = True
             headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP}
             conn.request(request.command, request.path, sent or None, headers)
             answer = conn.getresponse()
@@ -106,7 +108,7 @@ class Proxy:
             "changed": sorted(t for t in before | after if before.get(t) != after.get(t)),
         }
         if error:
-            record["error"] = error
+            record |= {"error": error, "reached": reached}
         with self.lock:
             self.records.append(record)
         if self.tamper and self.tamper[0] == step:

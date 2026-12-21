@@ -30,6 +30,14 @@ class Answer:
     model: str
 
 
+class ModelError(SetupError):
+    """The model API failed. `answer` holds what the call cost until then."""
+
+    def __init__(self, message: str, answer: Answer) -> None:
+        self.answer = answer
+        super().__init__(message)
+
+
 class Agents:
     def __init__(self, run_id: str, models: dict[str, str] | None = None) -> None:
         if not KEY_FILE.is_file():
@@ -142,10 +150,12 @@ class Agents:
             process.wait()
         if result is None:
             raise SetupError(f"the {role} did not start or lost its connection: {last[-500:]}")
+        total = result["usd"] or 0
+        used = {"usd": max(0, total - spent), "total_usd": total, "turns": result["turns"]}
         if result["api_error"]:
-            raise SetupError(f"the model API answered {result['api_error']}: {str(result['text'])[:300]}")
+            problem = f"the model API answered {result['api_error']}: {str(result['text'])[:300]}"
+            raise ModelError(problem, Answer(None, problem, **used, session=result["session"], model=model))
         done = result["outcome"] == "success" and isinstance(result["data"], dict)
         problem = "" if done else f"{result['outcome']}: {result['errors'] or result['text']}"[:500]
-        total = result["usd"] or 0
         data = result["data"] if done else None
-        return Answer(data, problem, max(0, total - spent), total, result["turns"], result["session"], model)
+        return Answer(data, problem, **used, session=result["session"], model=model)

@@ -3,8 +3,10 @@ import os
 import pytest
 from fakes import FakeKit, app, make_fixing_loop, make_loop
 
+from atf.agents import Answer, ModelError
 from atf.fix import MAX_LINES, one_line
 from atf.kit.compare import differences
+from atf.loop import BadBuild
 from atf.store import Store
 
 
@@ -135,6 +137,43 @@ def test_an_unreachable_model_stops_the_run(repo, tmp_path):
     loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1}, [ConnectionError("down"), ConnectionError("down")])
     assert loop.run() == "stopped: ConnectionError: down"
     assert state(loop)[0] == [("b", "open", None)]
+
+
+def test_what_a_broken_model_call_cost_is_counted(repo, tmp_path):
+    lost = ModelError("the model API answered 529", Answer(None, "529", 2, 2, 5, "s1", "fake"))
+    loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1}, [lost, {}])
+    assert loop.run() == "settled"
+    assert state(loop)[0] == [("b", "merged", None)]
+    assert loop.store.spent("r1") == 2 + 1 + 0.5
+
+
+def test_one_failed_start_does_not_reject_a_good_fix(repo, tmp_path):
+    loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1}, [{}])
+    real, failed = loop.kit.run, []
+
+    def run(scenario, build):
+        if not build and not failed:
+            failed.append(1)
+            raise BadBuild("start failed: no answer")
+        return real(scenario, build)
+
+    loop.kit.run = run
+    loop.run()
+    assert failed and [t[:3] for t in state(loop)[1]] == [(1, 1, "merged")]
+
+
+def test_an_older_failure_seen_while_proving_becomes_its_own_bug(repo, tmp_path):
+    loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1, "c": 1}, [{"c": 1}, {}], workers=1)
+    real = loop.kit.run
+
+    def run(scenario, build):
+        # After the first merge `c` would pass a clean run, as a rare failure can
+        clean = loop.head != start and not loop.store.row("select 1 from bugs where state = 'open'")
+        return real(scenario, {} if clean else build)
+
+    start, loop.kit.run = loop.head, run
+    loop.run()
+    assert [b[0] for b in state(loop)[0]] == ["b", "c"]
 
 
 class Killed(BaseException):

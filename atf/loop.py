@@ -95,9 +95,10 @@ class Loop:
         return {r["scenario"] for r in rows}
 
     def unexplained_failure(self):
-        """A failed clean run on the current commit that has no bug yet."""
+        """A failure on the current commit that has no bug yet. `others` ran while this commit was being proven."""
         rows = self.store.rows(
-            "select * from results where run_id = ? and head = ? and purpose = 'clean' and not passed order by id",
+            "select * from results where run_id = ? and head = ? and purpose in ('clean', 'others') and not passed "
+            "order by id",
             self.run_id, self.head,
         )  # fmt: skip
         parked = self.parked()
@@ -135,12 +136,12 @@ class Loop:
         return src if src.exists() else self.repo.export(head, src)
 
     def trusted(self, call: Callable, known: bool = True):
-        """What fails here is the setup, not a bug. Try twice, then stop. Unproven code may fail to start."""
+        """What fails twice here is the setup, so stop. Only unproven code may fail to start."""
         for last in (False, True):
             try:
                 return call()
             except Exception as exc:
-                if isinstance(exc, BadBuild) and not known:
+                if last and isinstance(exc, BadBuild) and not known:
                     raise
                 if last:
                     raise StopRun(f"{type(exc).__name__}: {exc}") from exc

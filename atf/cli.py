@@ -40,6 +40,7 @@ def cmd_run(args) -> int:
         if repo.has("stabilized") and not repo.contains(base, "stabilized"):
             raise PackError("`stabilized` has fixes that are not in this commit: use --ref stabilized")
         store.start_run(run_id, str(pack.dir), str(repo.path), base, asdict(Settings(**settings)))
+    store.reopen(run_id)
     print(f"run {run_id}", flush=True)
     run_pack(store, run_id, pack, repo, args.state / run_id, {r: getattr(args, r) for r in MODELS}, not args.no_fix)
     work = args.state / run_id
@@ -129,7 +130,7 @@ def cmd_exam(args) -> int:
             return run_pack(*job, models)
 
         exam.run(run, settings, args.rounds, args.parallel, args.budget)
-    text = score(exam.results(), copies)
+    text = score(*exam.results(), copies)
     (exam.work / "score.md").write_text(text)
     print(text)
     return 0

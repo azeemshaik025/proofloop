@@ -77,3 +77,12 @@ class Store:
 
     def spent(self, run_id: str) -> float:
         return self.row("select coalesce(sum(usd), 0) as usd from costs where run_id = ?", run_id)["usd"]
+
+    def reopen(self, run_id: str) -> None:
+        """Continues a run that was killed or stopped. The time in between does not count towards its limit."""
+        run = self.row("select * from runs where id = ?", run_id)
+        if run["finished"] and not run["outcome"].startswith("stopped"):
+            return
+        latest = self.row("select max(at) as at from results where run_id = ?", run_id)["at"]
+        used = (run["finished"] or latest or run["started"]) - run["started"]
+        self.update("runs", run_id, started=time.time() - used, finished=None, outcome=None)

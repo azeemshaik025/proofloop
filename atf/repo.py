@@ -43,10 +43,13 @@ class Repo:
         return self.git("merge-base", sha, ref).strip() == self.sha(ref)
 
     def export(self, sha: str, dest: Path) -> Path:
-        dest.mkdir(parents=True)
+        """`dest` appears only when it is complete."""
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        partial = Path(tempfile.mkdtemp(prefix=".partial-", dir=dest.parent))
+        partial.chmod(0o755)
         with tarfile.open(fileobj=io.BytesIO(self.git("archive", "--format=tar", sha, text=False))) as tar:
-            tar.extractall(dest, filter="data")
-        return dest
+            tar.extractall(partial, filter="data")
+        return partial.rename(dest)
 
     def commit(self, parent: str | None, tree: Path, message: str) -> str:
         with tempfile.TemporaryDirectory() as tmp:

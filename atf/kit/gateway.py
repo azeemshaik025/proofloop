@@ -19,7 +19,7 @@ async def serve(reader, writer):
     try:
         verb, target, _ = (await reader.readuntil(b"\r\n\r\n")).split(b"\r\n")[0].decode().split(" ")
         host, port = target.rsplit(":", 1)
-        if verb != "CONNECT" or not host.startswith(sys.argv[1]):
+        if verb != "CONNECT" or not host.startswith(sys.argv[1]) or "." in host:
             raise OSError("refused")
         far_reader, far_writer = await asyncio.open_connection(host, int(port))
     except (OSError, ValueError, asyncio.IncompleteReadError):

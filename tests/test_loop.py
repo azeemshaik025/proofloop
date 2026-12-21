@@ -82,6 +82,12 @@ def test_broken_setup_stops_the_run_without_reporting_a_bug(repo, tmp_path):
     loop.kit.broken = True
     assert loop.run() == "stopped: RuntimeError: database is gone"
     assert bugs(loop) == []
+    loop.kit.broken = False
+    loop.store.reopen("r1")
+    assert loop.run() == "settled"
+    loop.store.reopen("r1")
+    assert loop.info["finished"]
+    assert loop.run() == "settled"
 
 
 def test_limits(repo, tmp_path):
@@ -131,3 +137,14 @@ def test_killed_at_every_save_and_resumed(repo, tmp_path, before):
         assert done["a", "clean"] == done["c", "clean"] == 5
         assert done["b", "confirm"] == RERUNS
         assert [b["state"] for b in again.store.rows("select state from bugs where run_id = ?", run_id)] == ["parked"]
+
+
+def test_time_between_a_stop_and_a_restart_does_not_count(repo, tmp_path):
+    loop = make_loop(repo, tmp_path, repo.sha("main"), max_hours=1)
+    loop.step()
+    day = 24 * 3600
+    loop.store.db.execute("update runs set started = started - ?", (day,))
+    loop.store.db.execute("update results set at = at - ?", (day,))
+    loop.store.reopen("r1")
+    assert loop.run() == "settled"
+    assert loop.info["finished"] - loop.info["started"] < 60

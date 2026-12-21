@@ -1,15 +1,17 @@
 """Scores the framework on copies of an app with planted bugs, and on copies with harmless changes."""
 
+import hashlib
 import importlib.util
 import json
 import random
+import shutil
 import sys
 import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 
 from atf.kit import Kit
@@ -21,6 +23,7 @@ from atf.store import Store
 
 GRADER_TRIES = 3  # a race can go right by chance
 SEED = 20261222
+TRIES = 3  # of a run that breaks
 
 
 @dataclass(frozen=True)
@@ -105,24 +108,33 @@ def passes(kit: Kit, build, copy: Copy) -> str:
         with kit.fresh(build) as (_, app):
             try:
                 copy.grade(Client(lambda app=app: kit.connect(app)))
-            except (AssertionError, KeyError, TypeError) as exc:
-                return f"{type(exc).__name__}: {exc}"[:500] or "failed"
+            except (AssertionError, LookupError, TypeError, AttributeError, OSError, HTTPException) as exc:
+                kit.check_setup()
+                return f"{type(exc).__name__}: {exc}"[:500]
     return ""
 
 
 class Exam:
+    pause = 60
+
     def __init__(self, copies: list[Copy], pack: Pack, app: Path, work: Path) -> None:
         self.copies, self.pack, self.app, self.work = {c.id: c for c in copies}, pack, app, work.resolve()
         self.work.mkdir(parents=True, exist_ok=True)
         self.store_path = self.work / "atf.db"
+        Store(self.store_path)  # created here, because two runs that create it at once lock each other out
+
+    def run_id(self, copy: Copy, n: int) -> str:
+        """Says nothing about the bug, because it is in paths and host names that an agent could see."""
+        return f"{self.work.name}-{hashlib.sha256(f'{SEED} {copy.id}'.encode()).hexdigest()[:8]}-{n}"
 
     def repo(self, copy: Copy | None, name: str) -> tuple[Repo, str]:
         """A repository whose only commit is the app with this copy's change."""
         path = self.work / "repos" / f"{name}.git"
         repo = Repo.create(path)
         if not repo.has("main"):
-            base = repo.commit(None, self.app, "Blog API")
-            src = repo.export(base, self.work / "tmp" / name)
+            base, tmp = repo.commit(None, self.app, "Blog API"), self.work / "tmp" / name
+            shutil.rmtree(tmp, ignore_errors=True)
+            src = repo.export(base, tmp)
             if copy:
                 plant(copy, src)
             repo.set_branch("main", repo.commit(None, src, "Blog API"))
@@ -171,63 +183,76 @@ class Exam:
 
         def one(job: tuple[Copy, int]) -> None:
             copy, n = job
-            run_id = f"{self.work.name}-{copy.id}-{n}"
-            grade = self.work / run_id / "grade.json"
-            store = Store(self.store_path)
-            if grade.exists():
+            run_id = self.run_id(copy, n)
+            work, store = self.work / run_id, Store(self.store_path)
+            if (work / "grade.json").exists():
                 return
             spent = store.row("select coalesce(sum(usd), 0) as usd from costs")["usd"]
             if spent + parallel * settings.max_usd > budget:
                 return
-            repo, head = self.repo(copy, f"{copy.id}-{n}")
+            repo, head = self.repo(copy, run_id)
             if not store.row("select id from runs where id = ?", run_id):
                 store.start_run(run_id, str(self.pack.dir), str(repo.path), head, asdict(settings))
-            started = time.time()
-            outcome = run_pack(store, run_id, self.pack, repo, self.work / run_id)
-            result = {"outcome": outcome, "seconds": round(time.time() - started), "grade": None}
+            store.reopen(run_id)
+            outcome = run_pack(store, run_id, self.pack, repo, work)
+            if outcome.startswith("stopped"):
+                raise RuntimeError(f"{outcome}. It is continued later")
+            run = store.row("select * from runs where id = ?", run_id)
+            result = {"outcome": outcome, "seconds": round(run["finished"] - run["started"]), "grade": None}
             if copy.grade and repo.has("stabilized"):
-                with Kit(self.pack, f"{run_id}-grade", self.work / run_id / "grading") as kit:
-                    src = repo.export(repo.sha("stabilized"), self.work / run_id / "graded")
+                shutil.rmtree(work / "graded", ignore_errors=True)
+                with Kit(self.pack, f"{run_id}-grade", work / "grading") as kit:
+                    src = repo.export(repo.sha("stabilized"), work / "graded")
                     result["grade"] = passes(kit, kit.build(src, "graded"), copy) or "passes"
-            grade.write_text(json.dumps(result))
-            print(f"{time.strftime('%H:%M')} {run_id}: {outcome}, {result['seconds']} s, ${store.spent(run_id):.2f}, "
-                  f"grader: {result['grade']}", flush=True)  # fmt: skip
+            (work / "grade.json").write_text(json.dumps(result))
+            print(f"{time.strftime('%H:%M')} {copy.id}-{n}: {outcome}, {result['seconds']} s, "
+                  f"${store.spent(run_id):.2f}, grader: {result['grade']}", flush=True)  # fmt: skip
 
-        def safe(job: tuple[Copy, int]) -> None:
+        def safe(job: tuple[Copy, int]) -> bool:
             try:
                 one(job)
+                return True
             except Exception as exc:
-                print(f"{job[0].id}-{job[1]}: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+                print(f"{job[0].id}-{job[1]}: {type(exc).__name__}: {exc}"[:500], file=sys.stderr, flush=True)
+                time.sleep(self.pause)  # if the model API or Docker is down, the next run would break as well
+                return False
 
-        with ThreadPoolExecutor(parallel) as pool:
-            list(pool.map(safe, jobs))
+        for _ in range(TRIES):
+            with ThreadPoolExecutor(parallel) as pool:
+                if all(pool.map(safe, jobs)):
+                    return
 
-    def results(self) -> list[dict]:
-        """One row per finished run."""
-        store, found = Store(self.store_path), []
-        for path in sorted(self.work.glob("*/grade.json")):
-            run_id = path.parent.name
-            copy_id, n = run_id.removeprefix(f"{self.work.name}-").rsplit("-", 1)
-            if copy_id not in self.copies:
+    def results(self) -> tuple[list[dict], list[tuple[str, int]]]:
+        """One row per finished run, and the runs that started and did not finish."""
+        store, found, unfinished = Store(self.store_path), [], []
+        started = {r["id"] for r in store.rows("select id from runs")}
+        for copy, n in ((c, n) for n in range(1, 100) for c in self.copies.values()):
+            run_id = self.run_id(copy, n)
+            path = self.work / run_id / "grade.json"
+            if not path.exists():
+                if run_id in started:
+                    unfinished.append((copy.id, n))
                 continue
             bugs = store.rows("select * from bugs where run_id = ?", run_id)
             merged = sum(b["state"] == "merged" for b in bugs)
             grade = json.loads(path.read_text())
             found.append(
                 {
-                    "copy": self.copies[copy_id], "round": int(n), "found": any(b["label"] for b in bugs),
-                    "merged": merged, "parked": sum(b["state"] == "parked" for b in bugs),
+                    "copy": copy, "round": n, "found": any(b["label"] for b in bugs), "merged": merged,
                     "fixed": merged > 0 and grade["grade"] == "passes",
                     "wrong": merged > 0 and grade["grade"] != "passes",
-                    "stopped": grade["outcome"] != "settled", "usd": store.spent(run_id), **grade,
+                    "limited": grade["outcome"] != "settled", "usd": store.spent(run_id), **grade,
                 }
             )  # fmt: skip
-        return found
+        return found, unfinished
 
 
-def score(rows: list[dict], copies: list[Copy]) -> str:
-    """The scores of the spec, from the runs that finished."""
-    rounds = max((r["round"] for r in rows), default=0)
+def score(rows: list[dict], unfinished: list[tuple[str, int]], copies: list[Copy]) -> str:
+    """The scores of the spec, from the rounds in which every copy was run."""
+    started = {(r["copy"].id, r["round"]) for r in rows} | set(unfinished)
+    whole = [n for n in sorted({n for _, n in started}) if all((c.id, n) in started for c in copies)]
+    left_out = [r for r in rows if whole and r["round"] not in whole]
+    rows = [r for r in rows if r not in left_out]
     by_copy = {c.id: [r for r in rows if r["copy"].id == c.id] for c in copies}
     bugs = [c for c in copies if c.grade]
     tried = [c for c in bugs if by_copy[c.id]]
@@ -244,7 +269,8 @@ def score(rows: list[dict], copies: list[Copy]) -> str:
     wrong, alarms = [c for c in tried if once(c, "wrong")], [c for c in clean if once(c, "found")]
     merges = sum(r["merged"] for r in rows if r["copy"].grade)
     out = [
-        f"{len(rows)} runs of {len(tried) + len(clean)} copies in up to {rounds} rounds. "
+        f"{'' if whole else 'PARTIAL: no round is complete. '}{len(rows)} runs of {len(tried) + len(clean)} copies, "
+        f"{len(whole)} complete rounds. "
         f"${sum(r['usd'] for r in rows):.2f}, {sum(r['seconds'] for r in rows) / 3600:.1f} hours of runs.",
         "",
         "| Score | Result |",
@@ -275,9 +301,13 @@ def score(rows: list[dict], copies: list[Copy]) -> str:
     missed = [c.id for c in tried if not once(c, "found")]
     split = [c.id for c in tried if len({r["found"] for r in by_copy[c.id]}) > 1 or
              len({r["fixed"] for r in by_copy[c.id]}) > 1]  # fmt: skip
-    stopped = [f"{r['copy'].id}-{r['round']} ({r['outcome'][:80]})" for r in rows if r["stopped"]]
+    limited = [f"{r['copy'].id}-{r['round']} ({r['outcome']})" for r in rows if r["limited"]]
+    extra = [f"{r['copy'].id}-{r['round']}{' (wrong fix)' if r['wrong'] else ''}"
+             f"{' (false alarm)' if r['found'] and not r['copy'].grade else ''}" for r in left_out]  # fmt: skip
     for title, names in (("Never found", missed), ("Runs disagree", split), ("False alarms", [c.id for c in alarms]),
-                         ("Did not settle", stopped)):  # fmt: skip
+                         ("Reached a limit", limited),
+                         ("Broke and are not scored", [f"{c}-{n}" for c, n in unfinished]),
+                         ("From an incomplete round and not scored", extra)):  # fmt: skip
         if names:
             out += ["", f"{title}: {', '.join(names)}."]
     return "\n".join(out) + "\n"

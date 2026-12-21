@@ -1,0 +1,29 @@
+# Stage 4: score it
+
+Spec: `docs/superpowers/specs/2026-12-22-autonomous-testing-framework-design.md`
+
+Goal: a number for found, truly fixed, falsely reported and wrongly fixed bugs, on bugs the framework has never seen.
+
+## Parts
+
+| File | Does |
+|---|---|
+| `atf/exam.py` | Plants a change, runs the framework on it, grades the result, adds up the scores |
+| `exam/practice.py` | 10 practice bugs, used while building |
+| `exam/blog.py` | The exam: 40 bugs with a grader each, and 30 harmless changes |
+
+## Rules, fixed before the first exam run
+
+- The pack was locked before any exam bug was written. Bugs and graders come from the app's code and docs, not from the pack.
+- `atf exam --verify` proves that each grader accepts the correct app and rejects its own bug.
+- The framework is committed before the exam and not changed during it. The exam names that commit.
+- Every copy is one commit called "Blog API", so nothing in the repository names the bug.
+- Copies run in a shuffled order with a fixed seed, one full round at a time. If time or money ends early, finished rounds still give a fair score, marked as partial.
+- A grader runs 3 times on fresh databases, because a race can go right by chance.
+- A run that stops because of its setup is continued once. If it stops again, it is reported.
+
+## Weaknesses to state with the score
+
+- The bugs were written by Claude, and so are the fixes. The spec asks for bugs from another vendor's model, and no such key was available.
+- The same author wrote the hand-written pack, the bugs and the graders.
+- All bugs are small edits in one app of about 1,200 lines.

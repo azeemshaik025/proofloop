@@ -103,7 +103,7 @@ class Kit:
     def __init__(self, pack: Pack, run_id: str, out: Path, runn: str = "runn") -> None:
         self.pack, self.app, self.out = pack, pack.app, Path(out).resolve()
         self.name = f"atf-{run_id}"
-        self.password = secrets.token_hex(12)
+        self.password, self.root_password = secrets.token_hex(12), secrets.token_hex(12)
         found = shutil.which(runn, path=f"{os.environ['PATH']}{os.pathsep}{TOOLS}")
         if not found:
             raise SetupError(f"{runn} is not installed")
@@ -112,7 +112,8 @@ class Kit:
         self.close()
         docker("network", "create", "--internal", "--label", f"atf={self.name}", self.name)
         self.db_port = self._service(
-            "db", 5432, "--tmpfs", "/var/lib/postgresql/data", "-e", f"POSTGRES_PASSWORD={self.password}", POSTGRES,
+            "db", 5432, "--tmpfs", "/var/lib/postgresql/data",
+            "-e", f"POSTGRES_PASSWORD={self.root_password}", POSTGRES,
             *(x for s in ("fsync=off", "synchronous_commit=off", "full_page_writes=off", "max_connections=300")
               for x in ("-c", s)),
         )  # fmt: skip
@@ -143,7 +144,8 @@ class Kit:
         raise SetupError("PostgreSQL did not start")
 
     def dsn(self, database: str, user: str = "app") -> str:
-        return f"postgresql://{user}:{self.password}@127.0.0.1:{self.db_port}/{database}"
+        password = self.password if user == "app" else self.root_password
+        return f"postgresql://{user}:{password}@127.0.0.1:{self.db_port}/{database}"
 
     def sql(self, statement: str) -> None:
         try:
@@ -220,8 +222,11 @@ class Kit:
     def check_setup(self) -> None:
         self.sql("select 1")
         for name in ("db", "gate"):
-            if docker("inspect", "-f", "{{.State.Running}}", f"{self.name}-{name}").stdout.strip() != "true":
+            if not self._running(f"{self.name}-{name}"):
                 raise SetupError(f"the {name} container stopped")
+
+    def _running(self, name: str) -> bool:
+        return docker("inspect", "-f", "{{.State.Running}}", name, check=False).stdout.strip() == "true"
 
     def connect(self, app: str, timeout: float = 30) -> HTTPConnection:
         conn = HTTPConnection("127.0.0.1", self.gate_port, timeout=timeout)
@@ -240,7 +245,7 @@ class Kit:
                 pass
             finally:
                 conn.close()
-            if docker("inspect", "-f", "{{.State.Running}}", app, check=False).stdout.strip() != "true":
+            if not self._running(app):
                 break
             time.sleep(0.05)
         self.check_setup()
@@ -299,6 +304,8 @@ class Kit:
                 if openapi:
                     shutil.copy(self.pack.dir / self.app["openapi"], out / openapi)
                 failures = self._runn(out, proxy.url)
+            if any(not r.get("reached", True) for r in proxy.records) and self._running(app):
+                raise SetupError("the app is running but could not be reached")
             logs = docker("logs", "--tail", "400", app, check=False)
             log = logs.stdout + logs.stderr
             if not tamper:
@@ -350,7 +357,7 @@ class Kit:
     def _crashes(self, records: list[dict], log: str, app: str) -> list[dict]:
         found = [f"{r['method']} {r['path']} returned {r['status']}" for r in records if r["status"] >= 500]
         found += [f"the log has `{p}`" for p in self.app.get("crash_patterns", CRASH_PATTERNS) if p in log]
-        if docker("inspect", "-f", "{{.State.Running}}", app, check=False).stdout.strip() != "true":
+        if not self._running(app):
             found.append("the app process exited")
         return [{"validator": "crash", "message": m} for m in found]
 

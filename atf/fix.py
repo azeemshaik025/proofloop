@@ -3,9 +3,11 @@
 import json
 import re
 import shutil
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from atf.agents import ModelError
 from atf.loop import BadBuild, Loop
 
 MAX_LINES = 400
@@ -107,13 +109,25 @@ class Fixer:
 
     def propose(self, loop: Loop, bug, waiting: list, attempts: list) -> None:
         def ask(attempt):
-            return attempt, loop.trusted(lambda: self.ask_fixer(loop, bug, attempt, attempts))
+            return attempt, self.asked(loop, bug, "fixer", lambda: self.ask_fixer(loop, bug, attempt, attempts))
 
         with ThreadPoolExecutor(len(waiting)) as pool:
             for attempt, answer in pool.map(ask, waiting):
                 with loop.store.together():
                     self.charge(loop, bug, "fixer", answer)
                     loop.store.update("attempts", attempt["id"], **self.outcome(loop, bug, attempt, answer))
+
+    def asked(self, loop: Loop, bug, role: str, call: Callable):
+        """An agent's answer. A call that breaks is made again, and what it cost is counted."""
+
+        def once():
+            try:
+                return call()
+            except ModelError as exc:
+                self.charge(loop, bug, role, exc.answer)
+                raise
+
+        return loop.trusted(once)
 
     def charge(self, loop: Loop, bug, role: str, answer) -> None:
         loop.store.add(
@@ -329,7 +343,7 @@ class Fixer:
             )  # fmt: skip
 
         for n in (1, 2):
-            answer = loop.trusted(lambda n=n: ask(folder / f"review{n}"))
+            answer = self.asked(loop, bug, "reviewer", lambda n=n: ask(folder / f"review{n}"))
             self.charge(loop, bug, "reviewer", answer)
             if answer.data:
                 break
