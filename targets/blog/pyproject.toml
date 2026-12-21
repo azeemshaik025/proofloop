@@ -1,0 +1,19 @@
+[project]
+name = "blog-api"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "django==5.2.1",
+    "django-cors-headers==4.3.1",
+    "django-ninja==1.4.1",
+    "jwtninja==1.1.0",
+    "email-validator==2.1.1",
+    "psycopg2-binary==2.9.10",
+    "pydantic==2.14.4",
+]
+
+[tool.setuptools]
+py-modules = []
+
+[tool.ruff]
+line-length = 120

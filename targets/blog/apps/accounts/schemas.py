@@ -1,0 +1,192 @@
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+from ninja import Field, ModelSchema, Schema
+from pydantic import AfterValidator, EmailStr, ValidationInfo, WithJsonSchema, field_validator
+from pydantic.networks import validate_email
+from pydantic_core import PydanticCustomError
+
+from accounts.models import User
+from helpers.empty import EMPTY, _Empty
+
+# Plain `str` documented as `format: email`: the format is checked by the `email_format` validator of each input schema,
+# outside of any union, so that a malformed value yields a single error located on the field itself (unlike `EmailStr`)
+Email = Annotated[str, WithJsonSchema({"type": "string", "format": "email"})]
+
+
+def none_to_blank(v: str | None, info: ValidationInfo) -> str:
+    return "" if v is None else v
+
+
+def valid_password(v: str) -> str:
+    # NIST 800-63B section 5.1.1.2: memorized secrets must be at least 8 chars.
+    if 0 < len(v) < 8:
+        raise ValueError("must be at least 8 characters long")
+    return v
+
+
+def valid_email(v: str) -> str:
+    """Same validation and normalization as pydantic's `EmailStr`, but with the error message expected by the spec"""
+    try:
+        return validate_email(v)[1]
+    except PydanticCustomError:
+        raise ValueError("is invalid") from None
+
+
+class ProfileSchema(ModelSchema):
+    model_config = {"populate_by_name": True, "from_attributes": True}
+
+    following: bool
+    bio: str | None
+    image: str | None
+
+    class Meta:
+        model = User
+        fields = ["username"]
+
+    @staticmethod
+    def resolve_following(obj: User | ProfileSchema, context: dict[str, Any] | None) -> bool:
+        if hasattr(obj, "following"):  # following was pre-computed via annotation, use it
+            return bool(obj.following)  # bool() needed - Django's Exists(), dynamically attached by annotation
+        if isinstance(obj, ProfileSchema):  # re-validating an already-constructed schema
+            return obj.following  # return existing bool
+        user = getattr(context.get("request") if context else None, "user", None)  # fallback: compute through db query
+        return obj.followers.filter(pk=user.id).exists() if user and user.is_authenticated else False
+
+    @field_validator("bio", mode="before")
+    @classmethod
+    def empty_str_to_none(cls, v: str | None) -> str | None:
+        return v or None
+
+    @field_validator("image", mode="before")
+    @classmethod
+    def default_image(cls, v: str | None) -> str | None:
+        return v or None
+
+
+class ProfileOutSchema(Schema):
+    profile: ProfileSchema
+
+
+class UserInCreateSchema(ModelSchema):
+    email: Email
+
+    class Meta:
+        model = User
+        fields = ["email", "password", "username"]
+
+    @field_validator("email", "password", "username", check_fields=False, mode="before")
+    @classmethod
+    def non_empty(cls, v: object) -> object:
+        if isinstance(v, str) and not v:
+            raise ValueError("can't be blank")
+        return v
+
+    @field_validator("email", check_fields=False, mode="after")
+    @classmethod
+    def email_format(cls, v: str) -> str:
+        return valid_email(v)
+
+    @field_validator("password", check_fields=False, mode="after")
+    @classmethod
+    def password_min_length(cls, v: str) -> str:
+        return valid_password(v)
+
+
+class UserCreateSchema(Schema):
+    user: UserInCreateSchema
+
+
+class UserInLoginSchema(ModelSchema):
+    email: Email
+
+    class Meta:
+        model = User
+        fields = ["email", "password"]
+
+    @field_validator("email", "password", check_fields=False)
+    @classmethod
+    def non_empty(cls, v: str) -> str:
+        if not v:
+            raise ValueError("can't be blank")
+        return v
+
+    # Runs after `non_empty`, so that a blank email is only "can't be blank"
+    @field_validator("email", check_fields=False)
+    @classmethod
+    def email_format(cls, v: str) -> str:
+        return valid_email(v)
+
+
+class UserLoginSchema(Schema):
+    user: UserInLoginSchema
+
+
+class UserAnySchema(ModelSchema):
+    email: EmailStr
+    bio: str | None
+    image: str | None
+
+    class Meta:
+        model = User
+        fields = ["email", "bio", "image", "username"]
+
+    @field_validator("bio", "image", mode="before")
+    @classmethod
+    def empty_str_to_none(cls, v: str | None) -> str | None:
+        return v or None
+
+
+class UserMineSchema(UserAnySchema):
+    token: str
+
+    @staticmethod
+    def resolve_token(obj: User, context: dict[str, Any] | None) -> str:
+        return str(context.get("token", "") if context is not None else "")
+
+
+class UserGetSchema(Schema):
+    user: UserMineSchema
+
+
+class UserInPartialUpdateInSchema(Schema):
+    email: Annotated[Annotated[Email, Field(max_length=254)] | None | _Empty, AfterValidator(none_to_blank)] = EMPTY
+    bio: Annotated[str | None | _Empty, AfterValidator(none_to_blank)] = EMPTY
+    image: Annotated[Annotated[str, Field(max_length=500)] | None | _Empty, AfterValidator(none_to_blank)] = EMPTY
+    username: Annotated[Annotated[str, Field(max_length=60)] | None | _Empty, AfterValidator(none_to_blank)] = EMPTY
+    password: Annotated[Annotated[str, Field(max_length=128)] | None | _Empty, AfterValidator(none_to_blank)] = EMPTY
+
+    @field_validator("email", "username", "password", check_fields=False, mode="after")
+    @classmethod
+    def non_empty(cls, v: object) -> object:
+        if isinstance(v, str) and not v:
+            raise ValueError("can't be blank")
+        return v
+
+    # Runs after `non_empty`, so that a blank email is only "can't be blank"
+    @field_validator("email", check_fields=False, mode="after")
+    @classmethod
+    def email_format(cls, v: object) -> object:
+        return valid_email(v) if isinstance(v, str) else v
+
+    @field_validator("password", check_fields=False, mode="after")
+    @classmethod
+    def password_min_length(cls, v: object) -> object:
+        return valid_password(v) if isinstance(v, str) else v
+
+
+class UserPartialUpdateInSchema(Schema):
+    user: UserInPartialUpdateInSchema
+
+
+class UserInPartialUpdateOutSchema(UserAnySchema):
+    token: str
+
+    @staticmethod
+    def resolve_token(obj: User, context: dict[str, Any] | None) -> str:
+        return str(context.get("token", "") if context is not None else "")
+
+
+class UserPartialUpdateOutSchema(Schema):
+    user: UserInPartialUpdateOutSchema

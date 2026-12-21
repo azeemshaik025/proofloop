@@ -1,0 +1,385 @@
+openapi: 3.1.0
+info: {title: Blog API, version: 1.0.0}
+servers: [{url: /}]
+paths:
+  /api/users:
+    post:
+      operationId: register
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/NewUserRequest'}}}
+      responses:
+        '201': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/UserResponse'}}}}
+        '400': {description: Malformed JSON, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '409': {description: Conflict, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: Validation failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/users/login:
+    post:
+      operationId: login
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/LoginRequest'}}}
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/UserResponse'}}}}
+        '400': {description: Malformed JSON, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '401': {description: No valid token, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: Validation failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/user:
+    get:
+      operationId: getUser
+      security: [{Token: []}]
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/UserResponse'}}}}
+        '401': {description: No valid token, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    put:
+      operationId: updateUser
+      security: [{Token: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/UpdateUserRequest'}}}
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/UserResponse'}}}}
+        '400': {description: Malformed JSON, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '401': {description: No valid token, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '409': {description: Conflict, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: Validation failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/profiles/{username}:
+    parameters:
+      - {name: username, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getProfile
+      security: [{}, {Token: []}]
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/ProfileResponse'}}}}
+        '404': {description: Not found, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: Validation failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/profiles/{username}/follow:
+    parameters:
+      - {name: username, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: follow
+      security: [{Token: []}]
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/ProfileResponse'}}}}
+        '401': {description: No valid token, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '403': {description: Not allowed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '404': {description: Not found, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '409': {description: Conflict, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: Validation failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    delete:
+      operationId: unfollow
+      security: [{Token: []}]
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/ProfileResponse'}}}}
+        '401': {description: No valid token, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '403': {description: Not allowed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '404': {description: Not found, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '409': {description: Conflict, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: Validation failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/articles:
+    get:
+      operationId: listArticles
+      security: [{}, {Token: []}]
+      parameters:
+        - {name: tag, in: query, schema: {type: string}}
+        - {name: author, in: query, schema: {type: string}}
+        - {name: favorited, in: query, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, maximum: 2147483647, default: 0}}
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/ArticleListResponse'}}}}
+        '422': {description: Validation failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    post:
+      operationId: createArticle
+      security: [{Token: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/NewArticleRequest'}}}
+      responses:
+        '201': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/ArticleResponse'}}}}
+        '400': {description: Malformed JSON, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '401': {description: No valid token, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: Validation failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/articles/feed:
+    get:
+      operationId: feed
+      security: [{Token: []}]
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, maximum: 2147483647, default: 0}}
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/ArticleListResponse'}}}}
+        '401': {description: No valid token, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: Validation failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/articles/drafts:
+    get:
+      operationId: drafts
+      security: [{Token: []}]
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, maximum: 2147483647, default: 0}}
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/ArticleListResponse'}}}}
+        '401': {description: No valid token, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: Validation failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/articles/{slug}:
+    parameters:
+      - {name: slug, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getArticle
+      security: [{}, {Token: []}]
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/ArticleResponse'}}}}
+        '404': {description: Not found, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: Validation failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    put:
+      operationId: updateArticle
+      security: [{Token: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/UpdateArticleRequest'}}}
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/ArticleResponse'}}}}
+        '400': {description: Malformed JSON, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '401': {description: No valid token, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '403': {description: Not allowed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '404': {description: Not found, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: Validation failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    delete:
+      operationId: deleteArticle
+      security: [{Token: []}]
+      responses:
+        '204': {description: Deleted}
+        '401': {description: No valid token, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '403': {description: Not allowed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '404': {description: Not found, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: Validation failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/articles/{slug}/publish:
+    parameters:
+      - {name: slug, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: publish
+      security: [{Token: []}]
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/ArticleResponse'}}}}
+        '401': {description: No valid token, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '403': {description: Not allowed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '404': {description: Not found, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '409': {description: Conflict, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: Validation failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    delete:
+      operationId: unpublish
+      security: [{Token: []}]
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/ArticleResponse'}}}}
+        '401': {description: No valid token, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '403': {description: Not allowed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '404': {description: Not found, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '409': {description: Conflict, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: Validation failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/articles/{slug}/favorite:
+    parameters:
+      - {name: slug, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: favorite
+      security: [{Token: []}]
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/ArticleResponse'}}}}
+        '401': {description: No valid token, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '404': {description: Not found, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '409': {description: Conflict, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: Validation failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    delete:
+      operationId: unfavorite
+      security: [{Token: []}]
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/ArticleResponse'}}}}
+        '401': {description: No valid token, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '404': {description: Not found, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '409': {description: Conflict, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: Validation failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/articles/{slug}/comments:
+    parameters:
+      - {name: slug, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: listComments
+      security: [{}, {Token: []}]
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/CommentListResponse'}}}}
+        '404': {description: Not found, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: Validation failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    post:
+      operationId: createComment
+      security: [{Token: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/NewCommentRequest'}}}
+      responses:
+        '201': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/CommentResponse'}}}}
+        '400': {description: Malformed JSON, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '401': {description: No valid token, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '404': {description: Not found, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '409': {description: Conflict, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: Validation failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/articles/{slug}/comments/{id}:
+    parameters:
+      - {name: slug, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: integer}}
+    delete:
+      operationId: deleteComment
+      security: [{Token: []}]
+      responses:
+        '204': {description: Deleted}
+        '401': {description: No valid token, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '403': {description: Not allowed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '404': {description: Not found, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {description: Validation failed, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/tags:
+    get:
+      operationId: listTags
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/TagListResponse'}}}}
+components:
+  securitySchemes:
+    Token: {type: apiKey, in: header, name: Authorization, description: "Token <token>"}
+  schemas:
+    Error:
+      type: object
+      required: [errors]
+      additionalProperties: false
+      properties:
+        errors: {type: object, minProperties: 1, additionalProperties: {type: array, minItems: 1, items: {type: string}}}
+    User:
+      type: object
+      required: [email, token, username, bio, image]
+      additionalProperties: false
+      properties:
+        email: {type: string}
+        token: {type: string}
+        username: {type: string}
+        bio: {type: [string, 'null']}
+        image: {type: [string, 'null']}
+    Profile:
+      type: object
+      required: [username, bio, image, following]
+      additionalProperties: false
+      properties:
+        username: {type: string}
+        bio: {type: [string, 'null']}
+        image: {type: [string, 'null']}
+        following: {type: boolean}
+    ArticleSummary:
+      type: object
+      required: [slug, title, description, status, tagList, createdAt, updatedAt, favorited, favoritesCount, author]
+      additionalProperties: false
+      properties:
+        slug: {type: string, minLength: 1}
+        title: {type: string, minLength: 1, maxLength: 150}
+        description: {type: string, minLength: 1}
+        status: {type: string, enum: [draft, published]}
+        tagList: {type: array, uniqueItems: true, items: {type: string, minLength: 1, maxLength: 100}}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        favorited: {type: boolean}
+        favoritesCount: {type: integer, minimum: 0}
+        author: {$ref: '#/components/schemas/Profile'}
+    Article:
+      type: object
+      required: [slug, title, description, body, status, tagList, createdAt, updatedAt, favorited, favoritesCount, author]
+      additionalProperties: false
+      properties:
+        slug: {type: string, minLength: 1}
+        title: {type: string, minLength: 1, maxLength: 150}
+        description: {type: string, minLength: 1}
+        status: {type: string, enum: [draft, published]}
+        tagList: {type: array, uniqueItems: true, items: {type: string, minLength: 1, maxLength: 100}}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        favorited: {type: boolean}
+        favoritesCount: {type: integer, minimum: 0}
+        author: {$ref: '#/components/schemas/Profile'}
+        body: {type: string, minLength: 1}
+    Comment:
+      type: object
+      required: [id, body, createdAt, updatedAt, author]
+      additionalProperties: false
+      properties:
+        id: {type: integer}
+        body: {type: string, minLength: 1}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        author: {$ref: '#/components/schemas/Profile'}
+    UserResponse: {type: object, required: [user], properties: {user: {$ref: '#/components/schemas/User'}}}
+    ProfileResponse: {type: object, required: [profile], properties: {profile: {$ref: '#/components/schemas/Profile'}}}
+    ArticleResponse: {type: object, required: [article], properties: {article: {$ref: '#/components/schemas/Article'}}}
+    CommentResponse: {type: object, required: [comment], properties: {comment: {$ref: '#/components/schemas/Comment'}}}
+    CommentListResponse: {type: object, required: [comments], properties: {comments: {type: array, items: {$ref: '#/components/schemas/Comment'}}}}
+    TagListResponse: {type: object, required: [tags], properties: {tags: {type: array, uniqueItems: true, items: {type: string}}}}
+    ArticleListResponse:
+      type: object
+      required: [articles, articlesCount]
+      properties:
+        articles: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/ArticleSummary'}}
+        articlesCount: {type: integer, minimum: 0}
+    NewUserRequest:
+      type: object
+      required: [user]
+      properties:
+        user:
+          type: object
+          required: [email, username, password]
+          properties:
+            email: {type: string, format: email, maxLength: 254}
+            username: {type: string, minLength: 1, maxLength: 60}
+            password: {type: string, minLength: 8, maxLength: 128}
+    LoginRequest:
+      type: object
+      required: [user]
+      properties:
+        user:
+          type: object
+          required: [email, password]
+          properties:
+            email: {type: string, format: email, maxLength: 254}
+            password: {type: string, minLength: 1, maxLength: 128}
+    UpdateUserRequest:
+      type: object
+      required: [user]
+      properties:
+        user:
+          type: object
+          properties:
+            email: {type: string, format: email, maxLength: 254}
+            username: {type: string, minLength: 1, maxLength: 60}
+            password: {type: string, minLength: 8, maxLength: 128}
+            bio: {type: [string, 'null']}
+            image: {type: [string, 'null'], maxLength: 500}
+    NewArticleRequest:
+      type: object
+      required: [article]
+      properties:
+        article:
+          type: object
+          required: [title, description, body]
+          properties:
+            title: {type: string, minLength: 1, maxLength: 150}
+            description: {type: string, minLength: 1}
+            body: {type: string, minLength: 1}
+            tagList: {type: array, items: {type: string, minLength: 1, maxLength: 100}}
+            status: {type: string, enum: [draft, published], default: published}
+    UpdateArticleRequest:
+      type: object
+      required: [article]
+      properties:
+        article:
+          type: object
+          properties:
+            title: {type: string, minLength: 1, maxLength: 150}
+            description: {type: string, minLength: 1}
+            body: {type: string, minLength: 1}
+            tagList: {type: array, items: {type: string, minLength: 1, maxLength: 100}}
+    NewCommentRequest:
+      type: object
+      required: [comment]
+      properties:
+        comment: {type: object, required: [body], properties: {body: {type: string, minLength: 1}}}
