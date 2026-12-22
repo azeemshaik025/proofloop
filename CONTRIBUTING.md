@@ -4,10 +4,9 @@ Bug reports, questions, small fixes and big ideas are all welcome. The project i
 
 ## Where help is useful
 
-- Try it on a real backend. It needs a Dockerfile, PostgreSQL, an OpenAPI file and docs that say how it should behave. Open an issue with what broke.
-- Find more bugs. Hidden scenarios would have caught 7 of the 10 bugs that the first exam missed, but they are only used to check fixes.
-- Write new planted bugs for the exam. The current 40 have been seen, so they cannot give a fair second score.
-- Run it on Linux. So far it has only run on an Apple silicon Mac.
+There is no task list yet. Try proofloop, get to know how it works, then say in [issue 1](https://github.com/azeemshaik025/proofloop/issues/1) what could be better and what you would like to build.
+
+To run it on your own backend, you need a Dockerfile, PostgreSQL, an OpenAPI file and docs that say how the backend should behave.
 
 For a bug fix, a doc fix or a new test, open a pull request directly. For a new feature, or a change to how fixes are proven, open an issue first, so that nobody writes code that does not fit.
 
