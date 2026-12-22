@@ -149,7 +149,9 @@ def add_settings(command) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="atf", description="Finds, fixes and proves bugs in API backends")
+    parser = argparse.ArgumentParser(
+        prog="atf", description="Finds bugs, fixes them, and proves each fix before keeping it"
+    )
     parser.add_argument("--state", type=Path, default=Path("state"), help="where runs are kept")
     commands = parser.add_subparsers(required=True)
 

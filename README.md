@@ -1,10 +1,15 @@
 # proofloop
 
-Finds bugs in an HTTP API backend, fixes them, and proves each fix before keeping it. It runs unattended.
+Finds bugs in your software, fixes them, and proves each fix before keeping it. It runs unattended.
 
 One idea decides the design: AI proposes, code proves. Agents write the fixes, but plain code decides what is broken and what counts as fixed.
 
-Status: version 1. It works on the sample blog app in this repository. It has not been tried on another project yet. The command and the Python package are still called `atf`.
+> [!NOTE]
+> proofloop is under development. It currently supports API-based backends: HTTP APIs with PostgreSQL and an OpenAPI file. Support for other kinds of projects, including frontends, is planned.
+
+The loop itself is not tied to APIs. Everything about running and checking one kind of project lives in a kit, and the API kit is the first one.
+
+So far it has only been tested on the sample blog app in this repository. The command and the Python package are still called `atf`.
 
 ## How it works
 
