@@ -27,6 +27,9 @@ class FakeResult:
     def passed(self):
         return not self.failures
 
+    def traffic(self):
+        return [{"step": "proof", "status": 200, "body": {}, "race": False}]
+
 
 @dataclass
 class FakeKit:
@@ -35,6 +38,8 @@ class FakeKit:
     seed: int = 1
     broken: bool = False
     delay: float = 0
+    blind: set = field(default_factory=set)
+    failing_step: str = "proof"
     calls: list = field(default_factory=list)
 
     def __post_init__(self):
@@ -57,14 +62,14 @@ class FakeKit:
     def differences(self, old, new):
         return []
 
-    def run(self, scenario, build):
+    def run(self, scenario, build, tamper=None):
         time.sleep(self.delay)
         with self.lock:
             if self.broken:
                 raise RuntimeError("database is gone")
             self.calls.append(scenario.id)
-            failed = self.random.random() < build.get(scenario.id, 0)
-        return FakeResult([{"validator": "scenario", "message": "wrong"}] if failed else [])
+            failed = self.random.random() < build.get(scenario.id, 0) or (tamper and scenario.id not in self.blind)
+        return FakeResult([{"validator": "scenario", "step": self.failing_step, "message": "wrong"}] if failed else [])
 
 
 def app(repo, tmp_path, bugs, name="bugs"):
@@ -89,7 +94,8 @@ class FakeAgents:
         turn = self.turns.pop(0)
         data = {"outcome": "fixed", "explanation": "Did it.", "commit_message": "Keep it right."}
         if callable(turn):
-            data = turn(work) or data
+            said = turn(work)
+            data = None if said == "timeout" else said or data
         elif isinstance(turn, Exception):
             raise turn
         elif isinstance(turn, str):

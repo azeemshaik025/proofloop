@@ -89,12 +89,18 @@ def propose(interactions: list[dict], header: tuple[str, str] | None) -> dict[st
     return found
 
 
-def discover(kit: Kit, pack: Pack, src: Path, out: Path, seed: int, examples: int) -> tuple[list[str], list[str]]:
-    """Writes proposals to `out`. Returns those that fail on their own, and those that need earlier requests."""
+def discover(
+    kit: Kit, pack: Pack, src: Path, work: Path, seed: int, examples: int
+) -> tuple[list[str], list[str]]:  # fmt: skip
+    """Writes proposals to the pack's `discovered` folder.
+
+    Returns those that fail on their own, and those that need earlier requests.
+    """
     program = shutil.which("schemathesis") or str(TOOLS.parent / "schemathesis/bin/schemathesis")
-    out = out.resolve()
-    build, header, record = kit.build(src, "discover"), login(pack), out / "requests.yml"
-    out.mkdir(parents=True, exist_ok=True)
+    work, out = work.resolve(), pack.dir / "discovered"
+    build, header, record = kit.build(src, "discover"), login(pack), work / "requests.yml"
+    for folder in (work, out):
+        folder.mkdir(parents=True, exist_ok=True)
     with kit.fresh(build) as (_, app), Proxy(lambda: kit.connect(app)) as proxy:
         command = [
             program, "run", str(pack.dir / pack.app["openapi"]), "--url", proxy.url, "--seed", str(seed),
@@ -105,7 +111,7 @@ def discover(kit: Kit, pack: Pack, src: Path, out: Path, seed: int, examples: in
             command += ["-H", f"{header[0]}: {token(pack, header[1], proxy.url)}"]
         try:
             done = subprocess.run(
-                command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SECONDS, cwd=out
+                command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SECONDS, cwd=work
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise SetupError(f"schemathesis: {exc}") from None

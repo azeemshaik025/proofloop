@@ -1,6 +1,8 @@
 import json
+from pathlib import Path
 
 from atf.store import Store
+from atf.suggest import standing
 
 
 def first_line(failures: str) -> str:
@@ -50,4 +52,22 @@ def report(store: Store, run_id: str) -> str:
         for a in store.rows("select * from attempts where bug_id = ? order by id", bug["id"]):
             detail = " ".join((a["reason"] or a["summary"] or "").split())[:300]
             out.append(f"- Attempt {a['fixer']}.{a['round']}: {a['state']}{'. ' + detail if detail else ''}")
+    cases = [
+        c for r in store.rows("select cases from suggestions where run_id = ?", run_id) for c in json.loads(r["cases"])
+    ]
+    if cases:
+        out += suggested(cases, Path(run["pack"]))
     return "\n".join(out) + "\n"
+
+
+def suggested(cases: list[dict], pack: Path) -> list[str]:
+    good = [c for c in cases if "problem" not in c]
+    # What a fix broke comes first, then other failures, then the rest
+    good.sort(key=lambda c: (not c["now"], c["before"] > 0))
+    out = ["", "## Suggested scenarios", ""]
+    if good:
+        out += [f"To accept one, move it to `{pack / 'scenarios'}` and run `atf approve`. No run uses it before.", ""]
+        out += [f"- `{pack / 'discovered' / c['file']}`: {c['desc']}. {standing(c)}" for c in good]
+    if dropped := len(cases) - len(good):
+        out += ["", f"{dropped} suggestion{'s' if dropped > 1 else ''} could not be used."]
+    return out

@@ -18,6 +18,7 @@ from atf.profile import draft
 from atf.repo import Repo
 from atf.report import report
 from atf.store import Store
+from atf.suggest import Suggester
 
 
 def cmd_run(args) -> int:
@@ -42,18 +43,22 @@ def cmd_run(args) -> int:
         store.start_run(run_id, str(pack.dir), str(repo.path), base, asdict(Settings(**settings)))
     store.reopen(run_id)
     print(f"run {run_id}", flush=True)
-    run_pack(store, run_id, pack, repo, args.state / run_id, {r: getattr(args, r) for r in MODELS}, not args.no_fix)
-    work = args.state / run_id
+    work, models = args.state / run_id, {r: getattr(args, r) for r in MODELS}
+    run_pack(store, run_id, pack, repo, work, models, not args.no_fix, not args.no_suggest)
     text = report(store, run_id)
     (work / "report.md").write_text(text)
     print(text)
     return 0
 
 
-def run_pack(store: Store, run_id: str, pack: Pack, repo: Repo, work: Path, models: dict, fix: bool = True) -> str:
+def run_pack(
+    store: Store, run_id: str, pack: Pack, repo: Repo, work: Path, models: dict, fix: bool = True,
+    suggest: bool = False,
+) -> str:  # fmt: skip
     with Kit(pack, run_id, work / "evidence") as kit, Agents(run_id, models) if fix else nullcontext() as agents:
         fixer = Fixer(agents, pack.rules, pack.app["source"]) if fix else None
-        return Loop(store, run_id, kit, repo, pack.scenarios, work, fixer, pack.hidden).run()
+        suggester = Suggester(agents, pack) if fix and suggest else None
+        return Loop(store, run_id, kit, repo, pack.scenarios, work, fixer, pack.hidden, suggester).run()
 
 
 def cmd_report(args) -> int:
@@ -106,8 +111,8 @@ def cmd_pack(args) -> int:
 def cmd_discover(args) -> int:
     pack, name = Pack(args.pack), f"discover-{secrets.token_hex(2)}"
     with Kit(pack, name, args.state / name / "evidence") as kit:
-        found, need_more = discover(kit, pack, args.source, args.state / name / "proposed", args.seed, args.examples)
-    print(f"{len(found)} proposed scenarios that fail now. To accept one, name its rule and move it into the pack.")
+        found, need_more = discover(kit, pack, args.source, args.state / name, args.seed, args.examples)
+    print(f"{len(found)} proposed scenarios that fail now. To accept one, name its rule and move it to `scenarios`.")
     print("\n".join(found))
     if need_more:
         print("\nThese failed only after other requests:\n" + "\n".join(need_more))
@@ -155,6 +160,7 @@ def main() -> int:
     run.add_argument("--resume", metavar="RUN", help="continue an interrupted run")
     add_settings(run)
     run.add_argument("--no-fix", action="store_true", help="only find bugs")
+    run.add_argument("--no-suggest", action="store_true", help="do not look for missing scenarios around each fix")
     run.set_defaults(call=cmd_run)
 
     show = commands.add_parser("report", help="print the report for a run")

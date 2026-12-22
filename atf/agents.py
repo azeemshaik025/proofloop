@@ -13,7 +13,7 @@ from pathlib import Path
 from atf.kit import CONTAINED, SetupError, docker
 
 KEY_FILE = Path(os.environ.get("ATF_KEY_FILE", "~/.config/testing-framework/anthropic-key")).expanduser()
-MODELS = {"fixer": "claude-opus-5-6", "reviewer": "claude-opus-5-6", "profiler": "claude-opus-5-6"}
+MODELS = dict.fromkeys(("fixer", "reviewer", "profiler", "suggester"), "claude-opus-5-6")
 READ = ["Read", "Grep", "Glob"]
 WRITE = [*READ, "Edit", "Write"]
 SECONDS = 1500

@@ -28,6 +28,10 @@ create table if not exists costs (
     id integer primary key, run_id text not null references runs, at real not null, bug_id integer,
     role text not null, model text not null, usd real not null, turns integer, detail text
 );
+create table if not exists suggestions (
+    id integer primary key, run_id text not null references runs, at real not null, bug_id integer not null,
+    cases text not null
+);
 create index if not exists results_by_run on results (run_id, head, scenario);
 """
 

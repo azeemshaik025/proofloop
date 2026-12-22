@@ -35,15 +35,20 @@ class BadBuild(Exception):
 
 
 class Loop:
-    """`kit` has build(src, version) and run(scenario, build). `fix(loop, bug)` does one step of fixing a bug."""
+    """`kit` has build(src, version) and run(scenario, build). `fix(loop, bug)` does one step of fixing a bug.
+
+    `suggest(loop, bug)` looks for scenarios that are missing around a merged fix. The loop never runs them.
+    """
 
     def __init__(
-        self, store: Store, run_id: str, kit, repo, scenarios: list, work: Path, fix=None, hidden: list | None = None
-    ) -> None:
+        self, store: Store, run_id: str, kit, repo, scenarios: list, work: Path, fix=None, hidden: list | None = None,
+        suggest=None,
+    ) -> None:  # fmt: skip
         self.store, self.run_id, self.kit, self.repo, self.work = store, run_id, kit, repo, Path(work)
         self.scenarios = {s.id: s for s in scenarios}
         self.hidden = {s.id: s for s in hidden or []}
         self.fix: Callable[[Loop, dict], None] | None = fix
+        self.suggest: Callable[[Loop, dict], None] | None = suggest
         self.settings = Settings(**json.loads(self.info["settings"]))
         self.builds: dict[str, object] = {}
 
@@ -75,6 +80,8 @@ class Loop:
                 )  # fmt: skip
             elif picks := self.picks():
                 self.measure(self.head, picks, "clean", stop_on_failure=True)
+            elif self.suggest and (bug := self.unstudied()):
+                self.suggest(self, bug)
             else:
                 self.finish("settled")
         except StopRun as exc:
@@ -103,6 +110,18 @@ class Loop:
         )  # fmt: skip
         parked = self.parked()
         return next((r for r in rows if r["scenario"] not in parked), None)
+
+    def unstudied(self):
+        """A merged fix that nobody has looked around yet."""
+        return self.store.row(
+            "select * from bugs where run_id = ? and state = 'merged' "
+            "and id not in (select bug_id from suggestions) order by id",
+            self.run_id,
+        )
+
+    def suggested(self) -> list[dict]:
+        rows = self.store.rows("select cases from suggestions where run_id = ? order by id", self.run_id)
+        return [c for r in rows for c in json.loads(r["cases"])]
 
     def picks(self) -> list[str]:
         """The next scenarios to run: fewest clean passes first, then failed before, then least recent, then id."""

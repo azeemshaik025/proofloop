@@ -54,6 +54,7 @@ packs/<repo>/
   rules.yaml     each rule with its source file and exact quote
   scenarios/     runn files, each naming the rule it tests
   hidden/        runn files used only to prove fixes
+  discovered/    proposed runn files that wait for a person
   pack.lock      hash of everything above, written on approval
 ```
 
@@ -75,7 +76,12 @@ A run refuses to start if the pack does not match its lock.
 
 ### Finding more scenarios
 
-`discover` runs Schemathesis against the app, outside the unattended loop. It writes each failure as a proposed scenario. Accepting one changes the pack, so the pack needs approval again.
+Two things propose scenarios. Both write to `discovered/` in the pack, which no run reads and the lock does not cover.
+
+- `discover` runs Schemathesis against the app, outside the unattended loop, and proposes each failure.
+- At the end of a run, once per merged fix, a suggester agent looks for cases around the fix that no scenario covers. It is not the fixer, and it judges by the rules, not the code. Code then checks each case: it names a rule, it is not a copy, its setup steps work, and it fails when the answer is falsified. A case that fails is also run on the code from before the fixes, so the report can say whether a fix caused it.
+
+A person accepts a case by moving it to `scenarios/` or `hidden/` and approving the pack again. The exam runs without suggestions.
 
 ## The loop
 
@@ -203,7 +209,7 @@ Both answers end that attempt. If no fix survives, the bug is parked, and any "r
 
 A proxy container is the only way out of the fixer's network. It adds the API key, so the key never enters the fixer's container.
 
-All agent calls go through one file, so another SDK can replace this one. The model is a setting for each role, with `claude-opus-5-6` as the default for all three.
+All agent calls go through one file, so another SDK can replace this one. The model is a setting for each role, with `claude-opus-5-6` as the default for all four.
 
 ## Proof
 

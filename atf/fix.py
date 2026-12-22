@@ -75,6 +75,26 @@ def one_line(text: str, limit: int = 72) -> str:
     return re.sub(r"\s+", " ", text).strip().rstrip(".")[:limit]
 
 
+def asked(loop: Loop, bug, role: str, call: Callable):
+    """An agent's answer. A call that breaks is made again, and what it cost is counted."""
+
+    def once():
+        try:
+            return call()
+        except ModelError as exc:
+            charge(loop, bug, role, exc.answer)
+            raise
+
+    return loop.trusted(once)
+
+
+def charge(loop: Loop, bug, role: str, answer) -> None:
+    loop.store.add(
+        "costs", run_id=loop.run_id, bug_id=bug["id"], role=role, model=answer.model, usd=answer.usd,
+        turns=answer.turns, detail=answer.problem,
+    )  # fmt: skip
+
+
 class Fixer:
     """Called by the loop with a labelled bug. Each call does one step and saves it."""
 
@@ -109,31 +129,13 @@ class Fixer:
 
     def propose(self, loop: Loop, bug, waiting: list, attempts: list) -> None:
         def ask(attempt):
-            return attempt, self.asked(loop, bug, "fixer", lambda: self.ask_fixer(loop, bug, attempt, attempts))
+            return attempt, asked(loop, bug, "fixer", lambda: self.ask_fixer(loop, bug, attempt, attempts))
 
         with ThreadPoolExecutor(len(waiting)) as pool:
             for attempt, answer in pool.map(ask, waiting):
                 with loop.store.together():
-                    self.charge(loop, bug, "fixer", answer)
+                    charge(loop, bug, "fixer", answer)
                     loop.store.update("attempts", attempt["id"], **self.outcome(loop, bug, attempt, answer))
-
-    def asked(self, loop: Loop, bug, role: str, call: Callable):
-        """An agent's answer. A call that breaks is made again, and what it cost is counted."""
-
-        def once():
-            try:
-                return call()
-            except ModelError as exc:
-                self.charge(loop, bug, role, exc.answer)
-                raise
-
-        return loop.trusted(once)
-
-    def charge(self, loop: Loop, bug, role: str, answer) -> None:
-        loop.store.add(
-            "costs", run_id=loop.run_id, bug_id=bug["id"], role=role, model=answer.model, usd=answer.usd,
-            turns=answer.turns, detail=answer.problem,
-        )  # fmt: skip
 
     def ask_fixer(self, loop: Loop, bug, attempt, attempts: list):
         """Starts from a clean copy every time, so an interrupted round leaves nothing behind."""
@@ -343,8 +345,8 @@ class Fixer:
             )  # fmt: skip
 
         for n in (1, 2):
-            answer = self.asked(loop, bug, "reviewer", lambda n=n: ask(folder / f"review{n}"))
-            self.charge(loop, bug, "reviewer", answer)
+            answer = asked(loop, bug, "reviewer", lambda n=n: ask(folder / f"review{n}"))
+            charge(loop, bug, "reviewer", answer)
             if answer.data:
                 break
         verdict = answer.data or {"verdict": "block", "reason": f"the reviewer gave no answer: {answer.problem}"}

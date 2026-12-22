@@ -70,6 +70,8 @@ def file_problems(path: Path, rules: dict) -> list[str]:
 
 
 class Pack:
+    """`discovered/` holds suggestions that wait for a person. Nothing runs them, so the lock does not cover them."""
+
     def __init__(self, path: Path | str) -> None:
         self.dir = Path(path).resolve()
         self.app = read_yaml(self.dir / "app.yaml")
@@ -120,7 +122,7 @@ class Pack:
         return {
             str(p.relative_to(self.dir)): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in sorted(self.dir.rglob("*"))
-            if p.is_file() and p.name not in {"pack.lock", ".DS_Store"}
+            if p.is_file() and p.name not in {"pack.lock", ".DS_Store"} and p.parent != self.dir / "discovered"
         }
 
     def lock(self) -> None:
