@@ -17,7 +17,7 @@ You give it a repository and a pack: rules quoted from the project's docs, and s
 5. Review: a second agent can block the fix. It cannot approve one that failed the proof.
 6. Merge: one commit on a `stabilized` branch in the repository under test. It never touches `main` and never pushes.
 
-After the last fix, another agent suggests scenarios that are missing around each fix. They wait in the pack's `discovered/` folder until a person accepts them.
+After the last fix, another agent suggests scenarios that are missing around each fix. They wait in the pack's `discovered/` folder until a person accepts them. This step is new and has not finished a run with a real model yet.
 
 The full design, with the reasons and sources, is in [the design document](docs/superpowers/specs/2026-12-22-autonomous-testing-framework-design.md).
 

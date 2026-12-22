@@ -152,8 +152,9 @@ class Agents:
             raise SetupError(f"the {role} did not start or lost its connection: {last[-500:]}")
         total = result["usd"] or 0
         used = {"usd": max(0, total - spent), "total_usd": total, "turns": result["turns"]}
-        if result["api_error"]:
-            problem = f"the model API answered {result['api_error']}: {str(result['text'])[:300]}"
+        # The agent program reports a failed call as a success with an error, and without a status if nothing answered
+        if result["api_error"] or (result["is_error"] and result["outcome"] == "success"):
+            problem = f"the model API failed ({result['api_error'] or 'no answer'}): {str(result['text'])[:300]}"
             raise ModelError(problem, Answer(None, problem, **used, session=result["session"], model=model))
         done = result["outcome"] == "success" and isinstance(result["data"], dict)
         problem = "" if done else f"{result['outcome']}: {result['errors'] or result['text']}"[:500]
