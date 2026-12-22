@@ -1,0 +1,9 @@
+name: Idea or question
+description: A feature, a design change, or something that is unclear
+body:
+  - type: textarea
+    attributes:
+      label: What are you trying to do?
+      description: Start with the problem. A solution is welcome but not needed.
+    validations:
+      required: true

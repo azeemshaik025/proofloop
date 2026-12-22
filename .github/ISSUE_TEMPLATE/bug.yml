@@ -1,0 +1,23 @@
+name: Bug report
+description: Something broke or gave a wrong result
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened
+      description: The command, what it printed, and what you expected. Remove API keys and tokens first.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: How to repeat it
+      description: The smallest repository, pack or scenario that shows it. A link is fine.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Your setup
+      description: Operating system, processor, Docker version, and the commit from `git rev-parse --short HEAD`
+      placeholder: macOS 15 arm64, Docker 28.3, 1a2b3c4
+    validations:
+      required: true

@@ -1,6 +1,6 @@
 # Exam score
 
-Run `e1` on commit `43dd3b6`, 2026-12-22. The rules, settings and weaknesses are in `docs/superpowers/plans/2026-12-22-stage-4-score.md`.
+Run `e1` on 2026-12-22, on the commit "Fix the exam settings before the first exam run". The rules, settings and weaknesses are in `docs/superpowers/plans/2026-12-22-stage-4-score.md`.
 
 210 runs of 70 copies, 3 complete rounds. $20.69, 14.2 hours of runs.
 
