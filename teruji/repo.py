@@ -43,11 +43,19 @@ class Repo:
         return self.git("merge-base", sha, ref).strip() == self.sha(ref)
 
     def export(self, sha: str, dest: Path) -> Path:
-        """`dest` appears only when it is complete."""
+        """Every file of a commit. `dest` appears only when it is complete."""
         dest.parent.mkdir(parents=True, exist_ok=True)
         partial = Path(tempfile.mkdtemp(prefix=".partial-", dir=dest.parent))
         partial.chmod(0o755)
-        with tarfile.open(fileobj=io.BytesIO(self.git("archive", "--format=tar", sha, text=False))) as tar:
+        with tempfile.TemporaryDirectory() as tmp:
+            # A project can tell `git archive` to leave out or change files. These attributes win over the project's.
+            plain = Repo.create(Path(tmp) / "plain")
+            (plain.path / "info").mkdir(exist_ok=True)
+            (plain.path / "info/attributes").write_text("* -export-ignore -export-subst\n")
+            objects = self.git("rev-parse", "--path-format=absolute", "--git-path", "objects").strip()
+            env = {"GIT_ALTERNATE_OBJECT_DIRECTORIES": objects}
+            packed = plain.git("archive", "--format=tar", sha, env=env, text=False)
+        with tarfile.open(fileobj=io.BytesIO(packed)) as tar:
             tar.extractall(partial, filter="data")
         return partial.rename(dest)
 
