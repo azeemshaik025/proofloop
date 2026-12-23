@@ -32,7 +32,8 @@ def check(kit: Kit, pack: Pack, src: Path, settled: set[str] | None = None, work
     if kit.snapshot(build) != kit.snapshot(build):
         report["problems"].append("two resets gave different data")
     settled = set() if settled is None else settled
-    setup = (pack.dir / "app.yaml").read_text()
+    files = [pack.dir / name for name in ("app.yaml", pack.app["openapi"], "Dockerfile")]
+    setup = "".join(p.read_text() for p in files if p.is_file())
     keys = {s: setup + s.path.read_text() for s in (*pack.scenarios, *pack.hidden)}
     everything = [s for s, key in keys.items() if key not in settled]
 
@@ -45,7 +46,9 @@ def check(kit: Kit, pack: Pack, src: Path, settled: set[str] | None = None, work
         results = dict(zip(everything, pool.map(lambda s: kit.run(s, build), everything), strict=True))
         for scenario, result in results.items():
             if not result.passed:
-                report["broken"].append({"scenario": scenario.id, "shown": kit.describe(result.evidence)})
+                validators = sorted({f["validator"] for f in result.failures})
+                shown = kit.describe(result.evidence)
+                report["broken"].append({"scenario": scenario.id, "validators": validators, "shown": shown})
         jobs = [(s, how) for s, r in results.items() if r.passed for how in falsifiable(r)]
         weak = list(pool.map(tampered, jobs))
     report["weak"] = [w for w in weak if w]

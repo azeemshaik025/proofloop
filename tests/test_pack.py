@@ -1,8 +1,10 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
+from teruji.check import check
 from teruji.pack import Pack, PackError
 
 STEPS = {"proof": {"req": {"/x": {"get": {"body": None}}}, "test": "current.res.status == 404"}}
@@ -92,3 +94,13 @@ def test_a_pack_it_cannot_run_is_refused(folder, line):
 def test_the_framework_does_not_know_the_profiler():
     code = [p.read_text() for p in (Path(__file__).parents[1] / "teruji").rglob("*.py")]
     assert code and not any("teruji_profiler" in text for text in code)
+
+
+def test_a_corrected_api_file_or_dockerfile_is_checked_with_every_scenario(folder):
+    passed, settled = SimpleNamespace(passed=True, traffic=list), set()
+    kit = SimpleNamespace(build=lambda *_: None, snapshot=lambda _: {}, run=lambda *_: passed)
+    runs = [check(kit, Pack(folder), folder, settled)["runs"] for _ in range(2)]
+    for name in ("openapi.yml", "Dockerfile"):
+        (folder / name).write_text("openapi: 3.0.3")
+        runs.append(check(kit, Pack(folder), folder, settled)["runs"])
+    assert runs == [runs[0], 0, runs[0], runs[0]] and runs[0]
