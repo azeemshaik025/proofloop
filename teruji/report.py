@@ -28,7 +28,7 @@ def report(store: Store, run_id: str) -> str:
         f"Outcome: {run['outcome'] or 'still running'}. {count['runs']} runs of {count['scenarios']} scenarios "
         f"in {minutes:.0f} minutes, ${store.spent(run_id):.2f}.",
         "",
-        f"Found {len(bugs)} bugs: {len(by_state['merged'])} fixed, {len(by_state['parked'])} parked, "
+        f"Found {len(bugs)} bug{'s' if len(bugs) != 1 else ''}: {len(by_state['merged'])} fixed, {len(by_state['parked'])} parked, "
         f"{len(by_state['open'])} unfinished.",
     ]
     if run["head"] != run["base"]:
