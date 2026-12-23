@@ -19,17 +19,19 @@ If a promise looks wrong rather than the code, the AI can say so, and Teruji set
 
 1. Install [uv](https://docs.astral.sh/uv/), Docker and [runn](https://github.com/k1LoW/runn) 1.12.0. Only an Apple silicon Mac with Colima has been tested.
 2. Run `uv sync`.
-3. To write promises or fix bugs, save an Anthropic API key in `~/.config/teruji/anthropic-key`, or point `TERUJI_KEY_FILE` at another file. Writing promises and fixing bugs send your code to Anthropic's API. Finding bugs sends nothing.
+3. To write promises or fix bugs, save an Anthropic API key in `~/.config/teruji/anthropic-key`, or point `TERUJI_KEY_FILE` at another file. Writing promises and fixing bugs send your code to Anthropic's API. Finding bugs sends nothing. Teruji runs on your own computer, and we never receive your code or your results.
 
 ## Try it
 
 ```sh
 cp -R targets/blog /tmp/blog
 git -C /tmp/blog init -q && git -C /tmp/blog add -A && git -C /tmp/blog commit -qm "Blog API"
+perl -pi -e 's/visible_to\(request\.user\)/all()/' /tmp/blog/apps/articles/api.py
+git -C /tmp/blog commit -qam "Let anyone read a draft"
 uv run teruji run --pack packs/blog --repo /tmp/blog --passes 1 --no-fix
 ```
 
-This only finds bugs, and costs nothing. The sample tests find none at first, so break a line in `/tmp/blog`, commit it and run again. Leave out `--no-fix` to fix bugs too. Fixing calls an AI and costs money: a run stops at $50 unless you set a lower cap, such as `--max-usd 2`. After each fix the AI also suggests missing tests, which wait in `packs/blog/discovered/` until you accept them. `--no-suggest` turns that off.
+The `perl` line plants a bug: anyone can now open another user's draft. Teruji reports it 5 times, once for each test it breaks, because the sample app's docs promise that only a draft's author and editors can see it. After the first start, this takes about 2 minutes. This only finds bugs, and costs nothing. Leave out `--no-fix` to fix bugs too. Fixing calls an AI and costs money: a run stops at $50 unless you set a lower cap, such as `--max-usd 2`. After each fix the AI also suggests missing tests, which wait in `packs/blog/discovered/` until you accept them. `--no-suggest` turns that off.
 
 On your own backend, which needs PostgreSQL, a Dockerfile, an OpenAPI file and docs:
 
