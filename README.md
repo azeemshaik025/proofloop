@@ -10,6 +10,8 @@ For example:
 |---|---|---|
 | Every seat is sold once. | Two people tap Buy at the same moment. Both get it. | One gets the seat. The other sees it's sold. |
 
+A real one: we planted a timing bug like this in our sample app, where one person who liked an article several times at the same moment sometimes got more than one yes. It passed 7 of 29 tries by pure luck. Teruji fixed it in 6 minutes for $0.23, and all 118 tests passed after the fix, on 22 December 2026. The fix waits on a branch called `stabilized` until you merge it. Your `main` is never changed, and nothing is pushed.
+
 ## It doesn't stop at the fix
 
 1. Test: every promise is tested.
@@ -20,8 +22,6 @@ For example:
 You choose which new tests join, and the next run uses them.
 
 The fixes and the new tests are written by an AI model from Anthropic, with your own API key. Finding bugs uses no AI and sends nothing.
-
-A real one: we planted a timing bug like this in our sample app, where one person who liked an article several times at the same moment sometimes got more than one yes. It passed 7 of 29 tries by pure luck. Teruji fixed it in 6 minutes for $0.23, and all 118 tests passed after the fix, on 22 December 2026. The fix waits on a branch called `stabilized` until you merge it. Your `main` is never changed, and nothing is pushed.
 
 ## Try it
 
