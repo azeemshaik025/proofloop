@@ -27,6 +27,10 @@ exclude-newer = "7 days"
 [tool.hatch.build.targets.wheel]
 packages = ["teruji"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"targets/blog" = "teruji/sample/app"
+"packs/blog" = "teruji/sample/pack"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-n 4 --dist worksteal"

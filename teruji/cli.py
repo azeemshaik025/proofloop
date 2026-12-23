@@ -1,17 +1,20 @@
 import argparse
+import json
 import secrets
 import sys
 import time
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, fields
 from pathlib import Path
+from threading import Event, Thread
 
-from teruji.agents import MODELS, Agents
+from teruji import demo
+from teruji.agents import KEY_FILE, MODELS, Agents
 from teruji.check import check
 from teruji.discover import discover
 from teruji.exam import Exam, load, score
 from teruji.fix import Fixer
-from teruji.kit import AppWontStart, Kit, SetupError
+from teruji.kit import CACHE, AppWontStart, Kit, SetupError
 from teruji.loop import Loop, Settings
 from teruji.pack import Pack, PackError
 from teruji.profile import draft
@@ -19,6 +22,7 @@ from teruji.repo import Repo
 from teruji.report import report
 from teruji.store import Store
 from teruji.suggest import Suggester
+from teruji.tools import ready
 
 
 def cmd_run(args) -> int:
@@ -44,11 +48,76 @@ def cmd_run(args) -> int:
     store.reopen(run_id, settings)
     print(f"run {run_id}", flush=True)
     work, models = args.state / run_id, {r: getattr(args, r) for r in MODELS}
-    run_pack(store, run_id, pack, repo, work, models, not args.no_fix, not args.no_suggest)
+    searched = json.loads(store.row("select settings from runs where id = ?", run_id)["settings"]).get(
+        "hidden_passes", 1
+    )
+    total = len(pack.scenarios) + (len(pack.hidden) if searched else 0)
+    with watching(args.state / "teruji.db", run_id, total):
+        run_pack(store, run_id, pack, repo, work, models, not args.no_fix, not args.no_suggest)
     text = report(store, run_id)
     (work / "report.md").write_text(text)
     print(text)
     return 0
+
+
+def progress(store: Store, run_id: str, total: int) -> str:
+    ran, failed, runs = store.row(
+        "select count(distinct scenario), count(distinct case when not passed then scenario end), count(*) "
+        "from results where run_id = ?", run_id,
+    )  # fmt: skip
+    return f"{ran} of {total} tests have run, {failed} failed. {runs} runs, ${store.spent(run_id):.2f}"
+
+
+@contextmanager
+def watching(path: Path, run_id: str, total: int, every: float = 1):
+    """One line that a person sees changing. A file or another program gets only the report."""
+    if not sys.stdout.isatty():
+        yield
+        return
+    done = Event()
+
+    def show() -> None:
+        store = Store(path)  # a connection of its own, because the run saves its steps on the other one
+        while not done.wait(every):
+            print(f"\r\033[K{progress(store, run_id, total)}", end="", flush=True)
+
+    thread = Thread(target=show, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        done.set()
+        thread.join()
+        print("\r\033[K", end="", flush=True)
+
+
+def cmd_try(args) -> int:
+    if args.fix and not KEY_FILE.is_file():
+        raise SetupError(f"--fix needs an Anthropic API key. Save one in {KEY_FILE} and run this again.")
+    ready(say)
+    folder = CACHE / "try" / time.strftime("%m%d-%H%M%S")
+    pack, repo = demo.make(folder)
+    say(
+        "The sample app is a blog API. Its docs promise that only the author and editors can see a draft.\n"
+        "One line of it was just changed, so that anyone can. Teruji now tests every promise in the docs."
+    )
+    args.state, args.pack, args.repo, args.ref, args.resume = folder, pack, repo.path, "HEAD", None
+    args.no_fix, args.no_suggest = not args.fix, False
+    args.passes, args.hidden_passes = 1, 1 if args.fix else 0
+    code = cmd_run(args)
+    print(f"The app is in {repo.path}\nThe report is {next(folder.glob('*/report.md'), folder)}")
+    if repo.has("stabilized"):
+        print(f"See the fix: git -C {repo.path} log -p main..stabilized")
+    elif not args.fix:
+        print(
+            f"See the planted bug: git -C {repo.path} show\nTo let AI fix it, run the same command with `--fix`. "
+            f"That needs an Anthropic API key and costs at most ${args.max_usd:.0f}."
+        )
+    return code
+
+
+def say(text: str) -> None:
+    print(text, flush=True)
 
 
 def run_pack(
@@ -166,6 +235,11 @@ def main() -> int:
     run.add_argument("--no-suggest", action="store_true", help="do not look for missing tests around each fix")
     run.set_defaults(call=cmd_run)
 
+    first = commands.add_parser("try", help="see Teruji find a planted bug in a sample app, without AI")
+    first.add_argument("--fix", action="store_true", help="let AI fix it too, which costs money")
+    first.set_defaults(call=cmd_try, **{f.name: None for f in fields(Settings)}, **MODELS)
+    first.add_argument("--max-usd", type=float, default=2, help="most dollars to spend with --fix, 2 if not given")
+
     show = commands.add_parser("report", help="print the report for a run")
     show.add_argument("run")
     show.set_defaults(call=cmd_report)
@@ -205,6 +279,8 @@ def main() -> int:
 
     args = parser.parse_args()
     try:
+        if args.call not in (cmd_report, cmd_try):
+            ready(say)
         return args.call(args)
     except (PackError, SetupError, AppWontStart) as exc:
         print(f"teruji: {exc}", file=sys.stderr)

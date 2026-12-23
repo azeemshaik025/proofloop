@@ -40,6 +40,7 @@ class Store:
     """Every change is committed before the caller moves on, so a restart sees all finished work."""
 
     def __init__(self, path: Path | str) -> None:
+        self.path = Path(path).resolve()
         self.db = sqlite3.connect(path, isolation_level=None, check_same_thread=False, timeout=30)
         self.db.row_factory = sqlite3.Row
         self.db.execute("pragma journal_mode = wal")
