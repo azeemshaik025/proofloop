@@ -173,8 +173,13 @@ class Kit:
         self.close()
 
     def _env(self, database: str) -> list[str]:
-        url = f"postgresql://app:{self.password}@{self.name}-db:5432/{database}"
-        return [x for k, v in self.app["env"].items() for x in ("-e", f"{k}={str(v).replace('{db_url}', url)}")]
+        own = {"user": "app", "password": self.password, "host": f"{self.name}-db", "port": "5432", "name": database}
+        own["url"] = "postgresql://{user}:{password}@{host}:{port}/{name}".format(**own)
+
+        def filled(value) -> str:
+            return re.sub(rf"\{{db_({'|'.join(own)})\}}", lambda m: own[m[1]], str(value))
+
+        return [x for k, v in self.app["env"].items() for x in ("-e", f"{k}={filled(v)}")]
 
     def _start(self, name: str, build: Build, database: str, *extra: str) -> list[str]:
         labels = ["--name", name, "--label", f"teruji={self.name}", "--network", self.name]
