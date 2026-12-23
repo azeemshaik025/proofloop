@@ -7,7 +7,7 @@ from dataclasses import asdict, fields
 from pathlib import Path
 
 from teruji.agents import MODELS, Agents
-from teruji.check import check
+from teruji.check import WORKERS, check
 from teruji.discover import discover
 from teruji.exam import Exam, load, score
 from teruji.fix import Fixer
@@ -68,7 +68,7 @@ def cmd_report(args) -> int:
 def cmd_approve(args) -> int:
     pack = Pack(args.pack)
     with Kit(pack, f"check-{secrets.token_hex(2)}", args.state / "check") as kit:
-        found = check(kit, pack, Path(args.source))
+        found = check(kit, pack, Path(args.source), workers=args.workers)
     broken = {b["scenario"]: b for b in found["broken"]}
     for scenario in (*pack.scenarios, *pack.hidden):
         if scenario.id in broken:
@@ -155,6 +155,7 @@ def main() -> int:
     approve.add_argument("pack", type=Path)
     approve.add_argument("--source", type=Path, required=True, help="folder with the app's code")
     approve.add_argument("--yes", action="store_true", help="approve without asking")
+    approve.add_argument("--workers", type=int, default=WORKERS, help="copies of the app tested at the same time")
     approve.set_defaults(call=cmd_approve)
 
     find = commands.add_parser("discover", help="propose scenarios with Schemathesis")
