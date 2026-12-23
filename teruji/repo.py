@@ -6,6 +6,10 @@ import tempfile
 from pathlib import Path
 
 
+class RepoError(RuntimeError):
+    """There is no such commit to test. The message is for the person who named it."""
+
+
 class Repo:
     """Reads and writes commits without touching the checkout, the index or any hook."""
 
@@ -33,7 +37,20 @@ class Repo:
         return done.stdout
 
     def sha(self, ref: str) -> str:
-        return self.git("rev-parse", "--verify", f"{ref}^{{commit}}").strip()
+        try:
+            return self.git("rev-parse", "--verify", f"{ref}^{{commit}}").strip()
+        except RuntimeError:
+            raise RepoError(self.missing(ref)) from None
+
+    def missing(self, ref: str) -> str:
+        try:
+            some = self.git("rev-list", "-n", "1", "--all")
+        except RuntimeError as exc:
+            reason = str(exc).split("fatal: ")[-1]
+            return f"git cannot open {self.path}: {reason}. Teruji tests only code that is committed in git."
+        if not some:
+            return f"{self.path} has no commits yet. Teruji tests only committed code, so commit yours first."
+        return f"{self.path} has no commit or branch `{ref}`"
 
     def has(self, branch: str) -> bool:
         return bool(self.git("for-each-ref", f"refs/heads/{branch}"))

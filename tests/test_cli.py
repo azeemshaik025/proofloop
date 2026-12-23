@@ -8,6 +8,7 @@ import pytest
 
 from teruji import agents, cli, demo
 from teruji.agents import MODELS
+from teruji.repo import Repo
 from teruji.store import Store
 
 
@@ -120,6 +121,22 @@ def test_after_a_squash_the_old_branch_is_in_the_way_until_it_is_deleted(running
     assert "merge" in said and "git branch -D stabilized" in said and "--ref" not in said
     repo.git("branch", "-D", "stabilized")
     assert call("--no-fix") == 0
+
+
+def test_a_run_that_has_no_commit_to_test_says_so_in_one_line(running, tmp_path, capsys):
+    repo, call = running
+    (tmp_path / "plain").mkdir()
+    Repo(tmp_path).git("init", "-q", str(tmp_path / "empty"))
+    for given, told in (
+        (["--repo", str(tmp_path / "plain")], "Teruji tests only code that is committed in git"),
+        (["--repo", str(tmp_path / "missing")], "Teruji tests only code that is committed in git"),
+        (["--repo", str(tmp_path / "empty")], "has no commits yet. Teruji tests only committed code"),
+        (["--ref", "tpyo"], "has no commit or branch `tpyo`"),
+    ):
+        assert call("--no-fix", *given) == 2
+        said = capsys.readouterr()
+        assert told in said.err and given[1] in said.err and said.err.count("\n") == 1
+        assert "run " not in said.out
 
 
 def test_progress_is_one_line_and_only_for_a_person(tmp_path, monkeypatch):
