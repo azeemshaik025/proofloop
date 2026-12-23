@@ -6,9 +6,9 @@ Open a pull request directly for a bug fix, a doc fix or a test. For a new featu
 
 ## Check your change
 
-Get Teruji as in [Use it on your own app](README.md#use-it-on-your-own-app), then run:
-
 ```sh
+git clone https://github.com/terujihq/teruji
+cd teruji
 uv run ruff format .
 uv run ruff check .
 uv run pytest -m "not docker"   # no Docker, no API key, no cost
