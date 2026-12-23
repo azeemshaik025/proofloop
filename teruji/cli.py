@@ -74,7 +74,7 @@ def cmd_approve(args) -> int:
     for scenario in (*pack.scenarios, *pack.hidden):
         if scenario.id in broken:
             print(f"The app breaks this now: {scenario.id} ({scenario.desc})")
-    print(f"{len(pack.rules)} rules, {len(pack.scenarios)} scenarios, {len(pack.hidden)} hidden variants\n")
+    print(f"{len(pack.rules)} rules, {len(pack.scenarios)} tests, {len(pack.hidden)} hidden tests\n")
     for rule_id, rule in pack.rules.items():
         guess = "  GUESS, not in its source" if rule_id in found["guesses"] else ""
         print(f"{rule_id}{guess}\n  {rule['source']}: {rule['quote']}")
@@ -112,7 +112,7 @@ def cmd_discover(args) -> int:
     pack, name = Pack(args.pack), f"discover-{secrets.token_hex(2)}"
     with Kit(pack, name, args.state / name / "evidence") as kit:
         found, need_more = discover(kit, pack, args.source, args.state / name, args.seed, args.examples)
-    print(f"{len(found)} proposed scenarios that fail now. To accept one, name its rule and move it to `scenarios`.")
+    print(f"{len(found)} proposed tests that fail now. To accept one, name its rule and move it to `scenarios`.")
     print("\n".join(found))
     if need_more:
         print("\nThese failed only after other requests:\n" + "\n".join(need_more))
@@ -162,7 +162,7 @@ def main() -> int:
     run.add_argument("--resume", metavar="RUN", help="continue an interrupted run")
     add_settings(run)
     run.add_argument("--no-fix", action="store_true", help="only find bugs")
-    run.add_argument("--no-suggest", action="store_true", help="do not look for missing scenarios around each fix")
+    run.add_argument("--no-suggest", action="store_true", help="do not look for missing tests around each fix")
     run.set_defaults(call=cmd_run)
 
     show = commands.add_parser("report", help="print the report for a run")
@@ -183,7 +183,7 @@ def main() -> int:
     approve.add_argument("--yes", action="store_true", help="approve without asking")
     approve.set_defaults(call=cmd_approve)
 
-    find = commands.add_parser("discover", help="propose scenarios with Schemathesis")
+    find = commands.add_parser("discover", help="propose tests with Schemathesis")
     find.add_argument("pack", type=Path)
     find.add_argument("--source", type=Path, required=True, help="folder with the app's code")
     find.add_argument("--seed", type=int, default=1)

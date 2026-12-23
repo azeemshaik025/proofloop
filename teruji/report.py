@@ -25,7 +25,7 @@ def report(store: Store, run_id: str) -> str:
     out = [
         f"# Run {run_id}",
         "",
-        f"Outcome: {run['outcome'] or 'still running'}. {count['runs']} runs of {count['scenarios']} scenarios "
+        f"Outcome: {run['outcome'] or 'still running'}. {count['runs']} runs of {count['scenarios']} tests "
         f"in {minutes:.0f} minutes, ${store.spent(run_id):.2f}.",
         "",
         f"Found {len(bugs)} bug{'s' if len(bugs) != 1 else ''}: {len(by_state['merged'])} fixed, "
@@ -64,7 +64,7 @@ def suggested(cases: list[dict], pack: Path) -> list[str]:
     good = [c for c in cases if "problem" not in c]
     # What a fix broke comes first, then other failures, then the rest
     good.sort(key=lambda c: (not c["now"], c["before"] > 0))
-    out = ["", "## Suggested scenarios", ""]
+    out = ["", "## Suggested tests", ""]
     if good:
         out += [
             f"To accept one, move it to `{pack / 'scenarios'}` and run `teruji approve`. No run uses it before.",
