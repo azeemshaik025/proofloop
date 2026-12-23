@@ -16,8 +16,9 @@ from teruji.exam import Exam, load, score
 from teruji.fix import Fixer
 from teruji.kit import CACHE, AppWontStart, Kit, SetupError
 from teruji.loop import Loop, Settings
-from teruji.pack import Pack, PackError
-from teruji.profile import draft
+from teruji.pack import Pack, PackError, profile_of
+from teruji.profile import cli as profile
+from teruji.profile.check import RUNS
 from teruji.repo import Repo, RepoError
 from teruji.report import report
 from teruji.store import Store
@@ -25,7 +26,20 @@ from teruji.suggest import Suggester
 from teruji.tools import ready
 
 
+def state_for(pack: Path | None) -> Path:
+    """The runs of a profile stay with it. Their evidence shows the hidden tests, so it must not get into the app."""
+    folder = pack and profile_of(pack)
+    return folder / RUNS if folder else Path("state")
+
+
+def require_runs(state: Path) -> None:
+    if not (state / "teruji.db").is_file():
+        raise PackError(f"there are no runs in {state.resolve()}. Name their folder with --state, before the command")
+
+
 def cmd_run(args) -> int:
+    if args.resume:
+        require_runs(args.state)
     if not args.no_fix:
         check_key(" To only find bugs, add --no-fix: that needs no key.")
     args.state.mkdir(parents=True, exist_ok=True)
@@ -49,7 +63,7 @@ def cmd_run(args) -> int:
                 "the branch `stabilized` has fixes from an earlier run that are not in this commit. To keep them, "
                 "merge it. If you already squashed them in, or do not want them, delete it: git branch -D stabilized"
             )
-        if repo.uncommitted(args.state, pack.dir):
+        if repo.uncommitted(args.state, profile_of(pack.dir) or pack.dir):
             say("Some changes are not committed, so they are not tested.")
         store.start_run(run_id, str(pack.dir), str(repo.path), base, asdict(Settings(**settings)))
     store.reopen(run_id, settings)
@@ -138,6 +152,7 @@ def run_pack(
 
 
 def cmd_report(args) -> int:
+    require_runs(args.state)
     print(report(Store(args.state / "teruji.db"), args.run))
     return 0
 
@@ -150,13 +165,12 @@ def cmd_approve(args) -> int:
     for scenario in (*pack.scenarios, *pack.hidden):
         if scenario.id in broken:
             print(f"The app breaks this now: {scenario.id} ({scenario.desc})")
+    if drafted := pack.app.get("drafted"):
+        print(f"Written by AI, because the project has none: {', '.join(drafted)}")
     print(f"{len(pack.rules)} promises, {len(pack.scenarios)} tests, {len(pack.hidden)} hidden tests\n")
     for rule_id, rule in pack.rules.items():
         guess = "  GUESS, not in its source" if rule_id in found["guesses"] else ""
         print(f"{rule_id}{guess}\n  {rule['source']}: {rule['quote']}")
-        for scenario in (*pack.scenarios, *pack.hidden):
-            if scenario.rule == rule_id:
-                print(f"  - {scenario.desc}{' (hidden)' if scenario.hidden else ''}")
     stop = [*found["problems"], *found["weak"]]
     if stop:
         print("\nCannot be approved:\n" + "\n".join(f"- {p}" for p in stop))
@@ -166,22 +180,6 @@ def cmd_approve(args) -> int:
     pack.lock()
     print("Approved and locked.")
     return 0
-
-
-def cmd_pack(args) -> int:
-    if args.out.exists() and any(args.out.iterdir()):
-        raise PackError(f"{args.out} is not empty")
-    name, repo = f"pack-{secrets.token_hex(2)}", Repo(args.repo)
-    work = args.state / name
-    source = repo.export(repo.sha(args.ref), work / "src")
-    with Agents(name, {"profiler": args.profiler}) as agents:
-        ready, answers = draft(
-            agents, source, args.out, work, lambda pack: Kit(pack, name, work / "runs"), args.max_usd
-        )
-    print(f"{answers[-1].data['summary'] if answers[-1].data else answers[-1].problem}\n")
-    print(f"{len(answers)} rounds, ${answers[-1].total_usd:.2f}. Notes: {work}")
-    print(f"Next: teruji approve {args.out} --source {source}" if ready else "The pack still has problems.")
-    return 0 if ready else 1
 
 
 def cmd_discover(args) -> int:
@@ -242,7 +240,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         prog="teruji", description="Tests your promises, and keeps a fix only if every test passes, hidden tests too"
     )
-    parser.add_argument("--state", type=Path, default=Path("state"), help="folder where runs are kept")
+    parser.add_argument("--state", type=Path, help="folder where runs are kept: beside a profile, or else `state`")
     commands = parser.add_subparsers(required=True)
 
     run = commands.add_parser("run", help="test your promises and fix what is broken")
@@ -265,13 +263,7 @@ def main() -> int:
     show.add_argument("run", help="the id that the run printed when it started")
     show.set_defaults(call=cmd_report)
 
-    make = commands.add_parser("pack", help="write promises and tests from your docs with AI, and try them")
-    make.add_argument("out", type=Path, help="new folder for your promises and their tests")
-    make.add_argument("--repo", type=Path, required=True, help="git repository of the app")
-    make.add_argument("--ref", default="HEAD", help="commit to read")
-    make.add_argument("--max-usd", type=float, default=10, help="most dollars to spend on AI")
-    make.add_argument("--profiler", metavar="MODEL", default=MODELS["profiler"], help="model that writes them")
-    make.set_defaults(call=cmd_pack)
+    profile.add(commands.add_parser("profile", help="write a profile: what your docs promise, with a test for each"))
 
     approve = commands.add_parser("approve", help="try your promises and tests, show them, and lock them")
     approve.add_argument("pack", type=Path, help="folder with your promises and their tests")
@@ -299,8 +291,9 @@ def main() -> int:
     test.set_defaults(call=cmd_exam)
 
     args = parser.parse_args()
+    args.state = args.state or state_for(getattr(args, "pack", None))
     try:
-        if args.call not in (cmd_report, cmd_try):
+        if args.call not in (cmd_report, cmd_try, profile.run):
             ready(say)
         return args.call(args)
     except (PackError, RepoError, SetupError, AppWontStart) as exc:

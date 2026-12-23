@@ -1,18 +1,29 @@
+import re
+from contextlib import nullcontext
+from dataclasses import replace
+
 import pytest
 import yaml
 
-from teruji import profile
 from teruji.agents import Answer
+from teruji.cli import main
 from teruji.pack import Pack, PackError
+from teruji.profile import cli, draft, guide
+from teruji.profile.detect import Found
 
-SCENARIO = {"desc": "x", "steps": {"proof": {"req": {"/a": {"get": {"body": None}}}, "test": "true"}}}
+TEST = {"desc": "x", "expect": 404, "steps": {"proof": {"req": {"/a": {"get": {"body": None}}}, "test": "true"}}}
 RULE = {
     "source": "docs.md",
     "quote": "Be\n  right.",
-    "scenarios": {"one": SCENARIO},
-    "hidden": {"two": SCENARIO, "three": SCENARIO},
+    "tests": {"one": TEST},
+    "hidden": {"two": TEST, "three": TEST},
 }
 APP = {"port": 1, "health": "/", "openapi": "docs/api.yaml", "migrate": "x", "env": {}, "source": ["app"]}
+
+WHY = {"language": "pom.xml", "database": "pom.xml"}
+BARE = Found(language="java", database="postgresql", why=WHY)
+FOUND = replace(BARE, dockerfile="Dockerfile", openapi="docs/api.yaml")
+SPEC = "openapi: 3.0.3\npaths: {/a: {get: {}}}"
 
 
 @pytest.fixture
@@ -22,34 +33,55 @@ def source(tmp_path):
     return tmp_path / "src"
 
 
-def write_draft(folder, app=APP, **rules):
-    (folder / "rules").mkdir(parents=True, exist_ok=True)
+def write_draft(folder, app=APP, **promises):
+    (folder / "promises").mkdir(parents=True, exist_ok=True)
     (folder / "app.yaml").write_text(yaml.safe_dump(app))
-    for name, rule in rules.items():
-        (folder / f"rules/{name}.yml").write_text(yaml.safe_dump(rule))
+    for name, promise in promises.items():
+        (folder / f"promises/{name}.yml").write_text(yaml.safe_dump(promise))
 
 
 def test_a_draft_becomes_a_valid_pack(source, tmp_path):
     write_draft(tmp_path / "draft", right=RULE)
-    profile.expand(tmp_path / "draft", source, tmp_path / "out")
+    draft.expand(tmp_path / "draft", source, tmp_path / "out", FOUND.profile("api-backend"))
     pack = Pack(tmp_path / "out")
     assert pack.problems() == []
     assert pack.rules == {"right": {"source": "docs.md", "quote": "Be right."}}
     assert [s.id for s in pack.hidden] == ["right--three", "right--two"]
+    assert pack.scenarios[0].desc == "x. Expected: 404"
 
 
 @pytest.mark.parametrize(
     ("app", "rule", "message"),
     [
         ({**APP, "openapi": "../../etc/hosts"}, RULE, "not a file in the repository"),
-        (APP, {**RULE, "quotes": "x"}, "unknown key quotes"),
-        (APP, {**RULE, "hidden": {"two": "x"}}, "must have `desc` and `steps`"),
+        (APP, {**RULE, "quotes": "x"}, "unknown key `quotes`"),
+        (APP, {**RULE, "hidden": {"two": "x"}}, "`hidden` must hold named tests"),
+        (APP, {**RULE, "hidden": {"two": TEST}}, "needs at least 2 in `hidden`, has 1"),
+        (APP, {**RULE, "tests": {"one": {"steps": TEST["steps"]}}}, "one needs `desc` and `expect`"),
+        (APP, {**RULE, "tests": {"one": {"desc": "x", "expect": 404}}}, "one needs `steps`"),
     ],
 )
 def test_a_bad_draft_is_explained(source, tmp_path, app, rule, message):
     write_draft(tmp_path / "draft", app, right=rule)
     with pytest.raises(PackError, match=message):
-        profile.expand(tmp_path / "draft", source, tmp_path / "out")
+        draft.expand(tmp_path / "draft", source, tmp_path / "out", FOUND.profile("api-backend"))
+
+
+def test_the_examples_in_the_guide_are_valid(source, tmp_path):
+    (tmp_path / "draft/promises").mkdir(parents=True)
+    path = tmp_path / "draft/promises/draft-hidden.yml"
+    path.write_text(re.search(r"```yaml\n(.*?)```", guide.PROMISES, re.S)[1])
+    first, wrong, waiting = draft.read_promises(tmp_path / "draft")
+    assert wrong == [] and len(waiting) == 3
+    app, finished = re.findall(r"```yaml\n(.*?)```", guide.TESTS, re.S)[:2]
+    (tmp_path / "draft/app.yaml").write_text(app.replace("docs/openapi.yml", "docs/api.yaml"))
+    path.write_text(finished)
+    draft.expand(tmp_path / "draft", source, tmp_path / "out", FOUND.profile("api-backend"))
+    assert Pack(tmp_path / "out").problems() == []
+    last, *_ = draft.read_promises(tmp_path / "draft")
+    for test in (t for p in last.values() for group in draft.LEAST for t in p[group].values()):
+        del test["steps"]
+    assert first == last
 
 
 class Profiler:
@@ -67,34 +99,218 @@ class Profiler:
 
 def drafted(source, tmp_path, monkeypatch, agent, checks):
     checks = iter(checks)
-    monkeypatch.setattr(profile, "examine", lambda *args: next(checks))
-    return profile.draft(agent, source, tmp_path / "out", tmp_path / "work", None, 5, lambda line: None)
+    monkeypatch.setattr(draft, "examine", lambda *args: next(checks))
+    return draft.draft(
+        agent, source, tmp_path / "out", tmp_path / "work", None, 5, FOUND, "api-backend", lambda line: None
+    )
 
 
 def test_problems_go_back_until_they_are_gone_and_a_failure_is_questioned_once(source, tmp_path, monkeypatch):
-    agent = Profiler({**RULE, "extra": 1}, RULE, RULE, RULE)
-    checks = [("Fix the quote.", {"right--one": "404"}), ("", {"right--one": "404", "right--two": "500"}),
-              ("", {"right--one": "404"})]  # fmt: skip
+    corrected = {**RULE, "quote": "Be right."}
+    agent = Profiler({**RULE, "extra": 1}, RULE, corrected, corrected)
+    one, two = {"right--one": {"shown": "404"}}, {"right--two": {"shown": "500"}}
+    checks = [("Fix the quote.", one), ("", one | two), ("", one)]
     ready, answers = drafted(source, tmp_path, monkeypatch, agent, checks)
     assert ready and len(answers) == 4 and answers[-1].total_usd == 4
-    assert "unknown key extra" in agent.prompts[1]
+    assert "unknown key `extra`" in agent.prompts[1]
     assert "Fix the quote." in agent.prompts[2] and "right--one" in agent.prompts[2]
     assert "right--two" in agent.prompts[3] and "right--one" not in agent.prompts[3]
 
 
 def test_failures_that_did_not_fit_are_shown_next_time(source, tmp_path, monkeypatch):
-    agent, broken = Profiler(RULE, RULE, RULE), {f"right--{n}": "404" for n in range(50)}
+    agent, broken = Profiler(RULE, RULE, RULE), {f"right--{n}": {"shown": "404"} for n in range(50)}
     drafted(source, tmp_path, monkeypatch, agent, [("", broken)] * 3)
     assert "right--39" in agent.prompts[1] and "right--40" not in agent.prompts[1]
     assert "right--40" in agent.prompts[2] and "right--39" not in agent.prompts[2]
 
 
 def test_stops_after_five_corrections(source, tmp_path, monkeypatch):
-    agent = Profiler(*[RULE] * 9)
+    agent = Profiler(*[{**RULE, "quote": f"Try {n}"} for n in range(9)])
     ready, answers = drafted(source, tmp_path, monkeypatch, agent, [("Still wrong.", {})] * 9)
     assert not ready and len(answers) == 6
+
+
+def test_stops_paying_when_the_agent_changes_nothing(source, tmp_path, monkeypatch):
+    ready, answers = drafted(source, tmp_path, monkeypatch, Profiler(*[RULE] * 9), [("Still wrong.", {})] * 9)
+    assert not ready and len(answers) == 2
+
+
+def test_a_stopped_draft_goes_on_where_it_was(source, tmp_path, monkeypatch):
+    ready, _ = drafted(source, tmp_path, monkeypatch, Profiler(RULE, None), [("Fix it.", {})])
+    assert not ready
+    agent = Profiler({**RULE, "quote": "Be right."})
+    ready, answers = drafted(source, tmp_path, monkeypatch, agent, [("Fix it.", {}), ("", {})])
+    assert ready and [a.total_usd for a in answers] == [3]
+    assert agent.prompts == ["Fix it."]
+
+
+def test_the_agent_does_not_see_secrets_but_the_app_is_built_with_them(source, tmp_path, monkeypatch):
+    for name in (".env", ".env.example", "docs/.env.production"):
+        (source / name).write_text("KEY=1")
+    agent, built = Profiler(RULE), []
+    monkeypatch.setattr(draft, "examine", lambda kit_for, out, src, *rest: built.append(src) or ("", {}))
+    draft.draft(agent, source, tmp_path / "out", tmp_path / "work", None, 5, FOUND, "api-backend", lambda line: None)
+    seen = {p.name for p in (tmp_path / "work/folder/repo").rglob(".env*")}
+    assert seen == {".env.example"} and "has .env, docs/.env.production." in agent.prompts[0]
+    assert built == [source]
 
 
 def test_an_unfinished_answer_ends_the_draft(source, tmp_path, monkeypatch):
     ready, answers = drafted(source, tmp_path, monkeypatch, Profiler(None), [])
     assert not ready and answers[-1].problem == "error_max_turns"
+
+
+def test_what_code_found_wins_and_the_agent_fills_in_the_rest(source, tmp_path):
+    stack = {"language": "python", "framework": "spring"}
+    write_draft(tmp_path / "draft", {**APP, "kind": "web-frontend", "stack": stack}, right=RULE)
+    draft.expand(tmp_path / "draft", source, tmp_path / "out", FOUND.profile("api-backend"))
+    app = Pack(tmp_path / "out").app
+    assert app["kind"] == "api-backend" and app["memory"] == "1g" and app["port"] == 1
+    assert app["stack"] == {"language": "java", "framework": "spring", "database": "postgresql", "migrations": None}
+
+
+def test_the_agent_is_told_what_was_found_and_what_was_not(source, tmp_path, monkeypatch):
+    agent = Profiler(RULE)
+    drafted(source, tmp_path, monkeypatch, agent, [("", {})])
+    assert "java (pom.xml)" in agent.prompts[0] and "Find out framework, migrations yourself" in agent.prompts[0]
+
+
+def test_what_the_project_lacks_comes_from_the_agent(source, tmp_path):
+    write_draft(tmp_path / "draft", right=RULE)
+    (tmp_path / "draft/Dockerfile").write_text("FROM x")
+    (tmp_path / "draft/openapi.yml").write_text(SPEC)
+    draft.expand(tmp_path / "draft", source, tmp_path / "out", BARE.profile("api-backend"))
+    pack = Pack(tmp_path / "out")
+    assert pack.problems() == [] and pack.app["openapi"] == "openapi.yml"
+    assert pack.app["drafted"] == ["Dockerfile", "openapi.yml"]
+    assert (tmp_path / "out/Dockerfile").read_text() == "FROM x"
+
+
+@pytest.mark.parametrize(
+    ("files", "message"),
+    [
+        ({"openapi.yml": SPEC}, "Dockerfile is missing"),
+        ({"Dockerfile": "FROM x"}, "openapi.yml is missing"),
+        ({"Dockerfile": "FROM x", "openapi.yml": "swagger: '2.0'\npaths: {/a: {}}"}, "not an OpenAPI 3 file"),
+    ],
+)
+def test_a_missing_or_bad_file_is_explained(source, tmp_path, files, message):
+    write_draft(tmp_path / "draft", right=RULE)
+    for name, text in files.items():
+        (tmp_path / "draft" / name).write_text(text)
+    with pytest.raises(PackError, match=message):
+        draft.expand(tmp_path / "draft", source, tmp_path / "out", BARE.profile("api-backend"))
+
+
+def test_the_agent_is_asked_only_for_what_is_missing():
+    assert draft.drafting(FOUND) == []
+    text = "\n".join(draft.drafting(replace(BARE, dockerfile="api/Dockerfile", old_openapi="old.json")))
+    assert "Start from api/Dockerfile" in text and "converting old.json" in text
+
+
+@pytest.mark.parametrize(("spec_from_code", "doubts"), [(True, ["bug", "crash"]), (False, ["bug", "crash", "shape"])])
+def test_only_a_spec_written_from_code_is_corrected(source, tmp_path, monkeypatch, spec_from_code, doubts):
+    write_draft(tmp_path / "draft", right=RULE)
+    draft.expand(tmp_path / "draft", source, tmp_path / "out", FOUND.profile("api-backend"))
+    failed = {"bug": ["scenario"], "crash": ["api spec", "crash"], "shape": ["api spec"]}
+    broken = [{"scenario": s, "validators": v, "shown": "x"} for s, v in failed.items()]
+    report = {"problems": [], "guesses": [], "weak": [], "broken": broken}
+    monkeypatch.setattr(draft, "check", lambda *args: report)
+    must, left = draft.examine(nullcontext, tmp_path / "out", source, set(), spec_from_code)
+    assert sorted(left) == doubts and ("shape" in must) == spec_from_code
+
+
+class Spent(Exception):
+    pass
+
+
+def run(monkeypatch, *args, answer="n"):
+    def spend(*_):
+        raise Spent
+
+    monkeypatch.setattr(cli, "Agents", spend)
+    monkeypatch.setattr(cli, "ready", lambda say: None)
+    monkeypatch.setattr("builtins.input", lambda question: answer)
+    monkeypatch.setattr("sys.argv", ["teruji", "profile", *map(str, args)])
+    return main()
+
+
+@pytest.fixture
+def backend(repo, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # where `state` goes
+    for name, text in {
+        "package.json": '{"dependencies": {"express": "1", "pg": "8", "redis": "5"}}',
+        "Dockerfile": "FROM node", "openapi.yml": "openapi: 3.0.0\npaths: {/a: {get: {}}}", "README.md": "Be right.",
+    }.items():  # fmt: skip
+        (tmp_path / "src" / name).write_text(text)
+    repo.set_branch("main", repo.commit(None, tmp_path / "src", "Backend"))
+    return repo
+
+
+def test_an_unsupported_project_stops_before_money_is_spent(backend, tmp_path, monkeypatch, capsys):
+    args = ["write", backend.path, tmp_path / "out"]
+    assert run(monkeypatch, *args, answer="y") == 1
+    assert "add --without redis" in capsys.readouterr().out
+
+
+def test_a_look_makes_no_copy_of_secrets(repo, tmp_path, monkeypatch):
+    for name in (".envrc", ".env.example"):
+        (tmp_path / "src" / name).write_text("KEY=1")
+    repo.set_branch("main", repo.commit(None, tmp_path / "src", "Settings"))
+    copied = []
+    monkeypatch.setattr(cli, "detect", lambda source: copied.extend(source.rglob(".env*")) or Found())
+    run(monkeypatch, "look", repo.path)
+    assert [p.name for p in copied] == [".env.example"]
+
+
+def test_money_is_spent_only_after_a_yes(backend, tmp_path, monkeypatch):
+    assert run(monkeypatch, "look", backend.path, "--without", "redis") == 0
+    args = ["write", backend.path, tmp_path / "out", "--without", "redis"]
+    assert run(monkeypatch, *args) == 1
+    with pytest.raises(Spent):
+        run(monkeypatch, *args, answer="y")
+
+
+def test_without_docs_an_agent_can_ask_but_nothing_is_paid_for(backend, tmp_path, monkeypatch, capsys):
+    (tmp_path / "src/README.md").unlink()
+    backend.set_branch("main", backend.commit(None, tmp_path / "src", "No docs"))
+    assert run(monkeypatch, "look", backend.path, "--without", "redis") == 0
+    assert "ask the person what it promises" in capsys.readouterr().out
+    assert run(monkeypatch, "write", backend.path, tmp_path / "out", "--without", "redis", answer="y") == 2
+    assert "there are none" in capsys.readouterr().err
+
+
+def test_there_must_be_a_draft_to_go_on_with(backend, tmp_path, monkeypatch, capsys):
+    args = ["write", backend.path, tmp_path / "out", "--resume", "profile-0000"]
+    assert run(monkeypatch, *args, answer="y") == 2
+    assert "there is no draft to go on with" in capsys.readouterr().err
+
+
+def test_a_folder_without_git_is_explained(tmp_path, monkeypatch, capsys):
+    assert run(monkeypatch, "look", tmp_path) == 2
+    assert "Teruji tests only code that is committed in git" in capsys.readouterr().err
+
+
+def test_a_chosen_kind_is_compared_with_the_code(backend, monkeypatch, capsys):
+    run(monkeypatch, "look", backend.path, "--kind", "web-frontend")
+    assert "You chose web-frontend, but the code looks like api-backend." in capsys.readouterr().out
+
+
+def test_the_guide_prints_the_whole_skill_and_its_parts(monkeypatch, capsys):
+    shown = []
+    for part in ([], ["promises"], ["tests"]):
+        assert run(monkeypatch, "guide", *part) == 0
+        shown.append(capsys.readouterr().out)
+    steps = shown[0]
+    assert steps.startswith("# Write a Teruji profile") and "`guide promises`" in steps and "`guide tests`" in steps
+    assert "a request to the app can show" in shown[1] and "## app.yaml" in shown[2]
+
+
+def test_an_answer_says_what_is_right_today_only_for_old_docs(tmp_path, monkeypatch, capsys):
+    write_draft(tmp_path, right=RULE)
+    args = ["answer", tmp_path, "right", "docs", "--asked", "A or B?", "--said", "B"]
+    assert run(monkeypatch, *args) == 0 and "Nothing tests this" in capsys.readouterr().out
+    assert run(monkeypatch, *args, "--today", "Be left.") == 0
+    assert "Be left." in capsys.readouterr().out and "Be left." in (tmp_path / "promises.md").read_text()
+    args[3] = "app"
+    assert run(monkeypatch, *args, "--today", "Be left.") == 2

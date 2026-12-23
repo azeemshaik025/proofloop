@@ -6,11 +6,12 @@ import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from teruji.agents import SUMMARY
 from teruji.check import falsifiable
 from teruji.fix import allowance, asked, charge
+from teruji.kit.steps import STEPS
 from teruji.loop import Loop
 from teruji.pack import Pack, Scenario, file_problems, read_yaml
-from teruji.profile import SCHEMA, STEPS
 
 MAX_CASES = 5
 RUNS = 5
@@ -78,7 +79,7 @@ class Suggester:
             answer = asked(
                 loop, bug, "suggester",
                 lambda p=prompt, s=session, u=spent: self.agents.ask(
-                    "suggester", p, SUGGESTER, SCHEMA, work=folder, evidence=evidence, notes=notes,
+                    "suggester", p, SUGGESTER, SUMMARY, work=folder, evidence=evidence, notes=notes,
                     writable=["cases"], max_turns=loop.settings.turns, max_usd=allowance(loop, u),
                     session=s, spent=u,
                 ),

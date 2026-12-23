@@ -1,0 +1,18 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "teruji",
+  "description": "Plugins for Teruji",
+  "owner": {
+    "name": "Teruji",
+    "url": "https://github.com/terujihq"
+  },
+  "plugins": [
+    {
+      "name": "teruji",
+      "description": "Lets your coding agent write the profile that Teruji tests your project with",
+      "source": "./skills/teruji-profile",
+      "homepage": "https://github.com/terujihq/teruji",
+      "license": "MIT"
+    }
+  ]
+}

@@ -146,6 +146,13 @@ def test_an_app_that_does_not_start(kit, tmp_path, old, new, stage):
     assert caught.value.stage == stage
 
 
+def test_a_project_without_a_dockerfile_uses_the_one_in_the_pack(pack, tmp_path):
+    src, folder = shutil.copytree(MINIAPP, tmp_path / "src"), shutil.copytree(pack.dir, tmp_path / "pack")
+    (src / "Dockerfile").rename(folder / "Dockerfile")
+    with Kit(Pack(folder), f"own-{os.getpid()}", tmp_path / "out") as kit:
+        assert play(kit, kit.build(src, "v1"), "good").failures == []
+
+
 def test_a_dead_database_is_a_setup_error_and_nothing_is_left_behind(pack, tmp_path):
     kit = Kit(pack, "kit-dead", tmp_path)
     try:
