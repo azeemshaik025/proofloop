@@ -2,23 +2,24 @@
 
 Makes your code keep its promises.
 
-Teruji checks that your software does what its docs say, and fixes it when it doesn't. Start it and walk away: it runs on its own.
+You decide what your software promises. Teruji tests every promise, and fixes what it finds broken. An AI writes each fix, but Teruji keeps it only if it passes every test, including tests that AI never saw.
 
-It is under development. Today it works on API backends that use PostgreSQL and have a Dockerfile, an OpenAPI file and docs. So far it has only been tested on the sample app in this repository, where it fixed 30 of the 40 bugs we planted ([score](exam/score.md)). The same AI model wrote those bugs, the tests and the fixes, so expect less elsewhere.
+Works with API backends that use PostgreSQL and have a Dockerfile and an OpenAPI file. Teruji has only been tested on our own sample app, where it found and fixed 30 of 40 bugs we planted, with no wrong fixes and no false alarms on 30 copies without a bug ([score](exam/score.md)). It finds only what a promise covers, and the same AI model wrote those bugs, the tests and the fixes, so expect less on other projects.
 
 ## How it works
 
-1. You read and approve the rules that Teruji takes from your docs.
-2. It runs a test for each rule.
-3. When a test fails, an LLM fixes the code in a closed container.
-4. Teruji keeps the fix only if that test now passes and every other test still does.
-5. Each kept fix is a commit on a `stabilized` branch. Teruji never changes `main` and never pushes.
+1. You decide the promises.
+2. Teruji tests each promise on a fresh copy of your app, with its own test database. From here it runs on its own.
+3. When a test fails, an AI fixes the code in a closed container. Teruji commits each fix it keeps to a separate branch, `stabilized`.
+4. You decide what reaches `main`. Teruji never changes `main` and never pushes.
+
+If a promise looks wrong rather than the code, the AI can say so, and Teruji sets the bug aside for you instead of forcing a fix. Teruji runs its own tests, not your existing test suite.
 
 ## Set up
 
 1. Install [uv](https://docs.astral.sh/uv/), Docker and [runn](https://github.com/k1LoW/runn) 1.12.0. Only an Apple silicon Mac with Colima has been tested.
 2. Run `uv sync`.
-3. To fix bugs, save an Anthropic API key in `~/.config/teruji/anthropic-key`, or point `TERUJI_KEY_FILE` at another file.
+3. To write promises or fix bugs, save an Anthropic API key in `~/.config/teruji/anthropic-key`, or point `TERUJI_KEY_FILE` at another file. Writing promises and fixing bugs send your code to Anthropic's API. Finding bugs sends nothing.
 
 ## Try it
 
@@ -28,13 +29,13 @@ git -C /tmp/blog init -q && git -C /tmp/blog add -A && git -C /tmp/blog commit -
 uv run teruji run --pack packs/blog --repo /tmp/blog --passes 1 --no-fix
 ```
 
-This only finds bugs, and costs nothing. The sample tests find none, so break something in `/tmp/blog`, commit it and run again. Leave out `--no-fix` to fix bugs too. That calls the LLM and costs money: a run stops at $50 unless you set a lower cap, such as `--max-usd 2`. After each fix the LLM also suggests missing tests, which wait in the pack's `discovered/` folder until you accept them. `--no-suggest` turns that off.
+This only finds bugs, and costs nothing. The sample tests find none at first, so break a line in `/tmp/blog`, commit it and run again. Leave out `--no-fix` to fix bugs too. Fixing calls an AI and costs money: a run stops at $50 unless you set a lower cap, such as `--max-usd 2`. After each fix the AI also suggests missing tests, which wait in `packs/blog/discovered/` until you accept them. `--no-suggest` turns that off.
 
 On your own backend:
 
 ```sh
-uv run teruji pack packs/my-api --repo ~/code/my-api       # the LLM drafts the rules, at most $10
-uv run teruji approve packs/my-api --source ~/code/my-api  # you read and lock them
+uv run teruji pack packs/my-api --repo ~/code/my-api       # write the promises and tests from your docs, costs up to $10
+uv run teruji approve packs/my-api --source ~/code/my-api  # you read them and decide
 uv run teruji run --pack packs/my-api --repo ~/code/my-api # find and fix bugs
 ```
 
