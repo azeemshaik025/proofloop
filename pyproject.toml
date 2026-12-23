@@ -30,6 +30,7 @@ packages = ["teruji"]
 [tool.hatch.build.targets.wheel.force-include]
 "targets/blog" = "teruji/sample/app"
 "packs/blog" = "teruji/sample/pack"
+"skills/teruji-profile/SKILL.md" = "teruji/profile/SKILL.md"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -45,3 +46,4 @@ select = ["B", "C4", "E", "F", "I", "UP", "W"]
 
 [tool.ruff.lint.per-file-ignores]
 "exam/*" = ["E501"]
+"tests/test_profile_detect.py" = ["E501"]

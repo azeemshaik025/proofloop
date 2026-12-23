@@ -4,7 +4,7 @@ from pathlib import Path
 from shlex import quote
 
 from teruji.loop import NO_FIXER
-from teruji.pack import PackError, read_yaml, squash
+from teruji.pack import PackError, profile_of, read_yaml, squash
 from teruji.store import Store
 from teruji.suggest import standing
 
@@ -189,10 +189,13 @@ def suggested(cases: list[dict], pack: Path) -> list[str]:
     good.sort(key=lambda c: (not c["now"], c["before"] > 0))
     out = ["", "## Suggested tests", ""]
     if good:
-        out += [
-            f"To accept one, move it to `{pack / 'scenarios'}` and run `teruji approve`. No run uses it before.",
-            "",
-        ]
+        how = f"To accept one, move it to `{pack / 'scenarios'}` and run `teruji approve {pack} --source <app>`."
+        if profile := profile_of(pack):
+            how = (
+                f"To add some, run `teruji profile accept {quote(str(profile))}` with their names, such as "
+                f"{good[0]['name']}, and then `teruji profile check`. The others are declined."
+            )
+        out += [f"{how} No run uses them before.", ""]
         out += [f"- `{pack / 'discovered' / c['file']}`: {c['desc']}. {standing(c)}" for c in good]
     if dropped := len(cases) - len(good):
         out += ["", f"{dropped} suggestion{'s' if dropped > 1 else ''} could not be used."]

@@ -1,0 +1,211 @@
+import json
+
+import pytest
+
+from teruji.profile.detect import detect
+
+SPEC = """openapi: 3.0.3
+paths: {/a: {get: {}}}
+components: {securitySchemes: {token: {type: http, scheme: bearer}}}
+"""
+
+
+def project(folder, **files):
+    for name, text in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return detect(folder)
+
+
+def package(*names, dev=()):
+    return json.dumps({"dependencies": dict.fromkeys(names, "1"), "devDependencies": dict.fromkeys(dev, "1")})
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "expected"),
+    [
+        ("pyproject.toml", '[project]\ndependencies = ["fastapi>=1", "psycopg[binary]>=3"]', ("python", "fastapi", "postgresql")),
+        ("pyproject.toml", '[tool.poetry.dependencies]\nflask = "^3"\npymysql = "*"', ("python", "flask", "mysql")),
+        ("requirements/base.txt", "# web\nDjango==5.1\npsycopg2-binary\n", ("python", "django", "postgresql")),
+        ("package.json", package("express", "@nestjs/core", "pg"), ("javascript", "nestjs", "postgresql")),
+        ("package.json", package("express", "mongoose", dev=["typescript"]), ("typescript", "express", "mongodb")),
+        ("go.mod", "require (\n\tgithub.com/labstack/echo/v4 v4.1.0\n\tgithub.com/jackc/pgx/v5 v5.0.0\n)", ("go", "echo", "postgresql")),
+        ("go.mod", "require github.com/gin-gonic/gin v1.9.0\n", ("go", "gin", None)),
+        ("pom.xml", "<artifactId>spring-boot-starter-web</artifactId><artifactId>postgresql</artifactId>", ("java", "spring", "postgresql")),
+        ("build.gradle.kts", 'implementation("org.springframework.boot:spring-boot-starter-web")\nruntimeOnly("com.mysql:mysql-connector-j:9.1")', ("java", "spring", "mysql")),
+        ("Gemfile", "gem 'rails', '~> 8'\ngem \"pg\"\n", ("ruby", "rails", "postgresql")),
+        ("composer.json", '{"require": {"laravel/framework": "^11"}}', ("php", "laravel", None)),
+        ("Cargo.toml", '[dependencies]\naxum = "0.8"\nsqlx = {version = "0.8", features = ["postgres"]}', ("rust", "axum", "postgresql")),
+        ("Api.csproj", '<Project Sdk="Microsoft.NET.Sdk.Web"><PackageReference Include="Npgsql" /></Project>', ("c#", "asp.net", "postgresql")),
+        ("pyproject.toml", '[project]\ndependencies = ["pyramid>=2"]\n[project.optional-dependencies]\npostgresql = ["psycopg2-binary"]', ("python", "pyramid", "postgresql")),
+        ("pyproject.toml", '[project]\ndependencies = ["cliff"]\n[project.optional-dependencies]\nserver = ["django>=5.2"]', ("python", "django", None)),
+        ("composer.json", '{"require": {"mezzio/mezzio": "^3"}}', ("php", "mezzio", None)),
+        ("shop.gemspec", 'gem.add_runtime_dependency "webmachine", "~> 2.0"\ngem.add_dependency("pg")', ("ruby", "webmachine", "postgresql")),
+        ("go.mod", "require (\n\tgithub.com/julienschmidt/httprouter v1.3.0\n\tgithub.com/lib/pq v1.10.0\n)", ("go", "httprouter", "postgresql")),
+        ("go.mod", "require (\n\tgithub.com/go-openapi/loads v0.22.0\n\tgorm.io/driver/postgres v1.5.0\n)", ("go", "go-swagger", "postgresql")),
+    ],
+)  # fmt: skip
+def test_reads_the_stack_of_a_backend(tmp_path, name, text, expected):
+    found = project(tmp_path, **{name: text})
+    assert (found.language, found.framework, found.database) == expected
+    assert found.kind == "api-backend"
+
+
+def test_an_indirect_go_dependency_is_not_a_choice_of_the_project(tmp_path):
+    text = "require github.com/gin-gonic/gin v1.9.0\nrequire (\n\tgo.mongodb.org/mongo-driver v1.7.0 // indirect\n)\n"
+    assert project(tmp_path, **{"go.mod": text}).database is None
+
+
+@pytest.mark.parametrize(
+    ("names", "kinds"),
+    [
+        (["next", "react-dom", "wagmi"], ["wallet-frontend", "web-frontend"]),
+        (["react-dom"], ["web-frontend"]),
+        (["react-dom", "express"], ["api-backend", "web-frontend"]),
+        (["lodash"], []),
+    ],
+)
+def test_tells_kinds_apart(tmp_path, names, kinds):
+    assert list(project(tmp_path, **{"package.json": package(*names)}).kinds) == kinds
+
+
+def test_a_project_that_has_everything_can_be_tested(tmp_path):
+    found = project(
+        tmp_path,
+        **{
+            "package.json": package("express", "pg", "stripe"),
+            "Dockerfile": "",
+            "docs/api.yml": SPEC,
+            "README.md": "x",
+        },
+    )
+    assert found.problems(found.kind) == [] and found.drafts == []
+    assert found.login == ["http bearer"] and found.outside == ["Stripe"]
+
+
+def test_says_everything_that_is_missing_or_not_supported(tmp_path):
+    compose = "services: {db: {image: 'mysql:8'}, cache: {image: 'docker.io/bitnami/redis:7'}, app: {build: .}}"
+    old = '{"swagger": "2.0", "paths": {"/a": {}}}'
+    found = project(
+        tmp_path,
+        **{
+            "api/package.json": package("express"),
+            "compose.yml": compose,
+            "api/Dockerfile": "",
+            "api/swagger.json": old,
+        },
+    )
+    assert found.database == "mysql" and found.services == ["redis"]
+    assert found.drafts == ["Dockerfile", "openapi.yml"]
+    assert (found.dockerfile, found.old_openapi) == ("api/Dockerfile", "api/swagger.json")
+    text = "\n".join(found.problems(found.kind))
+    for part in ("mysql is not", "--without redis"):
+        assert part in text
+
+
+GO = "require (\n\texample.com/own/router v1.0.0\n\tgithub.com/lib/pq v1.10.0\n)"
+
+
+def test_the_stack_belongs_to_the_chosen_kind(tmp_path):
+    found = project(tmp_path, **{"package.json": package("react-dom", dev=["typescript"]), "server/go.mod": GO})
+    assert list(found.kinds) == ["web-frontend"]
+    assert found.stack() == {**found.stack(), "language": "typescript", "framework": "react"}
+    assert found.stack("api-backend") == {**found.stack(), "language": "go", "framework": None}
+    assert "language:       go (server/go.mod)" in found.shown("api-backend")
+    assert "panic: " in found.profile("api-backend")["crash_patterns"]
+
+
+@pytest.mark.parametrize(("name", "kind"), [("express", "web-frontend"), ("lodash", None), ("lodash", "api-backend")])
+def test_a_kind_that_the_code_does_not_show_still_gets_an_answer(tmp_path, name, kind):
+    assert "language:       javascript (package.json)" in project(tmp_path, **{"package.json": package(name)}).shown(
+        kind
+    )
+
+
+def test_a_backend_beside_a_frontend_keeps_its_own_language(tmp_path):
+    text = GO.replace("example.com/own/router", "github.com/go-chi/chi")
+    found = project(tmp_path, **{"package.json": package("react-dom"), "server/go.mod": text})
+    assert (found.kind, found.language, found.framework) == ("api-backend", "go", "chi")
+    assert found.stack("web-frontend") == {**found.stack(), "language": "javascript", "framework": "react"}
+
+
+def test_a_project_without_a_database_cannot_be_tested(tmp_path):
+    found = project(tmp_path, **{"package.json": package("express"), "README.md": "x"})
+    assert [p for p in found.problems("api-backend") if "No database was found" in p]
+
+
+def test_what_the_app_can_do_without_does_not_stop_it(tmp_path):
+    extras = '[project.optional-dependencies]\npostgresql = ["psycopg2"]\nmysql = ["mysqlclient"]\ncache = ["redis"]'
+    found = project(
+        tmp_path,
+        **{
+            "pyproject.toml": f'[project]\ndependencies = ["flask", "pika"]\n{extras}',
+            "docs/requirements.txt": "elasticsearch\n",
+            "docs/package.json": package("vue"),
+            "scripts/requirements.txt": "openai\npymongo\n",
+        },
+    )
+    assert (found.database, found.services, found.optional) == ("postgresql", ["rabbitmq"], ["mysql", "redis"])
+    assert list(found.kinds) == ["api-backend"] and found.outside == []
+    assert "optional:       mysql (pyproject.toml), redis (pyproject.toml)" in found.shown()
+
+
+def test_poetry_marks_what_is_optional(tmp_path):
+    text = '[tool.poetry.dependencies]\nflask = "^3"\npsycopg = "^3"\nredis = {version = "^5", optional = true}'
+    found = project(tmp_path, **{"pyproject.toml": text})
+    assert (found.services, found.optional) == ([], ["redis"])
+
+
+@pytest.mark.parametrize(
+    ("names", "expected"),
+    [
+        (["Dockerfile-mysql", "Dockerfile-postgres"], "Dockerfile-postgres"),
+        (["Dockerfile.slim", "docker/Dockerfile"], "docker/Dockerfile"),
+        (["ops/web.Dockerfile"], "ops/web.Dockerfile"),
+        (["Dockerfile.md"], None),
+    ],
+)
+def test_a_dockerfile_can_have_a_longer_name(tmp_path, names, expected):
+    found = project(tmp_path, **dict.fromkeys(names, ""))
+    assert found.dockerfile == expected and "Dockerfile" in found.drafts
+
+
+def test_manage_py_is_only_django_in_a_django_project(tmp_path):
+    files = {"requirements.txt": "flask\n", "app/manage.py": "", "app/migrations/alembic.ini": ""}
+    assert project(tmp_path, **files).migrations == "alembic"
+    assert project(tmp_path, **{"requirements.txt": "django\n"}).migrations == "django"
+
+
+def test_docs_are_what_people_read_about_the_app(tmp_path):
+    files = ["README.md", "docs/rules.markdown", "AGENTS.md", "CLAUDE.md", "CONTRIBUTORS.rst", ".github/SUPPORT.md"]
+    found = project(tmp_path, **dict.fromkeys([*files, "lib/shop/web/doc/views/index/pay.md"], "Be right."))
+    assert found.docs == ["README.md", "docs/rules.markdown", "lib/shop/web/doc/views/index/pay.md"]
+    assert "3 files, 6 words, such as README.md" in found.shown()
+
+
+def test_says_what_it_cannot_know(tmp_path):
+    shown = project(tmp_path, **{"package.json": package("express", "pg")}).shown()
+    assert "login:          unknown without an OpenAPI 3 file" in shown
+    assert "outside APIs:   none; only known packages are checked" in shown
+    shown = project(tmp_path, **{"openapi.yml": "openapi: 3.0.3\npaths: {/a: {get: {}}}"}).shown()
+    assert "login:          not described in the API file" in shown
+
+
+def test_other_kinds_are_named_but_not_supported(tmp_path):
+    found = project(tmp_path, **{"package.json": package("vue")})
+    assert found.framework == "vue"
+    assert "web-frontend is not supported yet" in found.problems(found.kind)[0]
+
+
+def test_broken_files_secrets_and_other_peoples_code_are_left_alone(tmp_path):
+    found = project(
+        tmp_path,
+        **{
+            "package.json": "{", "go.mod": "", "openapi.yml": "openapi: 3.0.0\n  bad: [", "compose.yml": "- x",
+            "node_modules/x/package.json": package("express"), "tests/package.json": package("express"),
+        },
+    )  # fmt: skip
+    (tmp_path / ".env").symlink_to("/nowhere")
+    assert found.kinds == {} and found.openapi is None
+    assert "--kind" in detect(tmp_path).problems(None)[0]

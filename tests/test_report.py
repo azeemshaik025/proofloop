@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from teruji.loop import NO_FIXER
-from teruji.report import plain, report
+from teruji.report import plain, report, suggested
 from teruji.store import Store
 
 FAILED = 'test failed on "A title".steps.proof: condition is not true\n\nCondition:\n'
@@ -192,3 +192,11 @@ def test_without_the_pack_the_name_of_the_rule_stands_for_the_promise(run, tmp_p
     bug("private--visitor", "private")
     (tmp_path / "rules.yaml").unlink()
     assert "## Not fixed: private\n\n1 test failed.\n" in report(store, "r1")
+
+
+def test_the_report_says_how_to_accept_a_test(tmp_path):
+    case = {"name": "rule--new", "file": "rule--new.yml", "desc": "Try", "now": 0, "before": 0}
+    assert f"teruji approve {tmp_path / 'pack'} --source" in "\n".join(suggested([case], tmp_path / "pack"))
+    (tmp_path / "promises").mkdir()
+    text = "\n".join(suggested([case], tmp_path / "pack"))
+    assert f"teruji profile accept {tmp_path}" in text and "such as rule--new" in text and "approve" not in text

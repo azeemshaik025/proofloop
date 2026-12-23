@@ -1,6 +1,7 @@
 import io
 import json
 import re
+import shutil
 import sys
 import time
 from unittest.mock import MagicMock
@@ -24,6 +25,17 @@ def test_a_resumed_run_keeps_every_limit_that_is_not_given(tmp_path, monkeypatch
     monkeypatch.setattr(sys, "argv", ["teruji", "--state", str(tmp_path), "run", "--resume", "r1", *given])
     assert cli.main() == 0
     assert json.loads(store.row("select settings from runs")["settings"]) == {"max_usd": limit, "passes": 1}
+
+
+@pytest.mark.parametrize("command", [["report", "r1"], ["run", "--resume", "r1"]])
+def test_a_folder_without_runs_is_explained_and_not_made(tmp_path, monkeypatch, capsys, command):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "ready", MagicMock())
+    monkeypatch.setattr(sys, "argv", ["teruji", *command])
+    assert cli.main() == 2
+    error = capsys.readouterr().err
+    assert f"there are no runs in {tmp_path / 'state'}" in error and "--state" in error
+    assert not (tmp_path / "state").exists()
 
 
 @pytest.fixture
@@ -108,6 +120,16 @@ def test_a_run_says_once_that_uncommitted_changes_are_not_tested(running, capsys
     (repo.path / "new.py").write_text("1")
     assert call("--no-fix") == 0
     assert capsys.readouterr().out.count("Some changes are not committed, so they are not tested.") == 1
+
+
+def test_a_profile_inside_the_project_is_no_uncommitted_change(running, tmp_path, capsys):
+    repo, call = running
+    folder = repo.path / "profile"
+    (folder / "promises").mkdir(parents=True)
+    (folder / "promises/drafts.yml").write_text("x")
+    shutil.copytree(tmp_path / "pack", folder / "pack")
+    assert call("--no-fix", "--pack", str(folder / "pack")) == 0
+    assert "not committed" not in capsys.readouterr().out
 
 
 def test_after_a_squash_the_old_branch_is_in_the_way_until_it_is_deleted(running, tmp_path, capsys):
