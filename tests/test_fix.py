@@ -42,7 +42,7 @@ def test_special_casing_the_failing_input_is_caught_by_a_hidden_variant(repo, tm
     # The last search sees x fail too. Nothing new could be said about the rule, so nobody is asked again
     assert bugs == [
         ("b", "parked", "no fix survived"),
-        ("x", "parked", "not tried: b breaks the same rule and is parked"),
+        ("x", "parked", "not tried: b breaks the same promise and is not fixed"),
     ]
     with pytest.raises(RuntimeError):
         repo.sha("stabilized")
@@ -78,7 +78,7 @@ def test_a_hidden_scenario_that_finds_a_bug_is_never_shown_to_the_fixer(repo, tm
         "select scenario, purpose from results where head = ? and scenario in ('x', 'y')", loop.head
     )
     assert sorted({tuple(r) for r in after}) == [("x", "new"), ("y", "hidden")]
-    assert "- Found by the last search, with a hidden test" in report(loop.store, "r1")
+    assert "- x (hidden test, last search): " in report(loop.store, "r1")
 
 
 def test_trying_a_change_for_a_hidden_scenario_runs_only_the_known_ones(repo, tmp_path):
@@ -108,7 +108,7 @@ def test_the_last_search_runs_again_on_a_fix(repo, tmp_path):
     loop.scenarios["d"] = FakeScenario("d", rule="other")
     assert loop.run() == "settled"
     assert [b[:2] for b in state(loop)[0]] == [("b", "merged"), ("z", "merged")]
-    assert "2 bugs: 2 fixed, 0 parked, 0 unfinished. 1 came from the last search." in report(loop.store, "r1")
+    assert "2 promises were broken: 2 fixed. 2 tests failed." in report(loop.store, "r1")
 
 
 def test_a_rejected_fix_can_be_corrected_twice(repo, tmp_path):
@@ -165,7 +165,7 @@ def test_bad_answers_end_the_attempt(repo, tmp_path, turn, expected, reason):
     bugs, tries = state(loop)
     assert tries == [(1, 1, expected, reason)]
     assert bugs[0][1] == "parked"
-    assert ("the rule looks wrong" in bugs[0][2]) == (expected == "rule looks wrong")
+    assert ("the promise looks wrong" in bugs[0][2]) == (expected == "rule looks wrong")
 
 
 def test_an_older_failure_does_not_count_against_a_fix(repo, tmp_path):

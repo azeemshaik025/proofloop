@@ -1,67 +1,177 @@
 import json
+import re
 from pathlib import Path
 
+from teruji.loop import NO_FIXER
+from teruji.pack import PackError, read_yaml, squash
 from teruji.store import Store
 from teruji.suggest import standing
 
+STATES = {"parked": "not fixed", "open": "unfinished", "merged": "fixed"}
+SHOULD = {
+    "==": "should be", "!=": "should not be", ">=": "should be at least", "<=": "should be at most",
+    ">": "should be more than", "<": "should be less than",
+}  # fmt: skip
 
-def first_line(failures: str) -> str:
-    found = json.loads(failures)
-    return " ".join(found[0]["message"].split())[:200] if found else ""
+
+def plain(failures: str) -> str:
+    """What went wrong, in words. A message that is not understood keeps its first line, so no value is guessed."""
+    messages = [f["message"] for f in json.loads(failures)]
+    if not messages:
+        return ""
+    first = messages[0]
+    if unlisted := re.search(r"Error: (\w+) operation request response code '(\d+)' does not exist", first):
+        said = f"{unlisted[1]} returned {unlisted[2]}, which the OpenAPI file does not list"
+        return next((m for m in messages if m.endswith(f" returned {unlisted[2]}")), said)
+    if differs := re.search(r"\[Reason: (.+?), FieldPath: (\$[^\s,]*)\]", first):
+        return f"the answer does not match the OpenAPI file: {differs[1]} at {differs[2]}"
+    return comparison(first) or first.splitlines()[0]
+
+
+def comparison(message: str) -> str | None:
+    """The part of a failed condition that is false, with its real value, from the tree that runn prints."""
+    head, _, tree = message.partition("Condition:\n")
+    if not tree:
+        return None
+    # Below its first line, a tree writes {.title} as .title and {# == 200} as # == 200
+    lines = re.sub(r"\{([.#][^{}]*)\}", r"\1", tree).splitlines()
+    nodes = [(0, lines[0].strip(), "")]
+    for line in lines[1:]:
+        if found := re.match(r"([\s│]*)[├└]── (.*)", line):
+            text, _, value = found[2].partition(" => ")
+            nodes.append((len(found[1]) // 4 + 1, text, value))
+    at = 0
+    while True:
+        depth, text, _ = nodes[at]
+        below = []
+        for n in range(at + 1, len(nodes)):
+            if nodes[n][0] <= depth:
+                break
+            if nodes[n][0] == depth + 1:
+                below.append(n)
+        if not below:
+            return None
+        _, left, value = nodes[below[0]]
+        if not text.startswith(f"{left} && "):
+            break
+        at = next((n for n in below if nodes[n][2] == "false"), None)
+        if at is None:
+            return None
+    for sign, should in SHOULD.items():
+        if text.startswith(f"{left} {sign} ") and value and value != "[not evaluated]":
+            right = text.removeprefix(f"{left} {sign} ")
+            right = next((nodes[n][2] for n in below[1:] if nodes[n][1] == right and nodes[n][2]), right)
+            name = re.sub(
+                r"count\(fromJSON\(current\.stdout\)\.statuses, # == (\d+)\)", r"the number of \1 answers", left
+            )
+            name = re.sub(r"map\(([\w.]+), \.([\w.]+)\)", r"the \2 values in \1", name)
+            verb = "are" if " values in " in name else "is"
+            but = "" if sign == "!=" else f", but {verb} {short(value)}"
+            return f"{name.replace('current.res.', '')} {should} {short(right)}{but}"
+    return None
+
+
+def short(text: str, longest: int = 120) -> str:
+    return text if len(text) <= longest else f"{text[:longest]}…"
+
+
+def some(count: int, thing: str) -> str:
+    return f"{count} {thing}{'' if count == 1 else 's'}"
+
+
+def state(bugs: list) -> str:
+    """Of a promise: fixed only when every bug that breaks it is."""
+    return next(s for s in STATES if any(b["state"] == s for b in bugs))
+
+
+def headline(store: Store, run, promises: dict[str, list], no_fix: bool) -> list[str]:
+    tests = sum(map(len, promises.values()))
+    if no_fix:
+        out = [f"{some(len(promises), 'promise')} {'is' if len(promises) == 1 else 'are'} broken. "
+               f"{some(tests, 'test')} failed. --no-fix is on, so nothing was fixed."]  # fmt: skip
+        return out + ["One mistake in the code can make several tests fail."] * (tests > len(promises))
+    if promises:
+        states = [state(bugs) for bugs in promises.values()]
+        counts = ", ".join(f"{states.count(s)} {STATES[s]}" for s in ("merged", "parked", "open") if s in states)
+        return [f"{some(len(promises), 'promise')} {'was' if len(promises) == 1 else 'were'} broken: {counts}. "
+                f"{some(tests, 'test')} failed."]  # fmt: skip
+    ran, failed = store.row(
+        "select count(distinct scenario), count(distinct case when not passed then scenario end) from results "
+        "where run_id = ?", run["id"],
+    )  # fmt: skip
+    if failed:
+        return [f"{some(ran, 'test')} ran and {failed} failed, but the run ended before it could be confirmed."]
+    if run["outcome"] == "settled":
+        return [f"All {some(ran, 'test')} passed."]
+    return [f"{some(ran, 'test')} ran and none failed, but the run did not finish."]
 
 
 def report(store: Store, run_id: str) -> str:
     run = store.row("select * from runs where id = ?", run_id)
     bugs = store.rows(
         "select b.*, r.failures, r.evidence, r.purpose from bugs b join results r on r.id = b.result_id "
-        "where b.run_id = ? order by b.state = 'parked' desc, b.id",
+        "where b.run_id = ? order by b.id",
         run_id,
     )
     count = store.row(
         "select count(*) as runs, count(distinct scenario) as scenarios from results where run_id = ?", run_id
     )
-    searched = sum(b["purpose"] == "search" for b in bugs)
     minutes = ((run["finished"] or run["started"]) - run["started"]) / 60
-    by_state = {s: [b for b in bugs if b["state"] == s] for s in ("merged", "parked", "open")}
+    no_fix = any(b["reason"] == NO_FIXER for b in bugs)
+    promises = {b["rule"]: [x for x in bugs if x["rule"] == b["rule"]] for b in bugs}
+    try:
+        rules = read_yaml(Path(run["pack"]) / "rules.yaml")
+    except PackError:
+        rules = {}
     out = [
         f"# Run {run_id}",
         "",
+        *headline(store, run, promises, no_fix),
+        "",
         f"Outcome: {run['outcome'] or 'still running'}. {count['runs']} runs of {count['scenarios']} tests "
         f"in {minutes:.0f} minutes, ${store.spent(run_id):.2f}.",
-        "",
-        f"Found {len(bugs)} bug{'s' if len(bugs) != 1 else ''}: {len(by_state['merged'])} fixed, "
-        f"{len(by_state['parked'])} parked, {len(by_state['open'])} unfinished."
-        + (f" {searched} came from the last search." if searched else ""),
     ]
     if run["head"] != run["base"]:
         out += ["", f"Fixes are on `stabilized` at {run['head'][:12]}, starting from {run['base'][:12]}."]
-    for bug in bugs:
-        rate = f", fails {bug['failure_rate']:.0%} of the time" if bug["label"] == "sometimes" else ""
+    for rule_id, broken in sorted(promises.items(), key=lambda p: list(STATES).index(state(p[1]))):
+        rule = rules.get(rule_id)
+        source = ""
+        if rule:
+            source = "In your own words" if rule["source"] == "person" else f"From {rule['source']}"
+            source += f" ({rule_id}). "
         out += [
             "",
-            f"## {bug['scenario']}: {bug['state']}",
+            f"## {STATES[state(broken)].capitalize()}: {squash(rule['quote']) if rule else rule_id}",
             "",
-            f"- Rule: {bug['rule']}",
-            f"- Label: {bug['label'] or 'not confirmed yet'}{rate}",
-            f"- Failure: {first_line(bug['failures'])}",
-            f"- Evidence: {bug['evidence']}",
+            f"{source}{some(len(broken), 'test')} failed.",
+            "",
         ]
-        if bug["purpose"] == "search":
-            out.append("- Found by the last search, with a hidden test")
-        if bug["reason"]:
-            out.append(f"- Reason: {bug['reason']}")
-        spent = store.row("select coalesce(sum(usd), 0) as usd from costs where bug_id = ?", bug["id"])["usd"]
-        if spent:
-            out.append(f"- Cost: ${spent:.2f}")
-        for a in store.rows("select * from attempts where bug_id = ? order by id", bug["id"]):
-            detail = " ".join((a["reason"] or a["summary"] or "").split())[:300]
-            out.append(f"- Attempt {a['fixer']}.{a['round']}: {a['state']}{'. ' + detail if detail else ''}")
+        for bug in broken:
+            out += failed_test(store, bug)
     cases = [
         c for r in store.rows("select cases from suggestions where run_id = ?", run_id) for c in json.loads(r["cases"])
     ]
     if cases:
         out += suggested(cases, Path(run["pack"]))
     return "\n".join(out) + "\n"
+
+
+def failed_test(store: Store, bug) -> list[str]:
+    hidden = " (hidden test, last search)" if bug["purpose"] == "search" else ""
+    out = [f"- {bug['scenario']}{hidden}: {plain(bug['failures'])}"]
+    if not bug["label"]:
+        out.append("  - Not confirmed yet")
+    elif bug["label"] == "sometimes":
+        out.append(f"  - Fails in {bug['failure_rate']:.0%} of its runs")
+    if bug["reason"] and bug["reason"] != NO_FIXER:
+        out.append(f"  - Not fixed: {bug['reason']}")
+    spent = store.row("select coalesce(sum(usd), 0) as usd from costs where bug_id = ?", bug["id"])["usd"]
+    if spent:
+        out.append(f"  - Cost: ${spent:.2f}")
+    for a in store.rows("select * from attempts where bug_id = ? order by id", bug["id"]):
+        detail = " ".join((a["reason"] or a["summary"] or "").split())
+        out.append(f"  - Attempt {a['fixer']}.{a['round']}: {a['state']}{'. ' + short(detail, 300) if detail else ''}")
+    return [*out, f"  - Evidence: {bug['evidence']}"]
 
 
 def suggested(cases: list[dict], pack: Path) -> list[str]:

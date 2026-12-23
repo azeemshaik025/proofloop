@@ -136,7 +136,7 @@ class Fixer:
         attempts = loop.store.rows("select * from attempts where bug_id = ? order by id", bug["id"])
         in_state = {s: [a for a in attempts if a["state"] == s] for s in ("new", "proposed", "approved", "proven")}
         if not attempts and unseen(loop, bug) and (other := self.parked_with(loop, bug)):
-            loop.park(bug, f"not tried: {other['scenario']} breaks the same rule and is parked")
+            loop.park(bug, f"not tried: {other['scenario']} breaks the same promise and is not fixed")
         elif not attempts:
             with loop.store.together():
                 for n in range(loop.settings.fixers):
@@ -153,7 +153,7 @@ class Fixer:
             loop.park(bug, "unproven: it fails too rarely to show that the patch fixes it")
         else:
             wrong = next((a["reason"] for a in attempts if a["state"] == "rule looks wrong"), None)
-            loop.park(bug, f"the rule looks wrong: {wrong}" if wrong else "no fix survived")
+            loop.park(bug, f"the promise looks wrong: {wrong}" if wrong else "no fix survived")
 
     def parked_with(self, loop: Loop, bug):
         """A parked bug of the same rule. Its fixer knew at least as much as one that is told only the rule."""

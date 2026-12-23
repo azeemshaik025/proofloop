@@ -12,6 +12,7 @@ from teruji.store import Store
 
 RERUNS = 4
 ESTIMATE_RUNS = 20
+NO_FIXER = "no fixer is configured"
 
 
 @dataclass(frozen=True)
@@ -230,7 +231,7 @@ class Loop:
             if self.fix:
                 self.fix(self, bug)
             else:
-                self.park(bug, "no fixer is configured")
+                self.park(bug, NO_FIXER)
             return
         reruns = self.outcomes(bug, "confirm")
         if missing := RERUNS - len(reruns):
