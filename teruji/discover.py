@@ -11,10 +11,10 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from atf.check import WORKERS
-from atf.kit import TOOLS, Kit, SetupError
-from atf.kit.proxy import Proxy
-from atf.pack import Pack, Scenario
+from teruji.check import WORKERS
+from teruji.kit import TOOLS, Kit, SetupError
+from teruji.kit.proxy import Proxy
+from teruji.pack import Pack, Scenario
 
 CHECKS = {
     "not_a_server_error": ("does not answer with a server error", "current.res.status < 500"),

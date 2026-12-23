@@ -6,11 +6,11 @@ import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from atf.check import falsifiable
-from atf.fix import asked, charge
-from atf.loop import Loop
-from atf.pack import Pack, Scenario, file_problems, read_yaml
-from atf.profile import SCHEMA, STEPS
+from teruji.check import falsifiable
+from teruji.fix import asked, charge
+from teruji.loop import Loop
+from teruji.pack import Pack, Scenario, file_problems, read_yaml
+from teruji.profile import SCHEMA, STEPS
 
 MAX_CASES = 5
 RUNS = 5

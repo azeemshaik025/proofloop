@@ -6,8 +6,8 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from atf.kit.proxy import RACE, STEP, Proxy, falsify
-from atf.kit.race import race
+from teruji.kit.proxy import RACE, STEP, Proxy, falsify
+from teruji.kit.race import race
 
 
 class App(BaseHTTPRequestHandler):

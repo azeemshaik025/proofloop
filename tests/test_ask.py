@@ -3,9 +3,9 @@ import sys
 
 import pytest
 
-from atf import agents
-from atf.agents import Agents, ModelError
-from atf.kit import SetupError
+from teruji import agents
+from teruji.agents import Agents, ModelError
+from teruji.kit import SetupError
 
 DATA = {"outcome": "success", "is_error": False, "usd": 0.5, "turns": 2, "session": "s1", "data": {"a": 1}}
 EMPTY = {"text": None, "errors": None, "api_error": None}

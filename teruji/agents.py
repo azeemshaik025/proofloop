@@ -10,9 +10,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from atf.kit import CONTAINED, SetupError, docker
+from teruji.kit import CONTAINED, SetupError, docker
 
-KEY_FILE = Path(os.environ.get("ATF_KEY_FILE", "~/.config/testing-framework/anthropic-key")).expanduser()
+KEY_FILE = Path(os.environ.get("TERUJI_KEY_FILE", "~/.config/testing-framework/anthropic-key")).expanduser()
 MODELS = dict.fromkeys(("fixer", "reviewer", "profiler", "suggester"), "claude-opus-5-6")
 READ = ["Read", "Grep", "Glob"]
 WRITE = [*READ, "Edit", "Write"]
@@ -42,21 +42,21 @@ class Agents:
     def __init__(self, run_id: str, models: dict[str, str] | None = None) -> None:
         if not KEY_FILE.is_file():
             raise SetupError(f"no API key at {KEY_FILE}")
-        self.name = f"atf-{run_id}-agents"
+        self.name = f"teruji-{run_id}-agents"
         self.models = {**MODELS, **(models or {})}
         self.close()
-        label = ["--label", f"atf={self.name}"]
-        docker("build", "-q", "-t", "atf-agent", str(Path(__file__).parent / "agent"))
+        label = ["--label", f"teruji={self.name}"]
+        docker("build", "-q", "-t", "teruji-agent", str(Path(__file__).parent / "agent"))
         docker("network", "create", "--internal", *label, self.name)
         mount = f"type=bind,src={KEY_FILE},dst=/key,readonly"
         docker(
             "run", "-d", "--name", f"{self.name}-key", *label, *CONTAINED, "--mount", mount,
-            "atf-agent", "python", "/opt/keyproxy.py",
+            "teruji-agent", "python", "/opt/keyproxy.py",
         )  # fmt: skip
         docker("network", "connect", "--alias", "models", self.name, f"{self.name}-key")
 
     def close(self) -> None:
-        label = f"label=atf={self.name}"
+        label = f"label=teruji={self.name}"
         if ids := docker("ps", "-aq", "--filter", label).stdout.split():
             docker("rm", "-f", "-v", *ids)
         if ids := docker("network", "ls", "-q", "--filter", label).stdout.split():
@@ -84,11 +84,11 @@ class Agents:
         }
         limits = [x if x != "512m" else "2g" for x in CONTAINED]
         return [
-            "docker", "run", "-i", "--rm", "--name", container, "--label", f"atf={self.name}",
+            "docker", "run", "-i", "--rm", "--name", container, "--label", f"teruji={self.name}",
             "--network", self.name, "--read-only", "--tmpfs", "/tmp", "--tmpfs", "/home/agent:uid=1000", *limits,
             *(x for m in mounts for x in ("--mount", m)),
             *(x for k, v in env.items() for x in ("-e", f"{k}={v}")),
-            "atf-agent", "python", "-u", "/opt/runner.py",
+            "teruji-agent", "python", "-u", "/opt/runner.py",
         ]  # fmt: skip
 
     def ask(

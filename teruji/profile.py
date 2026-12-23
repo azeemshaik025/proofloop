@@ -6,10 +6,10 @@ from pathlib import Path
 
 import yaml
 
-from atf.agents import Agents, Answer
-from atf.check import check
-from atf.kit import AppWontStart, Kit
-from atf.pack import Pack, PackError, read_yaml, squash
+from teruji.agents import Agents, Answer
+from teruji.check import check
+from teruji.kit import AppWontStart, Kit
+from teruji.pack import Pack, PackError, read_yaml, squash
 
 ROUNDS = 5
 TURNS = 200

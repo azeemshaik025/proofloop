@@ -7,8 +7,8 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from atf.agents import ModelError
-from atf.loop import BadBuild, Loop
+from teruji.agents import ModelError
+from teruji.loop import BadBuild, Loop
 
 MAX_LINES = 400
 MAX_TRIES = 15

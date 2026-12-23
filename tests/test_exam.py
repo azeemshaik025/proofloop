@@ -3,8 +3,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from atf.exam import Copy, Exam, plant, score
-from atf.loop import Settings
+from teruji.exam import Copy, Exam, plant, score
+from teruji.loop import Settings
 
 
 def row(copy, n, found=False, fixed=False, wrong=False, merged=None):

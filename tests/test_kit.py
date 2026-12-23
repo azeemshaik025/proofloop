@@ -7,10 +7,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-from atf.kit import AppWontStart, Kit, SetupError, docker
-from atf.loop import Loop
-from atf.pack import Pack
-from atf.store import Store
+from teruji.kit import AppWontStart, Kit, SetupError, docker
+from teruji.loop import Loop
+from teruji.pack import Pack
+from teruji.store import Store
 
 pytestmark = pytest.mark.docker
 MINIAPP = Path(__file__).parent / "miniapp"
@@ -150,24 +150,24 @@ def test_a_dead_database_is_a_setup_error_and_nothing_is_left_behind(pack, tmp_p
     kit = Kit(pack, "kit-dead", tmp_path)
     try:
         build = kit.build(MINIAPP, "v1")
-        docker("stop", "-t", "0", "atf-kit-dead-db")
+        docker("stop", "-t", "0", "teruji-kit-dead-db")
         with pytest.raises(SetupError):
             play(kit, build, "good")
     finally:
         kit.close()
     for command in (["ps", "-aq"], ["network", "ls", "-q"], ["images", "-q"]):
-        assert docker(*command, "--filter", "label=atf=atf-kit-dead").stdout == ""
+        assert docker(*command, "--filter", "label=teruji=teruji-kit-dead").stdout == ""
 
 
 def test_a_database_that_dies_during_a_run_is_not_reported_as_a_bug(repo, pack, tmp_path):
     head = repo.commit(None, MINIAPP, "The app")
-    store, good = Store(tmp_path / "atf.db"), [s for s in pack.scenarios if s.id == "good"]
+    store, good = Store(tmp_path / "teruji.db"), [s for s in pack.scenarios if s.id == "good"]
     store.start_run("r1", "pack", str(repo.path), head, {"passes": 500, "workers": 2})
     with Kit(pack, "kit-dies", tmp_path / "out") as kit:
         loop = Loop(store, "r1", kit, repo, good, tmp_path / "work")
         loop.step()
         assert store.row("select count(*) as n from results where passed")["n"] > 0
-        killer = threading.Timer(0.8, docker, ("kill", "atf-kit-dies-db"))
+        killer = threading.Timer(0.8, docker, ("kill", "teruji-kit-dies-db"))
         killer.start()
         assert "SetupError" in loop.run()
         killer.join()

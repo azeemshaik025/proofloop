@@ -2,9 +2,9 @@ import pytest
 import yaml
 from fakes import FakeKit, make_fixing_loop
 
-from atf.pack import Pack
-from atf.report import report
-from atf.suggest import MAX_CASES, Suggester
+from teruji.pack import Pack
+from teruji.report import report
+from teruji.suggest import MAX_CASES, Suggester
 
 
 def scenario(path, request="/a", rule="rule", **steps):

@@ -1,4 +1,4 @@
-from atf.discover import propose
+from teruji.discover import propose
 
 TOKEN = ("Authorization", "Token {{ steps.alice.res.body.token }}")
 

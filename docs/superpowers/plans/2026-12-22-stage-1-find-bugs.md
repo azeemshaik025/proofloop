@@ -1,8 +1,8 @@
 # Stage 1: find bugs without AI
 
-**Goal:** `atf run` finds a planted bug in the blog app, labels it "always" or "sometimes", parks it with evidence, and resumes after a crash.
+**Goal:** `teruji run` finds a planted bug in the blog app, labels it "always" or "sometimes", parks it with evidence, and resumes after a crash.
 
-**Architecture:** `atf/loop.py` decides what to do next from SQLite and never mentions HTTP. `atf/kit/` builds the app, runs one scenario cleanly and returns a verdict. A pack in `packs/blog/` holds everything specific to the app in `targets/blog/`.
+**Architecture:** `teruji/loop.py` decides what to do next from SQLite and never mentions HTTP. `teruji/kit/` builds the app, runs one scenario cleanly and returns a verdict. A pack in `packs/blog/` holds everything specific to the app in `targets/blog/`.
 
 **Stack:** Python 3.13, uv, psycopg, PyYAML, pytest, Docker, PostgreSQL 17, runn 1.12.0.
 
@@ -14,7 +14,7 @@
 - Every step is saved before the next one starts.
 - A scenario is settled after 5 clean passes on the current commit, or when parked.
 - All validators are code. One failure fails the run.
-- Only containers, networks and databases whose names start with `atf-` are created or removed.
+- Only containers, networks and databases whose names start with `teruji-` are created or removed.
 - Nothing is pushed.
 
 ## Trial results
@@ -56,35 +56,35 @@ Inputs the spec implies but does not name, each pinned by a test in the task sho
 
 ### 2. The recording proxy and `race`
 
-- `atf/kit/proxy.py`: `Proxy(upstream_port, fingerprint, tamper=None)` with `.port`, `.records`, `start()`, `stop()`.
+- `teruji/kit/proxy.py`: `Proxy(upstream_port, fingerprint, tamper=None)` with `.port`, `.records`, `start()`, `stop()`.
 - Each record has the step name, method, path, both bodies, status, whether it came from `race`, and whether a rejected request changed the database.
-- `atf/kit/race.py`: `race -n N METHOD URL [--token T] [--json BODY]` prints the statuses and bodies as JSON.
+- `teruji/kit/race.py`: `race -n N METHOD URL [--token T] [--json BODY]` prints the statuses and bodies as JSON.
 - Tests: forwards bodies and headers, survives a non-JSON and an empty response, flags a rejected request that wrote a row, skips that check during `race`, tampers only with the named step.
 
 ### 3. The backend kit
 
-- `atf/kit/__init__.py`: `Kit(pack, workers)`, `build(src) -> Build`, `run(scenario, build, out, tamper=None) -> Result`, `cleanup(build)`, `close()`.
+- `teruji/kit/__init__.py`: `Kit(pack, workers)`, `build(src) -> Build`, `run(scenario, build, out, tamper=None) -> Result`, `cleanup(build)`, `close()`.
 - `Result(verdict, failures, seconds, evidence)` where each failure is `{validator, message}`.
 - Raises `SetupError` when Docker or PostgreSQL is unavailable, and `AppWontStart` when the image, migration, seed or health check fails.
-- Tests against the real app: a passing scenario, one failure per validator, `AppWontStart` for broken code, `SetupError` when the database is gone, and no `atf-` containers left behind.
+- Tests against the real app: a passing scenario, one failure per validator, `AppWontStart` for broken code, `SetupError` when the database is gone, and no `teruji-` containers left behind.
 
 ### 4. The pack
 
-- `atf/pack.py`: `Pack.load(dir)`, `.scenarios`, `.hidden`, `.problems()`, `.lock()`, `.check_lock()`.
+- `teruji/pack.py`: `Pack.load(dir)`, `.scenarios`, `.hidden`, `.problems()`, `.lock()`, `.check_lock()`.
 - `problems()` reports a missing quote, a rule with no scenario or fewer than two hidden variants, an unknown rule id, a missing `proof` step, and any `exec` step other than `race`.
 - `packs/blog/` written by hand for the rules in the target's docs.
 - Tests: each problem is reported, a changed file is named, tampering is noticed by every scenario.
 
 ### 5. The loop
 
-- `atf/store.py`: tables `runs`, `results`, `bugs`, `attempts`, `events`.
-- `atf/loop.py`: `Loop(store, run_id, kit, repo, pack, settings)`, `.step()` does one unit of work, `.run()` repeats it until settled, capped or stopped.
-- `atf/labels.py`: `passes_needed(rate)`.
-- `atf/repo.py`: `export(commit, dir)`, `commit_dir(parent, dir, message)`, `changed_paths(parent, dir)`, using a temporary index so the user's checkout is untouched.
+- `teruji/store.py`: tables `runs`, `results`, `bugs`, `attempts`, `events`.
+- `teruji/loop.py`: `Loop(store, run_id, kit, repo, pack, settings)`, `.step()` does one unit of work, `.run()` repeats it until settled, capped or stopped.
+- `teruji/labels.py`: `passes_needed(rate)`.
+- `teruji/repo.py`: `export(commit, dir)`, `commit_dir(parent, dir, message)`, `changed_paths(parent, dir)`, using a temporary index so the user's checkout is untouched.
 - Tests with a fake kit: pick order, always and sometimes labels, too rare to prove, parking, both caps, a setup failure stopping the run, and a kill at every step followed by a resume.
 
 ### 6. Command line and proof that it works
 
-- `atf/cli.py`: `run`, `report`, `approve`.
+- `teruji/cli.py`: `run`, `report`, `approve`.
 - Plant 5 bugs in copies of the target and confirm that each is found and that the clean app raises none.
 - Schemathesis: count the planted bugs it finds and check that one seed replays the same run.

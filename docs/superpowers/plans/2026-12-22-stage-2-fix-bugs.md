@@ -8,10 +8,10 @@ Goal: a confirmed bug is fixed, proven, reviewed and merged to `stabilized`, or 
 
 | File | Does |
 |---|---|
-| `atf/agents.py` | Starts an agent container, passes it a job, returns its answer and cost |
-| `atf/agent/` | What runs inside: the SDK runner and the key proxy |
-| `atf/fix.py` | One step of a fix per call: ask, prove, review, merge or park |
-| `atf/kit/compare.py` | Differences between old and new responses, for the reviewer |
+| `teruji/agents.py` | Starts an agent container, passes it a job, returns its answer and cost |
+| `teruji/agent/` | What runs inside: the SDK runner and the key proxy |
+| `teruji/fix.py` | One step of a fix per call: ask, prove, review, merge or park |
+| `teruji/kit/compare.py` | Differences between old and new responses, for the reviewer |
 
 ## States of an attempt
 

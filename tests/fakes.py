@@ -4,10 +4,10 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from atf.agents import Answer
-from atf.fix import Fixer
-from atf.loop import BadBuild, Loop, Settings
-from atf.store import Store
+from teruji.agents import Answer
+from teruji.fix import Fixer
+from teruji.loop import BadBuild, Loop, Settings
+from teruji.store import Store
 
 
 @dataclass(frozen=True)
@@ -115,7 +115,7 @@ def make_fixing_loop(repo, tmp_path, bugs, turns, verdicts=(), hidden="xy", **se
 
 
 def make_loop(repo, tmp_path, head, kit=None, names="abc", fix=None, run_id="r1", store=None, **settings):
-    store = store or Store(tmp_path / "atf.db")
+    store = store or Store(tmp_path / "teruji.db")
     if not store.row("select id from runs where id = ?", run_id):
         store.start_run(run_id, "pack", str(repo.path), head, {**vars(Settings()), **settings})
     return Loop(store, run_id, kit or FakeKit(), repo, [FakeScenario(n) for n in names], tmp_path / "work", fix)

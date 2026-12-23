@@ -6,8 +6,8 @@ from collections.abc import Callable
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-STEP = "X-Atf-Step"
-RACE = "X-Atf-Race"
+STEP = "X-Teruji-Step"
+RACE = "X-Teruji-Race"
 HOP = {"connection", "keep-alive", "transfer-encoding", "content-length", "host", STEP.lower(), RACE.lower()}
 
 

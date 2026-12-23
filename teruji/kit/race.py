@@ -7,7 +7,7 @@ import threading
 from http.client import HTTPConnection
 from urllib.parse import urlsplit
 
-from atf.kit.proxy import RACE, STEP, decode
+from teruji.kit.proxy import RACE, STEP, decode
 
 
 def race(url: str, step: str, plan: dict) -> dict:
@@ -44,4 +44,6 @@ def race(url: str, step: str, plan: dict) -> dict:
 if __name__ == "__main__":
     import yaml
 
-    print(json.dumps(race(os.environ["ATF_URL"], os.environ.get("ATF_STEP", ""), yaml.safe_load(sys.stdin.read()))))
+    print(
+        json.dumps(race(os.environ["TERUJI_URL"], os.environ.get("TERUJI_STEP", ""), yaml.safe_load(sys.stdin.read())))
+    )

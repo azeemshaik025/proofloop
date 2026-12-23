@@ -1,6 +1,6 @@
 """The exam: 40 bugs and 30 harmless changes. Written from the app's code and docs, without looking at the pack."""
 
-from atf.exam import Copy
+from teruji.exam import Copy
 
 ARTICLES, ARTICLE_SCHEMAS, ARTICLE_MODELS = (f"apps/articles/{n}.py" for n in ("api", "schemas", "models"))
 ACCOUNTS, ACCOUNT_SCHEMAS = "apps/accounts/api.py", "apps/accounts/schemas.py"

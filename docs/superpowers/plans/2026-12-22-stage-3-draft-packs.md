@@ -2,7 +2,7 @@
 
 Spec: `docs/superpowers/specs/2026-12-22-autonomous-testing-framework-design.md`
 
-Goal: `atf pack` turns a repository into a checked pack that only needs a person's approval.
+Goal: `teruji pack` turns a repository into a checked pack that only needs a person's approval.
 
 ## How it works
 
@@ -12,7 +12,7 @@ Goal: `atf pack` turns a repository into a checked pack that only needs a person
 4. Problems go back to the same conversation, at most 5 times.
 5. A scenario that the app fails is questioned once. If the profiler keeps it, it is listed first for approval as a real bug or a wrong rule.
 
-`atf approve` runs all checks again on the whole pack before it writes the lock.
+`teruji approve` runs all checks again on the whole pack before it writes the lock.
 
 ## Checks
 

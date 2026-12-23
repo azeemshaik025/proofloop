@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from atf.agents import KEY_FILE, Agents
+from teruji.agents import KEY_FILE, Agents
 
 pytestmark = pytest.mark.docker
 
@@ -75,7 +75,7 @@ def folders():
 
 
 def test_what_an_agent_can_reach(agents, folders):
-    command = agents.command("atf-probe", folders / "work", ["app"], folders / "evidence", folders / "notes/home")
+    command = agents.command("teruji-probe", folders / "work", ["app"], folders / "evidence", folders / "notes/home")
     done = subprocess.run([*command[:-3], "python", "-c", PROBE], capture_output=True, text=True, timeout=90)
     assert json.loads(done.stdout or done.stderr) == {
         "internet": False,

@@ -1,15 +1,15 @@
-# proofloop
+# Teruji
 
 Finds bugs in your software, fixes them, and proves each fix before keeping it. It runs unattended.
 
 One idea decides the design: AI proposes, code proves. Agents write the fixes, but plain code decides what is broken and what counts as fixed.
 
 > [!NOTE]
-> proofloop is under development. It currently supports API-based backends: HTTP APIs with PostgreSQL and an OpenAPI file. Support for other kinds of projects, including frontends, is planned.
+> Teruji is under development. It currently supports API-based backends: HTTP APIs with PostgreSQL and an OpenAPI file. Support for other kinds of projects, including frontends, is planned.
 
 The loop itself is not tied to APIs. Everything about running and checking one kind of project lives in a kit, and the API kit is the first one.
 
-So far it has only been tested on the sample blog app in this repository. The command and the Python package are still called `atf`.
+So far it has only been tested on the sample blog app in this repository.
 
 ## How it works
 
@@ -44,9 +44,9 @@ A fixed bug cost about $0.23. The same AI model wrote the bugs, the scenarios, t
 It has only been run on an Apple silicon Mac with Colima.
 
 1. Install [uv](https://docs.astral.sh/uv/) and Docker.
-2. Install [runn](https://github.com/k1LoW/runn) 1.12.0 and put it on your `PATH`. For `atf discover`, also run `uv tool install schemathesis==4.36.1`.
+2. Install [runn](https://github.com/k1LoW/runn) 1.12.0 and put it on your `PATH`. For `teruji discover`, also run `uv tool install schemathesis==4.36.1`.
 3. Run `uv sync`.
-4. Save an Anthropic API key in `~/.config/testing-framework/anthropic-key`, or set `ATF_KEY_FILE` to another file. Only fixing, drafting packs and suggesting need it.
+4. Save an Anthropic API key in `~/.config/testing-framework/anthropic-key`, or set `TERUJI_KEY_FILE` to another file. Only fixing, drafting packs and suggesting need it.
 
 ## Try it
 
@@ -55,19 +55,19 @@ Find bugs without AI, at no cost. The sample app has to be in a git repository o
 ```sh
 cp -R targets/blog /tmp/blog
 git -C /tmp/blog init -q && git -C /tmp/blog add -A && git -C /tmp/blog commit -qm "Blog API"
-uv run atf run --pack packs/blog --repo /tmp/blog --passes 1 --no-fix
+uv run teruji run --pack packs/blog --repo /tmp/blog --passes 1 --no-fix
 ```
 
 The app has no known bugs that the pack finds, so this ends with 0 bugs. Break something in `/tmp/blog`, commit it, and run it again. Leave out `--no-fix` to have it fixed. That spends money: `--max-usd 2` sets a limit.
 
 | Command | Does |
 |---|---|
-| `atf pack` | Drafts a pack for a repository with AI, and checks it |
-| `atf approve` | Checks a pack, shows it, and locks it. A run needs a locked pack |
-| `atf run` | Runs the loop |
-| `atf report` | Prints the report of a run |
-| `atf discover` | Proposes scenarios with Schemathesis |
-| `atf exam` | Scores the framework on planted bugs |
+| `teruji pack` | Drafts a pack for a repository with AI, and checks it |
+| `teruji approve` | Checks a pack, shows it, and locks it. A run needs a locked pack |
+| `teruji run` | Runs the loop |
+| `teruji report` | Prints the report of a run |
+| `teruji discover` | Proposes scenarios with Schemathesis |
+| `teruji exam` | Scores the framework on planted bugs |
 
 ## Contribute
 

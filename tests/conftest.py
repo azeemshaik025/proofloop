@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from atf.repo import Repo
+from teruji.repo import Repo
 
 
 @pytest.fixture

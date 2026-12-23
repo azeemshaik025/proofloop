@@ -4,8 +4,8 @@ from collections import Counter
 import pytest
 from fakes import FakeKit, app, make_loop
 
-from atf.loop import ESTIMATE_RUNS, RERUNS
-from atf.store import Store
+from teruji.loop import ESTIMATE_RUNS, RERUNS
+from teruji.store import Store
 
 
 def bugs(loop):
@@ -109,7 +109,7 @@ def test_killed_at_every_save_and_resumed(repo, tmp_path, before):
     saves = plain.store.row("select count(*) as n from results")["n"] + 3  # one bug, its label, its parking
 
     for n in range(saves):
-        run_id, store = f"kill{n}", Store(tmp_path / "atf.db")
+        run_id, store = f"kill{n}", Store(tmp_path / "teruji.db")
         loop = make_loop(repo, tmp_path, head, run_id=run_id, store=store, workers=1)
         left = n
 

@@ -1,6 +1,6 @@
 # Security
 
-Please do not open an issue for a security problem. Email the maintainer, at the address on their commits, with what you did and what happened.
+Please do not open an issue for a security problem. Email terujihq@proton.me with what you did and what happened.
 
 The latest commit on `main` is the only supported version.
 

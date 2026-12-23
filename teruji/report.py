@@ -1,8 +1,8 @@
 import json
 from pathlib import Path
 
-from atf.store import Store
-from atf.suggest import standing
+from teruji.store import Store
+from teruji.suggest import standing
 
 
 def first_line(failures: str) -> str:
@@ -66,7 +66,10 @@ def suggested(cases: list[dict], pack: Path) -> list[str]:
     good.sort(key=lambda c: (not c["now"], c["before"] > 0))
     out = ["", "## Suggested scenarios", ""]
     if good:
-        out += [f"To accept one, move it to `{pack / 'scenarios'}` and run `atf approve`. No run uses it before.", ""]
+        out += [
+            f"To accept one, move it to `{pack / 'scenarios'}` and run `teruji approve`. No run uses it before.",
+            "",
+        ]
         out += [f"- `{pack / 'discovered' / c['file']}`: {c['desc']}. {standing(c)}" for c in good]
     if dropped := len(cases) - len(good):
         out += ["", f"{dropped} suggestion{'s' if dropped > 1 else ''} could not be used."]

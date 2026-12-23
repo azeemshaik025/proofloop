@@ -14,12 +14,12 @@ from dataclasses import asdict, dataclass
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 
-from atf.kit import Kit
-from atf.kit.proxy import decode
-from atf.loop import Settings
-from atf.pack import Pack
-from atf.repo import Repo
-from atf.store import Store
+from teruji.kit import Kit
+from teruji.kit.proxy import decode
+from teruji.loop import Settings
+from teruji.pack import Pack
+from teruji.repo import Repo
+from teruji.store import Store
 
 GRADER_TRIES = 3  # a race can go right by chance
 SEED = 20261222
@@ -120,7 +120,7 @@ class Exam:
     def __init__(self, copies: list[Copy], pack: Pack, app: Path, work: Path) -> None:
         self.copies, self.pack, self.app, self.work = {c.id: c for c in copies}, pack, app, work.resolve()
         self.work.mkdir(parents=True, exist_ok=True)
-        self.store_path = self.work / "atf.db"
+        self.store_path = self.work / "teruji.db"
         Store(self.store_path)  # created here, because two runs that create it at once lock each other out
 
     def run_id(self, copy: Copy, n: int) -> str:

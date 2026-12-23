@@ -133,7 +133,7 @@ class Pack:
         """Files that differ from what was approved. Raises if nothing was approved."""
         path = self.dir / "pack.lock"
         if not path.is_file():
-            raise PackError("the pack is not approved: run `atf approve`")
+            raise PackError("the pack is not approved: run `teruji approve`")
         locked = {name: digest for digest, name in (line.split("  ", 1) for line in path.read_text().splitlines())}
         now = self.digests()
         return sorted(n for n in locked.keys() | now.keys() if locked.get(n) != now.get(n))

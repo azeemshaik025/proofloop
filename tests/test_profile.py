@@ -1,9 +1,9 @@
 import pytest
 import yaml
 
-from atf import profile
-from atf.agents import Answer
-from atf.pack import Pack, PackError
+from teruji import profile
+from teruji.agents import Answer
+from teruji.pack import Pack, PackError
 
 SCENARIO = {"desc": "x", "steps": {"proof": {"req": {"/a": {"get": {"body": None}}}, "test": "true"}}}
 RULE = {

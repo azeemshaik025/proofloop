@@ -7,8 +7,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
-from atf.labels import passes_needed
-from atf.store import Store
+from teruji.labels import passes_needed
+from teruji.store import Store
 
 RERUNS = 4
 ESTIMATE_RUNS = 20

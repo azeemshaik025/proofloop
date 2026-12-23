@@ -1,5 +1,5 @@
 [project]
-name = "atf"
+name = "teruji"
 version = "0.1.0"
 description = "Finds bugs, fixes them, and proves each fix before keeping it"
 readme = "README.md"
@@ -9,10 +9,10 @@ requires-python = ">=3.13"
 dependencies = ["psycopg[binary]>=3.3", "pyyaml>=6.0"]
 
 [project.urls]
-Repository = "https://github.com/azeemshaik025/proofloop"
+Repository = "https://github.com/terujihq/teruji"
 
 [project.scripts]
-atf = "atf.cli:main"
+teruji = "teruji.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=9", "pytest-xdist>=3.8", "ruff>=0.14"]
@@ -25,7 +25,7 @@ build-backend = "hatchling.build"
 exclude-newer = "7 days"
 
 [tool.hatch.build.targets.wheel]
-packages = ["atf"]
+packages = ["teruji"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

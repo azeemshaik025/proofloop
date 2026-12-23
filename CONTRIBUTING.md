@@ -4,7 +4,7 @@ Bug reports, questions, small fixes and big ideas are all welcome. The project i
 
 ## Where help is useful
 
-There is no task list yet. Try proofloop, get to know how it works, then say in [issue 1](https://github.com/azeemshaik025/proofloop/issues/1) what could be better and what you would like to build.
+There is no task list yet. Try Teruji, get to know how it works, then say in [issue 1](https://github.com/terujihq/teruji/issues/1) what could be better and what you would like to build.
 
 To run it on your own backend, you need a Dockerfile, PostgreSQL, an OpenAPI file and docs that say how the backend should behave.
 
@@ -23,18 +23,18 @@ uv run pytest -m "not docker"   # no Docker, no API key, no cost
 uv run pytest                   # needs Docker and runn, still no cost
 ```
 
-CI runs all but the last. Run that one yourself if you touched `atf/kit/`, `atf/agents.py`, `atf/agent/` or anything in `packs/`. No test calls a model: agents are played by `FakeAgents` in `tests/fakes.py`.
+CI runs all but the last. Run that one yourself if you touched `teruji/kit/`, `teruji/agents.py`, `teruji/agent/` or anything in `packs/`. No test calls a model: agents are played by `FakeAgents` in `tests/fakes.py`.
 
 ## Find your way around
 
 | Path | Holds |
 |---|---|
-| `atf/loop.py` | What happens next, decided from saved state |
-| `atf/fix.py` | How a fix is asked for, proven, reviewed and merged |
-| `atf/kit/` | Everything about Docker, PostgreSQL and HTTP |
-| `atf/agents.py`, `atf/agent/` | The containers that agents run in |
-| `atf/profile.py`, `atf/check.py` | Drafting and checking packs |
-| `atf/suggest.py`, `atf/discover.py` | Proposing new scenarios |
+| `teruji/loop.py` | What happens next, decided from saved state |
+| `teruji/fix.py` | How a fix is asked for, proven, reviewed and merged |
+| `teruji/kit/` | Everything about Docker, PostgreSQL and HTTP |
+| `teruji/agents.py`, `teruji/agent/` | The containers that agents run in |
+| `teruji/profile.py`, `teruji/check.py` | Drafting and checking packs |
+| `teruji/suggest.py`, `teruji/discover.py` | Proposing new scenarios |
 | `packs/blog/`, `targets/blog/` | The sample pack and app |
 | `exam/` | Planted bugs, their graders and the score |
 
@@ -53,7 +53,7 @@ A change that breaks one of these needs a very good reason:
 
 ## Change a pack
 
-`atf approve packs/blog --source targets/blog` checks every scenario against the app and locks the pack. A run refuses a pack that changed after its lock, so commit `pack.lock` with your change. Each rule needs an exact quote from the docs, at least 1 scenario and at least 2 hidden ones.
+`teruji approve packs/blog --source targets/blog` checks every scenario against the app and locks the pack. A run refuses a pack that changed after its lock, so commit `pack.lock` with your change. Each rule needs an exact quote from the docs, at least 1 scenario and at least 2 hidden ones.
 
 ## Open a pull request
 

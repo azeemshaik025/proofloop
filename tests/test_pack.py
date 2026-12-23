@@ -1,7 +1,7 @@
 import pytest
 import yaml
 
-from atf.pack import Pack, PackError
+from teruji.pack import Pack, PackError
 
 STEPS = {"proof": {"req": {"/x": {"get": {"body": None}}}, "test": "current.res.status == 404"}}
 

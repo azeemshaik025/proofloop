@@ -3,8 +3,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from atf.kit import Kit, Result
-from atf.pack import Pack, Scenario
+from teruji.kit import Kit, Result
+from teruji.pack import Pack, Scenario
 
 WORKERS = 5
 

@@ -6,24 +6,24 @@ from contextlib import nullcontext
 from dataclasses import asdict, fields
 from pathlib import Path
 
-from atf.agents import MODELS, Agents
-from atf.check import check
-from atf.discover import discover
-from atf.exam import Exam, load, score
-from atf.fix import Fixer
-from atf.kit import AppWontStart, Kit, SetupError
-from atf.loop import Loop, Settings
-from atf.pack import Pack, PackError
-from atf.profile import draft
-from atf.repo import Repo
-from atf.report import report
-from atf.store import Store
-from atf.suggest import Suggester
+from teruji.agents import MODELS, Agents
+from teruji.check import check
+from teruji.discover import discover
+from teruji.exam import Exam, load, score
+from teruji.fix import Fixer
+from teruji.kit import AppWontStart, Kit, SetupError
+from teruji.loop import Loop, Settings
+from teruji.pack import Pack, PackError
+from teruji.profile import draft
+from teruji.repo import Repo
+from teruji.report import report
+from teruji.store import Store
+from teruji.suggest import Suggester
 
 
 def cmd_run(args) -> int:
     args.state.mkdir(parents=True, exist_ok=True)
-    store = Store(args.state / "atf.db")
+    store = Store(args.state / "teruji.db")
     if args.resume:
         row = store.row("select * from runs where id = ?", args.resume)
         if not row:
@@ -62,7 +62,7 @@ def run_pack(
 
 
 def cmd_report(args) -> int:
-    print(report(Store(args.state / "atf.db"), args.run))
+    print(report(Store(args.state / "teruji.db"), args.run))
     return 0
 
 
@@ -104,7 +104,7 @@ def cmd_pack(args) -> int:
         )
     print(f"{answers[-1].data['summary'] if answers[-1].data else answers[-1].problem}\n")
     print(f"{len(answers)} rounds, ${answers[-1].total_usd:.2f}. Notes: {work}")
-    print(f"Next: atf approve {args.out} --source {source}" if ready else "The pack still has problems.")
+    print(f"Next: teruji approve {args.out} --source {source}" if ready else "The pack still has problems.")
     return 0 if ready else 1
 
 
@@ -150,7 +150,7 @@ def add_settings(command) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        prog="atf", description="Finds bugs, fixes them, and proves each fix before keeping it"
+        prog="teruji", description="Finds bugs, fixes them, and proves each fix before keeping it"
     )
     parser.add_argument("--state", type=Path, default=Path("state"), help="where runs are kept")
     commands = parser.add_subparsers(required=True)
@@ -206,7 +206,7 @@ def main() -> int:
     try:
         return args.call(args)
     except (PackError, SetupError, AppWontStart) as exc:
-        print(f"atf: {exc}", file=sys.stderr)
+        print(f"teruji: {exc}", file=sys.stderr)
         return 2
 
 

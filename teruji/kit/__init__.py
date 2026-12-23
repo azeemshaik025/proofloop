@@ -15,10 +15,10 @@ from pathlib import Path
 import psycopg
 import yaml
 
-from atf.kit.compare import differences
-from atf.kit.proxy import STEP, Proxy
-from atf.loop import BadBuild
-from atf.pack import Pack, Scenario
+from teruji.kit.compare import differences
+from teruji.kit.proxy import STEP, Proxy
+from teruji.loop import BadBuild
+from teruji.pack import Pack, Scenario
 
 POSTGRES = "postgres:17-alpine"
 PYTHON = "python:3.13-slim"
@@ -91,7 +91,7 @@ def runbook(scenario: Path, app: dict, url: str, dsn: str, openapi: str | None) 
                 if request.get("body") is None and method.lower() in ("post", "put", "patch"):
                     request["body"] = {"text/plain": ""}  # runn wants a media type even for no body
         if "exec" in step:
-            step["exec"]["command"] = f"ATF_STEP={name} race"
+            step["exec"]["command"] = f"TERUJI_STEP={name} race"
     http = {"endpoint": url, "skipValidateRequest": True, **({"openapi3": openapi} if openapi else {})}
     return {
         "desc": book["desc"],
@@ -104,7 +104,7 @@ def runbook(scenario: Path, app: dict, url: str, dsn: str, openapi: str | None) 
 class Kit:
     def __init__(self, pack: Pack, run_id: str, out: Path, runn: str = "runn") -> None:
         self.pack, self.app, self.out = pack, pack.app, Path(out).resolve()
-        self.name = f"atf-{run_id}"
+        self.name = f"teruji-{run_id}"
         self.password, self.root_password = secrets.token_hex(12), secrets.token_hex(12)
         found = shutil.which(runn, path=f"{os.environ['PATH']}{os.pathsep}{TOOLS}")
         if not found:
@@ -112,7 +112,7 @@ class Kit:
         self.runn = str(Path(found).resolve())
         self.lock = threading.Lock()
         self.close()
-        docker("network", "create", "--internal", "--label", f"atf={self.name}", self.name)
+        docker("network", "create", "--internal", "--label", f"teruji={self.name}", self.name)
         self.db_port = self._service(
             "db", 5432, "--tmpfs", "/var/lib/postgresql/data",
             "-e", f"POSTGRES_PASSWORD={self.root_password}", POSTGRES,
@@ -126,12 +126,12 @@ class Kit:
         self.bin = self.out / "bin"
         self.bin.mkdir(parents=True, exist_ok=True)
         helper = self.bin / "race"
-        helper.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m atf.kit.race\n')
+        helper.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m teruji.kit.race\n')
         helper.chmod(0o755)
 
     def _service(self, name: str, port: int, *args: str) -> int:
         full = f"{self.name}-{name}"
-        docker("run", "-d", "--name", full, "--label", f"atf={self.name}", "-p", f"127.0.0.1::{port}", *args)
+        docker("run", "-d", "--name", full, "--label", f"teruji={self.name}", "-p", f"127.0.0.1::{port}", *args)
         docker("network", "connect", self.name, full)
         return int(docker("port", full, str(port)).stdout.split()[0].rsplit(":", 1)[1])
 
@@ -157,7 +157,7 @@ class Kit:
             raise SetupError(f"PostgreSQL: {exc}") from None
 
     def close(self) -> None:
-        label = f"label=atf={self.name}"
+        label = f"label=teruji={self.name}"
         if ids := docker("ps", "-aq", "--filter", label).stdout.split():
             docker("rm", "-f", "-v", *ids)
         if ids := docker("network", "ls", "-q", "--filter", label).stdout.split():
@@ -176,12 +176,12 @@ class Kit:
         return [x for k, v in self.app["env"].items() for x in ("-e", f"{k}={str(v).replace('{db_url}', url)}")]
 
     def _start(self, name: str, build: Build, database: str, *extra: str) -> list[str]:
-        labels = ["--name", name, "--label", f"atf={self.name}", "--network", self.name]
+        labels = ["--name", name, "--label", f"teruji={self.name}", "--network", self.name]
         return ["run", *extra, *labels, *CONTAINED, *self._env(database), build.image]
 
     def build(self, src: Path, version: str) -> Build:
         build = Build(f"{self.name}:{version}", f"tpl_{version}")
-        done = docker("build", "-q", "--label", f"atf={self.name}", "-t", build.image, str(src), check=False)
+        done = docker("build", "-q", "--label", f"teruji={self.name}", "-t", build.image, str(src), check=False)
         if done.returncode:
             raise AppWontStart("build", done.stderr)
         self.sql(f'drop database if exists "{build.template}" with (force)')
@@ -328,7 +328,7 @@ class Kit:
         return Result(failures)
 
     def _runn(self, out: Path, url: str) -> list[dict]:
-        env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "ATF_URL": url}
+        env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "TERUJI_URL": url}
         try:
             done = subprocess.run(
                 [self.runn, "run", "book.yml", "--format", "json", "--scopes", "run:exec"],

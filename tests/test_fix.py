@@ -3,11 +3,11 @@ import os
 import pytest
 from fakes import FakeKit, app, make_fixing_loop, make_loop
 
-from atf.agents import Answer, ModelError
-from atf.fix import MAX_LINES, one_line
-from atf.kit.compare import differences
-from atf.loop import BadBuild
-from atf.store import Store
+from teruji.agents import Answer, ModelError
+from teruji.fix import MAX_LINES, one_line
+from teruji.kit.compare import differences
+from teruji.loop import BadBuild
+from teruji.store import Store
 
 
 def state(loop):
@@ -186,7 +186,7 @@ def test_killed_at_every_save_while_fixing(repo, tmp_path, before, part):
     head = app(repo, tmp_path, {"b": 1}, name="start")
     done = 0
     for n in range(part, 200, 4):
-        run_id, store = f"kill{n}", Store(tmp_path / "atf.db")
+        run_id, store = f"kill{n}", Store(tmp_path / "teruji.db")
         loop, agents = make_fixing_loop(repo, tmp_path / f"t{n}", {"b": 1}, [{"b": 1, "n": 1}, {}],
                                         run_id=run_id, store=store, workers=1)  # fmt: skip
         fix, left = loop.fix, n
@@ -211,12 +211,12 @@ def test_killed_at_every_save_while_fixing(repo, tmp_path, before, part):
         except Killed:
             done += 1
         # A repeated agent call must get the same answer as the one that was lost
-        proposed = Store(tmp_path / "atf.db").rows(
+        proposed = Store(tmp_path / "teruji.db").rows(
             "select a.* from attempts a join bugs b on b.id = a.bug_id where b.run_id = ? and a.state != 'new'", run_id
         )
         agents.turns = [{"b": 1, "n": 1}, {}][len(proposed) :]
         again = make_loop(repo, tmp_path / f"t{n}", head, FakeKit(), fix=fix, run_id=run_id,
-                          store=Store(tmp_path / "atf.db"), workers=1)  # fmt: skip
+                          store=Store(tmp_path / "teruji.db"), workers=1)  # fmt: skip
         again.hidden = loop.hidden
         assert again.run() == "settled"
         rows = again.store.rows(

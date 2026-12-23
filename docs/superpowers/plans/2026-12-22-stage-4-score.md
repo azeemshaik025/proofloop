@@ -8,14 +8,14 @@ Goal: a number for found, truly fixed, falsely reported and wrongly fixed bugs, 
 
 | File | Does |
 |---|---|
-| `atf/exam.py` | Plants a change, runs the framework on it, grades the result, adds up the scores |
+| `teruji/exam.py` | Plants a change, runs the framework on it, grades the result, adds up the scores |
 | `exam/practice.py` | 10 practice bugs, used while building |
 | `exam/blog.py` | The exam: 40 bugs with a grader each, and 30 harmless changes |
 
 ## Rules, fixed before the first exam run
 
 - The pack was locked before any exam bug was written. Bugs and graders come from the app's code and docs, not from the pack.
-- `atf exam --verify` proves that each grader accepts the correct app and rejects its own bug.
+- `teruji exam --verify` proves that each grader accepts the correct app and rejects its own bug.
 - The framework is committed before the exam and not changed during it. The exam names that commit.
 - Every copy is one commit called "Blog API", so nothing in the repository names the bug.
 - Copies run in a shuffled order with a fixed seed, one full round at a time. If time or money ends early, finished rounds still give a fair score, marked as partial.
