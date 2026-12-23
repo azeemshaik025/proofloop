@@ -1,6 +1,9 @@
+from types import SimpleNamespace
+
 import pytest
 import yaml
 
+from teruji.check import check
 from teruji.pack import Pack, PackError
 
 STEPS = {"proof": {"req": {"/x": {"get": {"body": None}}}, "test": "current.res.status == 404"}}
@@ -77,3 +80,46 @@ def test_a_changed_file_is_named(folder):
     (folder / "hidden/new.yml").write_text("x: 1")
     with pytest.raises(PackError, match="hidden/carol.yml, hidden/new.yml"):
         pack.require_lock()
+
+
+@pytest.mark.parametrize("line", ["format: 2", "kind: web-frontend"])
+def test_a_pack_it_cannot_run_is_refused(folder, line):
+    app = yaml.safe_load((folder / "app.yaml").read_text())
+    (folder / "app.yaml").write_text(yaml.safe_dump({**app, **yaml.safe_load(line)}))
+    with pytest.raises(PackError, match="is not supported"):
+        Pack(folder)
+
+
+def test_a_corrected_api_file_or_dockerfile_is_checked_with_every_scenario(folder):
+    passed, settled = SimpleNamespace(passed=True, traffic=list), set()
+    kit = SimpleNamespace(build=lambda *_: None, snapshot=lambda _: {"t": "x"}, run=lambda *_: passed)
+    runs = [check(kit, Pack(folder), folder, settled)["runs"] for _ in range(2)]
+    for name in ("openapi.yml", "Dockerfile"):
+        (folder / name).write_text("openapi: 3.0.3")
+        runs.append(check(kit, Pack(folder), folder, settled)["runs"])
+    assert runs == [runs[0], 0, runs[0], runs[0]] and runs[0]
+
+
+def test_new_code_runs_every_scenario_but_falsifies_none_again(folder):
+    record = {"step": "proof", "status": 404, "body": None, "race": False}
+    tampered, settled = [], set()
+
+    def run(scenario, build, tamper=None):
+        tampered.extend([tamper] if tamper else [])
+        return SimpleNamespace(passed=not tamper, traffic=lambda: [record])
+
+    kit = SimpleNamespace(build=lambda *_: None, snapshot=lambda _: {"t": "x"}, run=run)
+    runs = [check(kit, Pack(folder), folder, settled, version=v)["runs"] for v in ("one", "one", "two")]
+    assert runs == [6, 0, 3] and len(tampered) == 3
+
+
+def test_an_app_that_keeps_its_data_elsewhere_is_noticed(folder):
+    kit = SimpleNamespace(build=lambda *_: None, snapshot=lambda _: {})
+    assert "keeps its data somewhere else" in check(kit, Pack(folder), folder)["problems"][0]
+
+
+def test_a_person_can_be_the_source_of_a_rule(folder):
+    (folder / "rules.yaml").write_text("private: {source: person, quote: Drafts are private.}")
+    assert Pack(folder).guesses(folder / "src") == ["private"]
+    (folder / "promises.md").write_text("- 2026-12-23: Drafts are\n  private.\n")
+    assert Pack(folder).guesses(folder / "src") == []

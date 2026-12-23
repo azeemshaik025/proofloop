@@ -5,9 +5,12 @@ from pathlib import Path
 
 import yaml
 
+FORMAT = 1
+KINDS = {"api-backend"}
 MIN_HIDDEN = 2
 FILE_KEYS = {"desc", "labels", "vars", "steps"}
 STEP_KEYS = {"desc", "req", "db", "exec", "test", "bind"}
+PERSON, PROMISES = "person", "promises.md"  # the source of a rule that no doc holds, and the file with their words
 
 
 class PackError(Exception):
@@ -69,12 +72,22 @@ def file_problems(path: Path, rules: dict) -> list[str]:
     return [f"{path.name}: {p}" for p in found]
 
 
+def profile_of(pack: Path) -> Path | None:
+    """The profile that a pack is made from, which writes it anew at every check. Other packs have none."""
+    folder = pack.resolve().parent
+    return folder if (folder / "promises").is_dir() else None
+
+
 class Pack:
     """`discovered/` holds suggestions that wait for a person. Nothing runs them, so the lock does not cover them."""
 
     def __init__(self, path: Path | str) -> None:
         self.dir = Path(path).resolve()
         self.app = read_yaml(self.dir / "app.yaml")
+        if self.app.get("format", FORMAT) != FORMAT:
+            raise PackError(f"app.yaml: format {self.app['format']} is not supported, only {FORMAT}")
+        if self.app.get("kind", "api-backend") not in KINDS:
+            raise PackError(f"app.yaml: kind {self.app['kind']} is not supported, only {', '.join(sorted(KINDS))}")
         self.rules = read_yaml(self.dir / "rules.yaml")
         self.scenarios = self.load("scenarios", hidden=False)
         self.hidden = self.load("hidden", hidden=True)
@@ -87,14 +100,15 @@ class Pack:
         return found
 
     def guesses(self, source: Path) -> list[str]:
-        """Rules whose quote is not in the file they name."""
+        """Rules whose quote is not in the file they name, or not among the words that a person said."""
         texts: dict[str, str] = {}
         found = []
         for rule_id, rule in self.rules.items():
             name = rule.get("source", "")
-            path = (source / name).resolve()
+            root = self.dir if name == PERSON else source
+            path = (root / (PROMISES if name == PERSON else name)).resolve()
             if name not in texts:
-                inside = path.is_relative_to(source.resolve()) and path.is_file()
+                inside = path.is_relative_to(root.resolve()) and path.is_file()
                 texts[name] = squash(path.read_text()) if inside else ""
             if not rule.get("quote") or squash(rule["quote"]) not in texts[name]:
                 found.append(rule_id)
