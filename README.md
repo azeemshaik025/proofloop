@@ -10,18 +10,22 @@ For example:
 |---|---|---|
 | Every seat is sold once. | Two people tap Buy at the same moment. Both get it. | One gets the seat. The other sees it's sold. |
 
-A real one: we planted a timing bug like this in our sample app, where one person who liked an article several times at the same moment sometimes got more than one yes. It passed 7 of 29 tries by pure luck. Teruji fixed it in 6 minutes for $0.23, and all 118 tests passed after the fix, on 22 December 2026. The fix waits on a branch called `stabilized` until you merge it. Your `main` is never changed, and nothing is pushed.
+Promises come from your docs. An AI drafts them, and you approve them.
 
 ## It doesn't stop at the fix
 
-1. Test: every promise is tested.
-2. Fix: what's broken gets fixed.
-3. Revalidate: the failed test runs again and again, then all the others, hidden ones too. [How a fix is proven](docs/proof.md)
-4. Discover: it looks for what else could break around the fix, and saves any new tests it finds.
+| Step | What happens |
+|---|---|
+| 1. Test | Every promise your app makes gets tested. |
+| 2. Fix | What's broken is fixed on a separate branch. |
+| 3. Revalidate | Every test runs again, the hidden ones too. |
+| 4. Discover | It looks for what else could break nearby. |
 
-You choose which new tests join, and the next run uses them.
+[How a fix is proven](docs/proof.md)
 
-The fixes and the new tests are written by an AI model from Anthropic, with your own API key. Finding bugs uses no AI and sends nothing.
+Your `main` is never changed, nothing is pushed, and new tests join only if you choose them.
+
+The fixes and the new tests are written by an AI model from Anthropic, with your own API key. Plain code, not the AI, decides whether a fix passes. Finding bugs uses no AI and sends nothing.
 
 ## Try it
 
@@ -34,7 +38,7 @@ You need [uv](https://docs.astral.sh/uv/), git and a running Docker. This one co
 uvx --from git+https://github.com/terujihq/teruji teruji try
 ```
 
-You get a report of the broken promises and the tests that failed. In ours, 5 of 115 tests failed and showed 2 broken promises, both from that one bug.
+You get a report of the broken promises and the tests that failed.
 
 To see the whole loop, with the fix and the search for new tests, save an Anthropic API key in `~/.config/teruji/anthropic-key` and add `--fix`. It stops at $2.
 
@@ -58,33 +62,25 @@ uv run teruji approve packs/my-api --source ~/code/my-api
 uv run teruji run --pack packs/my-api --repo ~/code/my-api
 ```
 
-This makes a pack: a folder of plain YAML files. You can change them, and then approve them again. Each promise quotes your docs, like this one from [our sample app](packs/blog/rules.yaml):
-
-```yaml
-draft-private:
-  source: docs/api.md
-  quote: Only its author and editors can see a draft.
-    For anyone else, every request about it returns 404.
-```
-
-[One of its tests](packs/blog/scenarios/draft-private--another-user.yml) lets another user open the draft, and expects a 404.
+`teruji pack` writes the promises and tests as plain YAML files. You can change them, and then approve them again.
 
 ## Questions
 
 | Question | Answer |
 |---|---|
-| What does it cost? | Once you have a pack, finding bugs is free. Drafting one stops at $10, and a run that fixes bugs stops at $50. Change that with `--max-usd`. |
-| Can it touch my real data? | No. It runs a copy of your app with a new database and no internet. Only building its image can download packages. |
-| Where does my code go? | Finding bugs sends nothing. Drafting promises and fixing bugs use an AI from Anthropic, so what it reads goes there. We never receive any of it. |
-| Which languages work? | It talks to your app over HTTP, so the language shouldn't matter. We've only tried Python. |
-| Does it use my own tests? | No, it writes and runs its own. |
-| What if a promise is wrong? | Teruji can tell you so. Then the code stays as it is, and you decide. |
-| How good is it? | We planted 40 bugs. It fixed 30 and missed 10, with no wrong fixes and no false alarms. But it was our own small app, and the same AI wrote the bugs, so expect less on yours. [All results](exam/score.md) |
+| What does it cost? | Finding bugs is free. Drafting promises stops at $10, and fixing at $50. Change it with `--max-usd`. |
+| Can it touch my real data? | No. It runs a copy of your app, with a new database and no internet once it's built. |
+| Where does my code go? | Finding bugs sends nothing. Drafting promises and fixing bugs send code to Anthropic, never to us. |
+| Which languages work? | It talks to your app over HTTP, so any language should work. We've only tried Python. |
+| Does it use my own tests? | No. It writes its own tests from your docs, and runs them on a copy of your app. |
+| Can't the AI just change the tests? | No. The tests live outside your app, and the AI never sees the hidden ones. [How a fix is proven](docs/proof.md) |
+| What if a promise is wrong? | Teruji can tell you so. Then the code stays as it is, and you decide what to do. |
+| How good is it? | We measured it only on our own small app, with bugs we planted. Expect less on yours. [All results](exam/score.md) |
 
 ## What's next
 
 - Promises written by your own coding agent
-- Custom API provider for inference
+- A custom API provider for inference
 - A score for your project after every run
 
 ## Help
