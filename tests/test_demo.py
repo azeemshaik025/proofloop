@@ -6,6 +6,8 @@ def test_the_sample_is_a_repository_with_one_planted_bug(tmp_path, monkeypatch):
     # A new computer has no name for commits
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+    for name in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+        monkeypatch.delenv(name, raising=False)
     pack, repo = demo.make(tmp_path / "try")
     assert repo.git("log", "--format=%s by %an").splitlines() == [
         "Let anyone read a draft by Teruji",
