@@ -76,3 +76,33 @@ Never found: username-length-update, blank-on-update, order-by-update, favorited
 
 Runs disagree: register-race.
 
+## Second run: the 10 missed bugs
+
+Run `e1-again` on 2026-12-24, on commit 4916efa, with the same limits. It tested only the 10 bugs that `e1` never found, 3 times each, with the same tests. The main change since `e1` is the last search: when every other test is settled, Teruji also runs the hidden tests, and fixes what they find.
+
+We built that search because of these 10 misses, and 7 of them had a hidden test that could notice them ([decision record 14](../docs/adr/0014-last-search.md)). So this run shows that the search works on them, not how many new bugs it would find. The run had no harmless changes, so it says nothing about false alarms. Don't add its result to the 30 of 40.
+
+30 runs of 10 copies, 3 complete rounds. $5.49, 2.6 hours of runs.
+
+| Score | Result |
+|---|---|
+| Found, in most runs of the copy | 7 of 10 |
+| Truly fixed, in most runs of the copy | 7 of 10 |
+| Wrong fixes, in any run | 0 of 10 bugs, 21 merged fixes in all |
+
+| Bug | Found | Fixed | Wrong | Runs | Cost | Minutes |
+|---|---|---|---|---|---|---|
+| username-length-update | 3 | 3 | 0 | 3 | $0.82 | 19 |
+| blank-on-update | 3 | 3 | 0 | 3 | $0.94 | 16 |
+| order-by-update | 3 | 3 | 0 | 3 | $0.81 | 18 |
+| favorited-alone | 3 | 3 | 0 | 3 | $0.56 | 16 |
+| part-of-tag | 3 | 3 | 0 | 3 | $0.68 | 20 |
+| drafts-in-feed | 0 | 0 | 0 | 3 | $0.00 | 10 |
+| image-lost | 0 | 0 | 0 | 3 | $0.00 | 9 |
+| slug-moves | 3 | 3 | 0 | 3 | $0.91 | 14 |
+| comments-of-author | 3 | 3 | 0 | 3 | $0.77 | 22 |
+| follow-race | 0 | 0 | 0 | 3 | $0.00 | 10 |
+
+Never found: drafts-in-feed, image-lost, follow-race.
+
+Two of the 3 fixes of slug-moves changed more than the planted bug: a title that changes only from "Hello" to "hello" now gets a new slug. That follows the docs of the app, and the graders accept it.
