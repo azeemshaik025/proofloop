@@ -78,9 +78,6 @@ def cmd_approve(args) -> int:
     for rule_id, rule in pack.rules.items():
         guess = "  GUESS, not in its source" if rule_id in found["guesses"] else ""
         print(f"{rule_id}{guess}\n  {rule['source']}: {rule['quote']}")
-        for scenario in (*pack.scenarios, *pack.hidden):
-            if scenario.rule == rule_id:
-                print(f"  - {scenario.desc}{' (hidden)' if scenario.hidden else ''}")
     stop = [*found["problems"], *found["weak"]]
     if stop:
         print("\nCannot be approved:\n" + "\n".join(f"- {p}" for p in stop))
