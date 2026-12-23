@@ -24,6 +24,19 @@ def test_commit_records_edits_deletes_and_links(repo, tmp_path):
     assert repo.sha("main") == old
 
 
+def test_a_copy_has_every_file_as_it_is(repo, tmp_path):
+    src = tmp_path / "src"
+    (src / "docs").mkdir()
+    (src / "docs/api.md").write_text("Be right.\n")
+    (src / "version.txt").write_text("$Format:%H$\n")
+    (src / ".gitattributes").write_text("docs export-ignore\n*.md export-ignore\nversion.txt export-subst\n")
+    copy = repo.export(repo.commit(None, src, "Hide the docs"), tmp_path / "copy")
+    assert (copy / "docs/api.md").read_text() == "Be right.\n" and (copy / "README.md").is_file()
+    assert (copy / "version.txt").read_text() == "$Format:%H$\n"
+    less = repo.export(repo.sha("main"), tmp_path / "less", skip=lambda name: name == "README.md")
+    assert (less / "app/main.py").is_file() and not (less / "README.md").exists()
+
+
 def test_paths_with_spaces_and_accents_survive(repo, tmp_path):
     old = repo.sha("main")
     tree = repo.export(old, tmp_path / "copy")
