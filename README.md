@@ -25,7 +25,7 @@ Promises come from your docs. An AI drafts them, and you approve them.
 
 Your `main` is never changed, nothing is pushed, and new tests join only if you choose them.
 
-The fixes and the new tests are written by an AI model from Anthropic, with your own API key. Plain code, not the AI, decides whether a fix passes. Finding bugs uses no AI and sends nothing.
+The fixes and the new tests are written by an AI model from Anthropic, with your own API key. Plain code, not the AI, decides whether a fix passes. Drafting promises and fixing bugs send your code to Anthropic. Finding bugs uses no AI and sends nothing.
 
 ## Try it
 
@@ -69,17 +69,13 @@ uv run teruji run --pack packs/my-api --repo ~/code/my-api
 | Question | Answer |
 |---|---|
 | What does it cost? | Finding bugs is free. Drafting promises stops at $10, and fixing at $50. Change it with `--max-usd`. |
-| Can it touch my real data? | No. It runs a copy of your app, with a new database and no internet once it's built. |
-| Where does my code go? | Finding bugs sends nothing. Drafting promises and fixing bugs send code to Anthropic, never to us. |
 | Which languages work? | It talks to your app over HTTP, so any language should work. We've only tried Python. |
-| Does it use my own tests? | No. It writes its own tests from your docs, and runs them on a copy of your app. |
 | Can't the AI just change the tests? | No. The tests live outside your app, and the AI writing a fix never sees the hidden ones. [How a fix is proven](docs/proof.md) |
 | What if a promise is wrong? | Teruji can tell you so. Then the code stays as it is, and you decide what to do. |
 | How good is it? | We measured it only on our own small app, with bugs we planted. Expect less on yours. [All results](exam/score.md) |
 
 ## What's next
 
-- Promises written by your own coding agent
 - A custom API provider for inference
 - A score for your project after every run
 
