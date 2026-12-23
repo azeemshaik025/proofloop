@@ -1,10 +1,13 @@
 # Teruji
 
+> [!WARNING]
+> Works with API backends for now. More is on the way.
+
 Makes your code keep its promises.
 
 You decide what your software promises. Teruji tests every promise, and fixes what it finds broken. An AI writes each fix, but Teruji keeps it only if it passes every test, including tests that AI never saw.
 
-Works with API backends for now. More is on the way. Teruji has only been tested on our own sample app, where it found and fixed 30 of 40 bugs we planted, with no wrong fixes and no false alarms on 30 copies without a bug ([score](exam/score.md)). It finds only what a promise covers, and the same AI model wrote those bugs, the tests and the fixes, so expect less on other projects.
+Teruji has only been tested on our own sample app, where it found and fixed 30 of 40 bugs we planted, with no wrong fixes and no false alarms on 30 copies without a bug ([score](exam/score.md)). It finds only what a promise covers, and the same AI model wrote those bugs, the tests and the fixes, so expect less on other projects.
 
 ## How it works
 
