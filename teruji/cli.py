@@ -18,7 +18,7 @@ from teruji.kit import CACHE, AppWontStart, Kit, SetupError
 from teruji.loop import Loop, Settings
 from teruji.pack import Pack, PackError
 from teruji.profile import draft
-from teruji.repo import Repo
+from teruji.repo import Repo, RepoError
 from teruji.report import report
 from teruji.store import Store
 from teruji.suggest import Suggester
@@ -304,7 +304,7 @@ def main() -> int:
         if args.call not in (cmd_report, cmd_try):
             ready(say)
         return args.call(args)
-    except (PackError, SetupError, AppWontStart) as exc:
+    except (PackError, RepoError, SetupError, AppWontStart) as exc:
         print(f"teruji: {exc}", file=sys.stderr)
         return 2
 
