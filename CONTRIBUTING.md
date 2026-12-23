@@ -6,31 +6,33 @@ Open a pull request directly for a bug fix, a doc fix or a test. For a new featu
 
 ## Check your change
 
-Follow [Set up](README.md#set-up), then run:
+Get Teruji as in [Use it on your own app](README.md#use-it-on-your-own-app), then run:
 
 ```sh
 uv run ruff format .
 uv run ruff check .
 uv run pytest -m "not docker"   # no Docker, no API key, no cost
-uv run pytest                   # needs Docker and runn, still no cost
+uv run pytest                   # needs Docker, still no cost
 ```
 
-CI runs all but the last. Run that one yourself if you touched `teruji/kit/`, `teruji/agents.py`, `teruji/agent/` or `packs/`. No test calls a model.
+CI runs all but the last. The last also needs runn, which every `teruji` command but `report` fetches. Run that one yourself if you touched `teruji/kit/`, `teruji/agents.py`, `teruji/agent/` or `packs/`. No test calls a model.
 
 Why it is built this way is in the [decision records](docs/adr/). A change to one of those decisions needs a new record.
 
 ## Rules that keep the results honest
 
-- Code decides. An agent may propose a fix or a scenario, or block a fix. It never decides that something passed.
-- A fixer never sees the pack, the hidden scenarios or the git history of the app.
-- The loop does not know about HTTP, Docker or databases. That belongs in the kit.
+A pack is the folder with your promises and their tests. In its files, a promise is a `rule` and a test is a `scenario`.
+
+- Code decides. An AI may propose a fix or a test, or block a fix. It never decides that something passed.
+- The AI that fixes a bug never sees the pack's files, the hidden tests or the app's git history.
+- The loop (`teruji/loop.py`) does not know about HTTP, Docker or databases. That belongs in the kit (`teruji/kit/`).
 - A broken setup stops the run. It is never reported as a bug in the app.
 - Expected results come from the docs of the app under test, never from its code.
-- Do not change the framework or a pack to pass an exam bug you have read. Write new bugs instead.
+- Do not change Teruji or a pack to pass an exam bug you have read. Write new bugs instead.
 
 ## Change a pack
 
-`teruji approve packs/blog --source targets/blog` locks the pack, and a run refuses a pack that changed after its lock, so commit `pack.lock` with your change. Each rule needs an exact quote from the docs, at least 1 scenario and at least 2 hidden ones.
+`teruji approve packs/blog --source targets/blog` locks the pack, and a run refuses a pack that changed after its lock, so commit `pack.lock` with your change. Each promise quotes the docs word for word, and needs at least 1 test and 2 hidden ones.
 
 ## Open a pull request
 

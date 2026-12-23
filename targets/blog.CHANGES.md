@@ -1,6 +1,6 @@
 # Changes to the blog app
 
-Based on https://github.com/c4ffein/realworld-django-ninja at commit `33b88f12b9d1b67bf26c330d5d293478fc97d797` (MIT, see `blog.LICENSE`). This file and the licence sit outside `targets/blog/` so that an agent fixing the app does not see where it came from.
+Based on https://github.com/c4ffein/realworld-django-ninja at commit `33b88f12b9d1b67bf26c330d5d293478fc97d797` (MIT, see `blog.LICENSE`). This file and the licence sit outside `targets/blog/` so that the AI fixing the app does not see where it came from.
 
 ## Removed
 

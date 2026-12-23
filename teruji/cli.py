@@ -143,7 +143,7 @@ def cmd_approve(args) -> int:
     for scenario in (*pack.scenarios, *pack.hidden):
         if scenario.id in broken:
             print(f"The app breaks this now: {scenario.id} ({scenario.desc})")
-    print(f"{len(pack.rules)} rules, {len(pack.scenarios)} tests, {len(pack.hidden)} hidden tests\n")
+    print(f"{len(pack.rules)} promises, {len(pack.scenarios)} tests, {len(pack.hidden)} hidden tests\n")
     for rule_id, rule in pack.rules.items():
         guess = "  GUESS, not in its source" if rule_id in found["guesses"] else ""
         print(f"{rule_id}{guess}\n  {rule['source']}: {rule['quote']}")
@@ -210,25 +210,40 @@ def cmd_exam(args) -> int:
     return 0
 
 
+SETTINGS_HELP = {
+    "workers": "tests that run at the same time",
+    "passes": "times each test must pass while looking for bugs",
+    "hidden_passes": "times each hidden test must pass in the last search. 0 skips it",
+    "max_usd": "most dollars the run spends on AI",
+    "max_hours": "hours before the run stops",
+    "fixers": "AIs that each try to fix a bug",
+    "turns": "most turns in one AI conversation",
+    "fixer_usd": "most dollars for one AI conversation",
+    "resubmissions": "times a rejected fix may be tried again",
+}
+
+
 def add_settings(command) -> None:
     for f in fields(Settings):
-        command.add_argument(f"--{f.name.replace('_', '-')}", type=f.type, default=f.default)
+        command.add_argument(
+            f"--{f.name.replace('_', '-')}", type=f.type, default=f.default, help=SETTINGS_HELP[f.name]
+        )
     for role, model in MODELS.items():
         command.add_argument(f"--{role}", metavar="MODEL", default=model, help=f"model for the {role}")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        prog="teruji", description="Finds bugs, fixes them, and proves each fix before keeping it"
+        prog="teruji", description="Tests your promises, and keeps a fix only if every test passes, hidden tests too"
     )
-    parser.add_argument("--state", type=Path, default=Path("state"), help="where runs are kept")
+    parser.add_argument("--state", type=Path, default=Path("state"), help="folder where runs are kept")
     commands = parser.add_subparsers(required=True)
 
-    run = commands.add_parser("run", help="run the loop")
-    run.add_argument("--pack", type=Path)
-    run.add_argument("--repo", type=Path, help="git repository under test")
+    run = commands.add_parser("run", help="test your promises and fix what is broken")
+    run.add_argument("--pack", type=Path, help="folder with your promises and their tests")
+    run.add_argument("--repo", type=Path, help="git repository of the app")
     run.add_argument("--ref", default="HEAD", help="commit to start from")
-    run.add_argument("--resume", metavar="RUN", help="continue a run, with any limit given here")
+    run.add_argument("--resume", metavar="RUN", help="continue a stopped run. Limits given here replace its old ones")
     add_settings(run)
     run.set_defaults(**{f.name: None for f in fields(Settings)})  # so that a resumed run knows which ones were given
     run.add_argument("--no-fix", action="store_true", help="only find bugs")
@@ -240,34 +255,34 @@ def main() -> int:
     first.set_defaults(call=cmd_try, **{f.name: None for f in fields(Settings)}, **MODELS)
     first.add_argument("--max-usd", type=float, default=2, help="most dollars to spend with --fix, 2 if not given")
 
-    show = commands.add_parser("report", help="print the report for a run")
-    show.add_argument("run")
+    show = commands.add_parser("report", help="print the report of a run")
+    show.add_argument("run", help="the id that the run printed when it started")
     show.set_defaults(call=cmd_report)
 
-    make = commands.add_parser("pack", help="draft a pack with AI and check it")
-    make.add_argument("out", type=Path, help="new folder for the pack")
-    make.add_argument("--repo", type=Path, required=True)
-    make.add_argument("--ref", default="HEAD")
-    make.add_argument("--max-usd", type=float, default=10)
-    make.add_argument("--profiler", metavar="MODEL", default=MODELS["profiler"])
+    make = commands.add_parser("pack", help="write promises and tests from your docs with AI, and try them")
+    make.add_argument("out", type=Path, help="new folder for your promises and their tests")
+    make.add_argument("--repo", type=Path, required=True, help="git repository of the app")
+    make.add_argument("--ref", default="HEAD", help="commit to read")
+    make.add_argument("--max-usd", type=float, default=10, help="most dollars to spend on AI")
+    make.add_argument("--profiler", metavar="MODEL", default=MODELS["profiler"], help="model that writes them")
     make.set_defaults(call=cmd_pack)
 
-    approve = commands.add_parser("approve", help="check a pack, show it, and lock it")
-    approve.add_argument("pack", type=Path)
+    approve = commands.add_parser("approve", help="try your promises and tests, show them, and lock them")
+    approve.add_argument("pack", type=Path, help="folder with your promises and their tests")
     approve.add_argument("--source", type=Path, required=True, help="folder with the app's code")
     approve.add_argument("--yes", action="store_true", help="approve without asking")
     approve.set_defaults(call=cmd_approve)
 
-    find = commands.add_parser("discover", help="propose tests with Schemathesis")
-    find.add_argument("pack", type=Path)
+    find = commands.add_parser("discover", help="propose more tests from random requests, made by Schemathesis")
+    find.add_argument("pack", type=Path, help="folder with your promises and their tests")
     find.add_argument("--source", type=Path, required=True, help="folder with the app's code")
-    find.add_argument("--seed", type=int, default=1)
+    find.add_argument("--seed", type=int, default=1, help="seed for the random requests")
     find.add_argument("--examples", type=int, default=25, help="random requests per operation")
     find.set_defaults(call=cmd_discover)
 
-    test = commands.add_parser("exam", help="score the framework on planted bugs")
+    test = commands.add_parser("exam", help="score Teruji on copies of an app with planted bugs")
     test.add_argument("copies", type=Path, help="Python file with the planted bugs and their graders")
-    test.add_argument("--pack", type=Path, required=True)
+    test.add_argument("--pack", type=Path, required=True, help="folder with your promises and their tests")
     test.add_argument("--source", type=Path, required=True, help="folder with the correct app")
     test.add_argument("--name", required=True, help="folder for the results. The same name continues")
     test.add_argument("--verify", action="store_true", help="only check the graders")

@@ -4,4 +4,4 @@
 
 ## How I checked it
 
-<!-- The commands you ran and what they printed. If you touched the kit, agents or a pack, include `uv run pytest` with Docker. -->
+<!-- The commands you ran and what they printed. If you touched `teruji/kit/`, `teruji/agents.py`, `teruji/agent/` or `packs/`, include `uv run pytest` with Docker. -->

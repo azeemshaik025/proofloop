@@ -1,11 +1,13 @@
 # Exam score
 
-Run `e1` on 2026-12-22, on the commit "Fix the exam settings before the first exam run". The rules are in [decision record 12](../docs/adr/0012-exam.md). Each run had 1 clean pass per test, 1 fixer, 2 retries, and at most $1.50 and 45 minutes.
+Run `e1` on 2026-12-22, on commit bc803a7. The rules and pass marks are in [decision record 12](../docs/adr/0012-exam.md).
+
+There were 70 copies of the sample app: 40 with one planted bug each, and 30 with a harmless change to catch false alarms. Each copy ran 3 times. In a run, every test had to pass once, one AI fixed each bug with up to 2 retries, and the run stopped at $1.50 or 45 minutes. A bug counts as found or fixed when that happened in at least 2 of its 3 runs.
 
 Weaknesses:
 
 - Claude wrote the bugs and the fixes. Record 12 asks for bugs from another vendor's model, and no such key was available.
-- One author wrote the pack, the bugs and the graders.
+- One author wrote the pack, the bugs and the graders, the tests that decide whether a fix is right. Teruji never sees them.
 - All bugs are small edits in one app of about 1,200 lines.
 
 210 runs of 70 copies, 3 complete rounds. $20.69, 14.2 hours of runs.

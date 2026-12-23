@@ -6,14 +6,15 @@ The latest commit on `main` is the only supported version.
 
 ## What counts
 
-The framework runs code that agents write, so these are the promises to break:
+Teruji runs code that an AI writes, so these are the promises to break:
 
-- An agent's container reaches only the model API, and never sees the API key.
-- An agent changes only the folders that the pack allows.
-- The app under test has no internet access.
+- The AI's container reaches only Anthropic's API, and never sees the API key.
+- A fix changes only the folders listed under `source` in the pack's `app.yaml`.
+- The app under test has no internet access while it runs.
 - A run never touches `main` in the repository under test, and never pushes.
 
 ## Known limits
 
-- Agents and apps run in containers on your Docker machine. That is weaker than a separate virtual machine, so do not point the framework at code you would not run yourself.
+- Agents and apps run in containers on your Docker machine. That is weaker than a separate virtual machine, so do not point Teruji at code you would not run yourself.
+- Your app's image is built from its Dockerfile with internet access, like any `docker build`.
 - Evidence in `state/` holds full requests and responses, including the test users' tokens. Look through it before you share it.
