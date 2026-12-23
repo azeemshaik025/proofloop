@@ -17,6 +17,8 @@ Teruji tests what your app promises, fixes what's broken, revalidates the fix an
 
 You choose which new tests join, and the next run uses them.
 
+The fixes and the new tests are written by an AI model from Anthropic, with your own API key. Finding bugs uses no AI and sends nothing.
+
 In the run above, on 22 December 2026, 121 tests passed after the fix. It took 5 minutes and cost $0.32. The fix waits on a branch called `stabilized` until you merge it. Your `main` is never changed, and nothing is pushed.
 
 ## Set up
