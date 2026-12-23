@@ -1,4 +1,7 @@
 import os
+import subprocess
+
+from teruji.repo import Repo
 
 
 def test_commit_records_edits_deletes_and_links(repo, tmp_path):
@@ -26,6 +29,21 @@ def test_paths_with_spaces_and_accents_survive(repo, tmp_path):
     tree = repo.export(old, tmp_path / "copy")
     (tree / "app/a bé.py").write_text("1\n")
     assert repo.changes(old, repo.commit(old, tree, "Add a file")) == [("100644", "app/a bé.py")]
+
+
+def test_knows_what_was_never_committed(repo, tmp_path):
+    assert not repo.uncommitted(), "a bare repository has no files of its own"
+    subprocess.run(["git", "clone", "-q", repo.path, tmp_path / "clone"], check=True)
+    clone = Repo(tmp_path / "clone")
+    (clone.path / "state").mkdir()
+    (clone.path / "state/teruji.db").write_text("x")
+    assert clone.uncommitted()
+    assert not clone.uncommitted(clone.path / "state", tmp_path / "elsewhere")
+    (clone.path / "app/new.py").write_text("1")
+    assert clone.uncommitted(clone.path / "state")
+    (clone.path / "app/new.py").unlink()
+    (clone.path / "app/main.py").write_text("BUGS = [1]\n")
+    assert clone.uncommitted(clone.path / "state")
 
 
 def test_knows_which_commits_hold_a_branch(repo, tmp_path):

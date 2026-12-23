@@ -38,6 +38,13 @@ class Repo:
     def has(self, branch: str) -> bool:
         return bool(self.git("for-each-ref", f"refs/heads/{branch}"))
 
+    def uncommitted(self, *but: Path) -> bool:
+        """Whether the checkout has changes that no commit has, outside the folders in `but`."""
+        if self.git("rev-parse", "--is-bare-repository").strip() == "true":
+            return False
+        left_out = [f":(exclude,literal){p.resolve()}" for p in but if p.resolve().is_relative_to(self.path)]
+        return bool(self.git("--no-optional-locks", "status", "--porcelain", "--", ".", *left_out))
+
     def contains(self, sha: str, ref: str) -> bool:
         """Whether `ref` is `sha` or one of its ancestors."""
         return self.git("merge-base", sha, ref).strip() == self.sha(ref)

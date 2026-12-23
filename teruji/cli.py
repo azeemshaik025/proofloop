@@ -49,6 +49,8 @@ def cmd_run(args) -> int:
                 "the branch `stabilized` has fixes from an earlier run that are not in this commit. To keep them, "
                 "merge it. If you already squashed them in, or do not want them, delete it: git branch -D stabilized"
             )
+        if repo.uncommitted(args.state, pack.dir):
+            say("Some changes are not committed, so they are not tested.")
         store.start_run(run_id, str(pack.dir), str(repo.path), base, asdict(Settings(**settings)))
     store.reopen(run_id, settings)
     print(f"run {run_id}", flush=True)
