@@ -9,7 +9,7 @@ from pathlib import Path
 from threading import Event, Thread
 
 from teruji import demo
-from teruji.agents import KEY_FILE, MODELS, Agents
+from teruji.agents import MODELS, Agents, check_key
 from teruji.check import check
 from teruji.discover import discover
 from teruji.exam import Exam, load, score
@@ -26,6 +26,8 @@ from teruji.tools import ready
 
 
 def cmd_run(args) -> int:
+    if not args.no_fix:
+        check_key(" To only find bugs, add --no-fix: that needs no key.")
     args.state.mkdir(parents=True, exist_ok=True)
     store = Store(args.state / "teruji.db")
     settings = {f.name: getattr(args, f.name) for f in fields(Settings) if getattr(args, f.name) is not None}
@@ -92,8 +94,8 @@ def watching(path: Path, run_id: str, total: int, every: float = 1):
 
 
 def cmd_try(args) -> int:
-    if args.fix and not KEY_FILE.is_file():
-        raise SetupError(f"--fix needs an Anthropic API key. Save one in {KEY_FILE} and run this again.")
+    if args.fix:
+        check_key(" To only find the bug, leave out --fix: that needs no key.")
     ready(say)
     folder = CACHE / "try" / time.strftime("%m%d-%H%M%S")
     pack, repo = demo.make(folder)
