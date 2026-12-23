@@ -54,8 +54,12 @@ class FakeKit:
             raise BadBuild("start failed: syntax error")
         return {} if text.strip() == "[]" else json.loads(text)
 
+    def drop(self, build):
+        pass
+
     def copy_evidence(self, evidence, dest):
         dest.mkdir(parents=True)
+        (dest / "failures.json").write_text("it was wrong")
 
     def describe(self, evidence):
         return "it was wrong"
@@ -111,13 +115,14 @@ class FakeAgents:
 def make_fixing_loop(repo, tmp_path, bugs, turns, verdicts=(), hidden="xy", **settings):
     agents = FakeAgents(turns, verdicts)
     fix = Fixer(agents, {"rule": {"source": "docs", "quote": "Be right."}}, ["app"])
-    loop = make_loop(repo, tmp_path, app(repo, tmp_path, bugs), fix=fix, **settings)
-    loop.hidden = {n: FakeScenario(n) for n in hidden}
-    return loop, agents
+    return make_loop(repo, tmp_path, app(repo, tmp_path, bugs), fix=fix, hidden=hidden, **settings), agents
 
 
-def make_loop(repo, tmp_path, head, kit=None, names="abc", fix=None, run_id="r1", store=None, **settings):
+def make_loop(
+    repo, tmp_path, head, kit=None, names="abc", fix=None, run_id="r1", store=None, hidden="", **settings
+):  # fmt: skip
     store = store or Store(tmp_path / "teruji.db")
     if not store.row("select id from runs where id = ?", run_id):
         store.start_run(run_id, "pack", str(repo.path), head, {**vars(Settings()), **settings})
-    return Loop(store, run_id, kit or FakeKit(), repo, [FakeScenario(n) for n in names], tmp_path / "work", fix)
+    shown, unseen = [FakeScenario(n) for n in names], [FakeScenario(n, desc=f"Secret {n}") for n in hidden]
+    return Loop(store, run_id, kit or FakeKit(), repo, shown, tmp_path / "work", fix, unseen)

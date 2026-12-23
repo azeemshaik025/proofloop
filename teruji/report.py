@@ -13,13 +13,14 @@ def first_line(failures: str) -> str:
 def report(store: Store, run_id: str) -> str:
     run = store.row("select * from runs where id = ?", run_id)
     bugs = store.rows(
-        "select b.*, r.failures, r.evidence from bugs b join results r on r.id = b.result_id "
+        "select b.*, r.failures, r.evidence, r.purpose from bugs b join results r on r.id = b.result_id "
         "where b.run_id = ? order by b.state = 'parked' desc, b.id",
         run_id,
     )
     count = store.row(
         "select count(*) as runs, count(distinct scenario) as scenarios from results where run_id = ?", run_id
     )
+    searched = sum(b["purpose"] == "search" for b in bugs)
     minutes = ((run["finished"] or run["started"]) - run["started"]) / 60
     by_state = {s: [b for b in bugs if b["state"] == s] for s in ("merged", "parked", "open")}
     out = [
@@ -29,7 +30,8 @@ def report(store: Store, run_id: str) -> str:
         f"in {minutes:.0f} minutes, ${store.spent(run_id):.2f}.",
         "",
         f"Found {len(bugs)} bug{'s' if len(bugs) != 1 else ''}: {len(by_state['merged'])} fixed, "
-        f"{len(by_state['parked'])} parked, {len(by_state['open'])} unfinished.",
+        f"{len(by_state['parked'])} parked, {len(by_state['open'])} unfinished."
+        + (f" {searched} came from the last search." if searched else ""),
     ]
     if run["head"] != run["base"]:
         out += ["", f"Fixes are on `stabilized` at {run['head'][:12]}, starting from {run['base'][:12]}."]
@@ -44,6 +46,8 @@ def report(store: Store, run_id: str) -> str:
             f"- Failure: {first_line(bug['failures'])}",
             f"- Evidence: {bug['evidence']}",
         ]
+        if bug["purpose"] == "search":
+            out.append("- Found by the last search, with a hidden scenario")
         if bug["reason"]:
             out.append(f"- Reason: {bug['reason']}")
         spent = store.row("select coalesce(sum(usd), 0) as usd from costs where bug_id = ?", bug["id"])["usd"]

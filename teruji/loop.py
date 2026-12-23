@@ -18,6 +18,7 @@ ESTIMATE_RUNS = 20
 class Settings:
     workers: int = 5
     passes: int = 5
+    hidden_passes: int = 1  # of each hidden scenario in the last search, 0 for no search
     max_usd: float = 50
     max_hours: float = 8
     fixers: int = 1
@@ -60,6 +61,10 @@ class Loop:
     def head(self) -> str:
         return self.info["head"]
 
+    @property
+    def everything(self) -> dict:
+        return self.scenarios | self.hidden
+
     def run(self) -> str:
         while not self.info["finished"]:
             self.step()
@@ -73,19 +78,23 @@ class Loop:
             elif bug := self.store.row("select * from bugs where run_id = ? and state = 'open'", self.run_id):
                 self.work_on(bug)
             elif failure := self.unexplained_failure():
-                rule = self.scenarios[failure["scenario"]].rule
-                self.store.add(
-                    "bugs", run_id=self.run_id, head=self.head, scenario=failure["scenario"], rule=rule,
-                    result_id=failure["id"],
-                )  # fmt: skip
+                self.open_bug(failure)
             elif picks := self.picks():
                 self.measure(self.head, picks, "clean", stop_on_failure=True)
+            elif unsearched := self.unsearched():
+                self.measure(self.head, unsearched, "search", stop_on_failure=True)
             elif self.suggest and (bug := self.unstudied()):
                 self.suggest(self, bug)
             else:
                 self.finish("settled")
         except StopRun as exc:
             self.finish(f"stopped: {exc}")
+
+    def open_bug(self, failure) -> None:
+        self.store.add(
+            "bugs", run_id=self.run_id, head=self.head, scenario=failure["scenario"],
+            rule=self.everything[failure["scenario"]].rule, result_id=failure["id"],
+        )  # fmt: skip
 
     def finish(self, outcome: str) -> None:
         self.store.update("runs", self.run_id, finished=time.time(), outcome=outcome)
@@ -104,8 +113,8 @@ class Loop:
     def unexplained_failure(self):
         """A failure on the current commit that has no bug yet. `others` ran while this commit was being proven."""
         rows = self.store.rows(
-            "select * from results where run_id = ? and head = ? and purpose in ('clean', 'others') and not passed "
-            "order by id",
+            "select * from results where run_id = ? and head = ? and purpose in ('clean', 'others', 'search') "
+            "and not passed order by id",
             self.run_id, self.head,
         )  # fmt: skip
         parked = self.parked()
@@ -143,6 +152,20 @@ class Loop:
                 order.append((count, -failed, latest if count == passes else float("inf"), name))
         return [name for *_, name in sorted(order)[: self.settings.workers * 4]]
 
+    def unsearched(self) -> list[str]:
+        """Hidden scenarios that the last search still has to run. A pass while this commit was being proven counts."""
+        rows = self.store.rows(
+            "select scenario, sum(passed) as passes from results where run_id = ? and head = ? group by scenario",
+            self.run_id, self.head,
+        )  # fmt: skip
+        passes, parked = {r["scenario"]: r["passes"] for r in rows}, self.parked()
+        order = [
+            (count, name)
+            for name in self.hidden.keys() - parked
+            for count in range(passes.get(name, 0), self.settings.hidden_passes)
+        ]
+        return [name for _, name in sorted(order)[: self.settings.workers * 4]]
+
     def build(self, head: str, known: bool = True):
         """The build of a commit. A known one has started before, so if it fails now the setup is broken."""
         if head not in self.builds:
@@ -171,7 +194,7 @@ class Loop:
         """Run scenarios side by side. Each result is saved as soon as it exists."""
         known = build is None
         build = build or self.build(head)
-        everything = self.scenarios | self.hidden
+        everything = self.everything
 
         def once(name: str):
             return name, self.trusted(lambda: self.kit.run(everything[name], build), known)

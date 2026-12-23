@@ -17,8 +17,7 @@ OLD_RUNS = 5
 FIXER = """You fix one bug in a backend application.
 
 The code is in /work. You can change only these folders: {folders}. Everything else is read-only.
-The evidence of the failure is in /evidence: failures.json says what was wrong, traffic.json has every request and \
-response in order, app.log is the app's output, tables.json is the database afterwards.
+{evidence}
 
 How to work:
 - Find the cause in the code. Fix the cause, not the one request in the evidence.
@@ -27,11 +26,25 @@ see. Look for other places in the code that break the same rule.
 - Make the smallest change that does this, in the style of the code around it. Do not refactor, and do not change \
 behaviour that the rule does not cover.
 - A model change needs a migration.
-- Call try_change to run the failing scenario on your change. It takes a few seconds.
+- Call try_change to {tries}. It takes a few seconds.
 
 Never special-case the values in the evidence. If the code cannot be fixed within the folders you may change, answer \
 `cannot_fix`. If the rule contradicts the app's documentation or itself, answer `rule_looks_wrong`. Both are good \
 answers when they are true."""
+
+SHOWN = {
+    "evidence": """The evidence of the failure is in /evidence: failures.json says what was wrong, traffic.json has \
+every request and response in order, app.log is the app's output, tables.json is the database afterwards.""",
+    "tries": "run the failing scenario on your change",
+}
+
+# For a bug that a hidden scenario found. What the fixer never sees, it cannot special-case.
+UNSEEN = {
+    "evidence": """You do not get the scenario that fails or its evidence, only the rule. Go through every place in \
+the code that the rule covers until you find the one that breaks it.""",
+    "tries": "check that the app starts with your change and that the known scenarios of the rule still pass. They do "
+    "not include the one that fails",
+}
 
 FIX_SCHEMA = {
     "type": "object",
@@ -95,6 +108,10 @@ def charge(loop: Loop, bug, role: str, answer) -> None:
     )  # fmt: skip
 
 
+def unseen(loop: Loop, bug) -> bool:
+    return bug["scenario"] in loop.hidden
+
+
 class Fixer:
     """Called by the loop with a labelled bug. Each call does one step and saves it."""
 
@@ -104,7 +121,9 @@ class Fixer:
     def __call__(self, loop: Loop, bug) -> None:
         attempts = loop.store.rows("select * from attempts where bug_id = ? order by id", bug["id"])
         in_state = {s: [a for a in attempts if a["state"] == s] for s in ("new", "proposed", "approved", "proven")}
-        if not attempts:
+        if not attempts and unseen(loop, bug) and (other := self.parked_with(loop, bug)):
+            loop.park(bug, f"not tried: {other['scenario']} breaks the same rule and is parked")
+        elif not attempts:
             with loop.store.together():
                 for n in range(loop.settings.fixers):
                     loop.store.add("attempts", bug_id=bug["id"], fixer=n + 1, round=1)
@@ -121,6 +140,13 @@ class Fixer:
         else:
             wrong = next((a["reason"] for a in attempts if a["state"] == "rule looks wrong"), None)
             loop.park(bug, f"the rule looks wrong: {wrong}" if wrong else "no fix survived")
+
+    def parked_with(self, loop: Loop, bug):
+        """A parked bug of the same rule. Its fixer knew at least as much as one that is told only the rule."""
+        return loop.store.row(
+            "select * from bugs where run_id = ? and rule = ? and state = 'parked' order by id",
+            loop.run_id, bug["rule"],
+        )  # fmt: skip
 
     # Propose
 
@@ -144,7 +170,10 @@ class Fixer:
         failure = loop.store.row("select * from results where id = ?", bug["result_id"])
         earlier = [a for a in attempts if a["fixer"] == attempt["fixer"] and a["round"] < attempt["round"]]
         loop.repo.export(earlier[-1]["head"] if earlier else bug["head"], folder / "src")
-        loop.kit.copy_evidence(failure["evidence"], evidence)
+        if unseen(loop, bug):
+            evidence.mkdir()
+        else:
+            loop.kit.copy_evidence(failure["evidence"], evidence)
         spent = 0.0
         if earlier:
             shutil.copytree(self.folder(loop, attempt, earlier[-1]["round"]) / "home", folder / "home")
@@ -168,11 +197,18 @@ class Fixer:
             return self.try_change(loop, bug, folder / "src", f"try-{attempt['id']}-{tries}")
 
         return self.agents.ask(
-            "fixer", prompt, FIXER.format(folders=", ".join(f"/work/{p}" for p in self.writable)), FIX_SCHEMA,
+            "fixer", prompt, self.system(loop, bug), FIX_SCHEMA,
             work=folder / "src", evidence=evidence, notes=folder, writable=self.writable, on_try=on_try,
             max_turns=loop.settings.turns, max_usd=loop.settings.fixer_usd, spent=spent,
             session=json.loads(earlier[-1]["session"])["id"] if earlier else None,
         )  # fmt: skip
+
+    def system(self, loop: Loop, bug) -> str:
+        folders = ", ".join(f"/work/{p}" for p in self.writable)
+        return FIXER.format(folders=folders, **(UNSEEN if unseen(loop, bug) else SHOWN))
+
+    def known(self, loop: Loop, bug) -> list:
+        return [s for s in loop.scenarios.values() if s.rule == bug["rule"]]
 
     def first_prompt(self, loop: Loop, bug, failure) -> str:
         rule = self.rules[bug["rule"]]
@@ -181,6 +217,13 @@ class Fixer:
             if bug["label"] == "always"
             else f"It fails in about {bug['failure_rate']:.0%} of runs, so look for a timing or ordering problem."
         )
+        if unseen(loop, bug):
+            return (
+                f"The rule, from {rule['source']}:\n\n> {rule['quote']}\n\n"
+                f"A scenario that you do not see breaks it. {often}\n\n"
+                "These scenarios of the rule pass, so look for what they do not cover:\n\n"
+                + "\n".join(f"- {s.desc}" for s in self.known(loop, bug))
+            )
         return (
             f"The rule, from {rule['source']}:\n\n> {rule['quote']}\n\n"
             f"The scenario that breaks it: {loop.scenarios[bug['scenario']].desc}. {often}\n\n"
@@ -189,17 +232,25 @@ class Fixer:
 
     def try_change(self, loop: Loop, bug, src: Path, version: str) -> str:
         runs = 1 if bug["label"] == "always" else OLD_RUNS
+        names = [s.id for s in self.known(loop, bug)] if unseen(loop, bug) else [bug["scenario"]] * runs
         try:
             build = loop.kit.build(src, version)
         except BadBuild as exc:
             return f"The app does not start with your change. {exc}"
         try:
-            results = [loop.kit.run(loop.scenarios[bug["scenario"]], build) for _ in range(runs)]
+            results = [loop.kit.run(loop.scenarios[name], build) for name in names]
         except BadBuild as exc:
             return f"The app does not start with your change. {exc}"
         finally:
             loop.kit.drop(build)
         failed = [r for r in results if not r.passed]
+        if unseen(loop, bug):
+            if failed:
+                broke = loop.scenarios[names[results.index(failed[0])]].desc
+                said = f"Your change breaks a known scenario of the rule: {broke}."
+                return f"{said}\n\n{loop.kit.describe(failed[0].evidence)}"
+            count = f"{len(names)} of {len(names)}"
+            return f"The known scenarios of the rule still pass ({count}). The one that fails is not among them."
         if not failed:
             return f"The scenario passes ({runs} of {runs} runs)."
         return f"The scenario fails in {len(failed)} of {runs} runs.\n\n{loop.kit.describe(failed[0].evidence)}"
@@ -226,7 +277,10 @@ class Fixer:
     # Prove
 
     def prove(self, loop: Loop, bug, attempt) -> None:
-        """The next unfinished check. Checks 1 to 4 give feedback, check 5 does not."""
+        """The next unfinished check. Checks 1 to 4 give feedback, check 5 does not.
+
+        A fixer that does not see the failing scenario learns from check 3 only that it still fails.
+        """
         links = {"bug_id": bug["id"], "attempt_id": attempt["id"]}
         name, new = bug["scenario"], attempt["head"]
 
@@ -255,6 +309,9 @@ class Fixer:
             build = loop.build(new, known=False)
             done = results("new")
             if failed := next((r for r in done if not r["passed"]), None):
+                if unseen(loop, bug):
+                    still = "The rule is still broken. Look for another place in the code that breaks it."
+                    return self.reject(loop, attempt, still)
                 often = f"The scenario still fails (run {len(done)} of {bug['passes']}).\n\n"
                 return self.reject(loop, attempt, often + loop.kit.describe(failed["evidence"]), failed["evidence"])
             if missing := bug["passes"] - len(done):
@@ -284,7 +341,7 @@ class Fixer:
             if failed := next((r for r in hidden if not r["passed"]), None):
                 reason = f"hidden variant {failed['scenario']} fails"
                 return loop.store.update("attempts", attempt["id"], state="rejected", reason=reason)
-            names = {s.id for s in loop.hidden.values() if s.rule == bug["rule"]}
+            names = {s.id for s in loop.hidden.values() if s.rule == bug["rule"]} - {name}
             if missing := names - {r["scenario"] for r in hidden}:
                 loop.measure(new, sorted(missing), "hidden", stop_on_failure=True, build=build, **links)
                 return None
@@ -317,7 +374,7 @@ class Fixer:
                 loop.run_id, bug["head"], r["scenario"],
             )  # fmt: skip
             if old and (changed := loop.kit.differences(old["evidence"], r["evidence"])):
-                found.append(f"## {loop.scenarios[r['scenario']].desc}\n\n" + "\n\n".join(changed))
+                found.append(f"## {loop.everything[r['scenario']].desc}\n\n" + "\n\n".join(changed))
         return "\n\n".join(found) or "No response changed."
 
     # Review and merge
@@ -327,7 +384,7 @@ class Fixer:
         rule = self.rules[bug["rule"]]
         prompt = (
             f"The rule, from {rule['source']}:\n\n> {rule['quote']}\n\n"
-            f"The scenario that failed: {loop.scenarios[bug['scenario']].desc}.\n\n"
+            f"The scenario that failed: {loop.everything[bug['scenario']].desc}.\n\n"
             f"The author's explanation: {attempt['summary']}\n\n"
             f"The change:\n\n```diff\n{(folder / 'change.diff').read_text()}```"
         )

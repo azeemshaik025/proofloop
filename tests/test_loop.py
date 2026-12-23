@@ -76,6 +76,22 @@ def test_two_scenarios_with_one_cause_get_a_bug_each(repo, tmp_path):
     assert sorted(b["scenario"] for b in bugs(loop)) == ["a", "b"]
 
 
+def test_the_last_search_finds_what_only_a_hidden_scenario_notices(repo, tmp_path):
+    loop = make_loop(repo, tmp_path, app(repo, tmp_path, {"y": 1}), hidden="xyz", workers=1)
+    assert loop.run() == "settled"
+    (bug,) = bugs(loop)
+    assert (bug["scenario"], bug["rule"], bug["label"], bug["state"]) == ("y", "rule", "always", "parked")
+    # Hidden scenarios wait until the others are settled, and run once
+    assert sorted(loop.kit.calls[:15]) == sorted("abc" * 5)
+    assert Counter(loop.kit.calls[15:]) == {"x": 1, "y": 1 + RERUNS, "z": 1}
+
+
+def test_the_last_search_can_be_turned_off(repo, tmp_path):
+    loop = make_loop(repo, tmp_path, app(repo, tmp_path, {"y": 1}), hidden="xyz", hidden_passes=0)
+    assert loop.run() == "settled"
+    assert bugs(loop) == [] and set(loop.kit.calls) == set("abc")
+
+
 def test_broken_setup_stops_the_run_without_reporting_a_bug(repo, tmp_path):
     loop = make_loop(repo, tmp_path, repo.sha("main"), workers=1)
     loop.step()
@@ -103,14 +119,14 @@ class Killed(BaseException):
 
 @pytest.mark.parametrize("before", [True, False])
 def test_killed_at_every_save_and_resumed(repo, tmp_path, before):
-    head = app(repo, tmp_path, {"b": 1})
-    plain = make_loop(repo, tmp_path, head, run_id="plain", workers=1)
+    head = app(repo, tmp_path, {"b": 1, "y": 1})
+    plain = make_loop(repo, tmp_path, head, run_id="plain", hidden="xyz", workers=1)
     plain.run()
-    saves = plain.store.row("select count(*) as n from results")["n"] + 3  # one bug, its label, its parking
+    saves = plain.store.row("select count(*) as n from results")["n"] + 6  # two bugs, their labels, their parking
 
     for n in range(saves):
         run_id, store = f"kill{n}", Store(tmp_path / "teruji.db")
-        loop = make_loop(repo, tmp_path, head, run_id=run_id, store=store, workers=1)
+        loop = make_loop(repo, tmp_path, head, run_id=run_id, store=store, hidden="xyz", workers=1)
         left = n
 
         def dying(real, before=before):
@@ -129,14 +145,16 @@ def test_killed_at_every_save_and_resumed(repo, tmp_path, before):
         store.add, store.update = dying(store.add), dying(store.update)
         with pytest.raises(Killed):
             loop.run()
-        again = make_loop(repo, tmp_path, head, run_id=run_id, workers=1)
+        again = make_loop(repo, tmp_path, head, run_id=run_id, hidden="xyz", workers=1)
         assert again.run() == "settled"
         rows = again.store.rows("select scenario, purpose from results where run_id = ?", run_id)
         done = Counter(tuple(r) for r in rows)
         # More than this would mean that a saved result was measured again
         assert done["a", "clean"] == done["c", "clean"] == 5
-        assert done["b", "confirm"] == RERUNS
-        assert [b["state"] for b in again.store.rows("select state from bugs where run_id = ?", run_id)] == ["parked"]
+        assert done["x", "search"] == done["y", "search"] == done["z", "search"] == 1
+        assert done["b", "confirm"] == done["y", "confirm"] == RERUNS
+        found = again.store.rows("select scenario, state from bugs where run_id = ? order by id", run_id)
+        assert [tuple(b) for b in found] == [("b", "parked"), ("y", "parked")]
 
 
 def test_time_between_a_stop_and_a_restart_does_not_count(repo, tmp_path):

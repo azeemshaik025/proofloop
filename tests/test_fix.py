@@ -1,12 +1,13 @@
 import os
 
 import pytest
-from fakes import FakeKit, app, make_fixing_loop, make_loop
+from fakes import FakeKit, FakeScenario, app, make_fixing_loop, make_loop
 
 from teruji.agents import Answer, ModelError
 from teruji.fix import MAX_LINES, one_line
 from teruji.kit.compare import differences
 from teruji.loop import BadBuild
+from teruji.report import report
 from teruji.store import Store
 
 
@@ -34,10 +35,78 @@ def test_a_good_fix_is_proven_reviewed_and_merged(repo, tmp_path):
 def test_special_casing_the_failing_input_is_caught_by_a_hidden_variant(repo, tmp_path):
     loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1, "x": 1}, [{"x": 1}, {}])
     loop.run()
-    assert state(loop) == ([("b", "parked", "no fix survived")], [(1, 1, "rejected", "hidden variant x fails")])
+    bugs, tries = state(loop)
+    assert tries == [(1, 1, "rejected", "hidden variant x fails")]
     assert len(agents.asked) == 1  # and the fixer is not told
+    # The last search sees x fail too. Nothing new could be said about the rule, so nobody is asked again
+    assert bugs == [
+        ("b", "parked", "no fix survived"),
+        ("x", "parked", "not tried: b breaks the same rule and is parked"),
+    ]
     with pytest.raises(RuntimeError):
         repo.sha("stabilized")
+
+
+def test_a_hidden_scenario_that_finds_a_bug_is_never_shown_to_the_fixer(repo, tmp_path):
+    seen = []
+
+    def fixing(new):
+        def turn(work):
+            seen.extend(p for p in (work.parent / "evidence").rglob("*") if p.is_file())
+            seen.append(loop.fix.try_change(loop, loop.store.row("select * from bugs"), work, "try"))
+            (work / "app/main.py").write_text(f"BUGS = {new}")
+
+        return turn
+
+    loop, agents = make_fixing_loop(repo, tmp_path, {"x": 1}, [fixing('{"x": 1, "n": 1}'), fixing("{}")], workers=1)
+    assert loop.run() == "settled"
+    bugs, tries = state(loop)
+    assert bugs == [("x", "merged", None)]
+    assert tries == [
+        (1, 1, "rejected", "The rule is still broken. Look for another place in the code that breaks it."),
+        (1, 2, "merged", "because"),
+    ]
+    prompts = [prompt for role, prompt, _ in agents.asked if role == "fixer"]
+    assert "Be right." in prompts[0] and "- It is right" in prompts[0]
+    assert "The rule is still broken" in prompts[1]
+    told = " ".join([*prompts, *map(str, seen)])
+    assert len(seen) == 2 and "Secret" not in told and "it was wrong" not in told
+    # What was proven on the new commit counts, so only y was left for the search there
+    after = loop.store.rows(
+        "select scenario, purpose from results where head = ? and scenario in ('x', 'y')", loop.head
+    )
+    assert sorted({tuple(r) for r in after}) == [("x", "new"), ("y", "hidden")]
+    assert "- Found by the last search" in report(loop.store, "r1")
+
+
+def test_trying_a_change_for_a_hidden_scenario_runs_only_the_known_ones(repo, tmp_path):
+    loop, _ = make_fixing_loop(repo, tmp_path, {"x": 1}, [])
+    bug = {"scenario": "x", "rule": "rule", "label": "always"}
+    src = repo.export(loop.head, tmp_path / "try")
+    assert loop.fix.try_change(loop, bug, src, "try") == (
+        "The known scenarios of the rule still pass (3 of 3). The one that fails is not among them."
+    )
+    (src / "app/main.py").write_text('BUGS = {"c": 1}')
+    assert "Your change breaks a known scenario of the rule: It is right." in loop.fix.try_change(loop, bug, src, "try")
+    assert set(loop.kit.calls) == set("abc")
+
+
+def test_a_fix_for_one_hidden_scenario_must_hold_for_the_others(repo, tmp_path):
+    loop, agents = make_fixing_loop(repo, tmp_path, {"x": 1, "y": 1}, [{"y": 1}], workers=1)
+    loop.run()
+    bugs, tries = state(loop)
+    assert tries == [(1, 1, "rejected", "hidden variant y fails")]
+    assert [b[:2] for b in bugs] == [("x", "parked"), ("y", "parked")] and len(agents.asked) == 1
+
+
+def test_the_last_search_runs_again_on_a_fix(repo, tmp_path):
+    loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1}, [{"z": 1}, {}], workers=1)
+    loop.hidden["z"] = FakeScenario("z", rule="other")
+    loop.fix.rules["other"] = {"source": "docs", "quote": "Be kind."}
+    loop.scenarios["d"] = FakeScenario("d", rule="other")
+    assert loop.run() == "settled"
+    assert [b[:2] for b in state(loop)[0]] == [("b", "merged"), ("z", "merged")]
+    assert "2 bugs: 2 fixed, 0 parked, 0 unfinished. 1 came from the last search." in report(loop.store, "r1")
 
 
 def test_a_rejected_fix_can_be_corrected_twice(repo, tmp_path):
@@ -182,12 +251,13 @@ class Killed(BaseException):
 
 @pytest.mark.parametrize("part", range(4))
 @pytest.mark.parametrize("before", [True, False])
-def test_killed_at_every_save_while_fixing(repo, tmp_path, before, part):
-    head = app(repo, tmp_path, {"b": 1}, name="start")
+@pytest.mark.parametrize("name", ["b", "x"])
+def test_killed_at_every_save_while_fixing(repo, tmp_path, name, before, part):
+    head = app(repo, tmp_path, {name: 1}, name="start")
     done = 0
     for n in range(part, 200, 4):
         run_id, store = f"kill{n}", Store(tmp_path / "teruji.db")
-        loop, agents = make_fixing_loop(repo, tmp_path / f"t{n}", {"b": 1}, [{"b": 1, "n": 1}, {}],
+        loop, agents = make_fixing_loop(repo, tmp_path / f"t{n}", {name: 1}, [{name: 1, "n": 1}, {}],
                                         run_id=run_id, store=store, workers=1)  # fmt: skip
         fix, left = loop.fix, n
 
@@ -214,10 +284,9 @@ def test_killed_at_every_save_while_fixing(repo, tmp_path, before, part):
         proposed = Store(tmp_path / "teruji.db").rows(
             "select a.* from attempts a join bugs b on b.id = a.bug_id where b.run_id = ? and a.state != 'new'", run_id
         )
-        agents.turns = [{"b": 1, "n": 1}, {}][len(proposed) :]
+        agents.turns = [{name: 1, "n": 1}, {}][len(proposed) :]
         again = make_loop(repo, tmp_path / f"t{n}", head, FakeKit(), fix=fix, run_id=run_id,
-                          store=Store(tmp_path / "teruji.db"), workers=1)  # fmt: skip
-        again.hidden = loop.hidden
+                          store=Store(tmp_path / "teruji.db"), hidden="xy", workers=1)  # fmt: skip
         assert again.run() == "settled"
         rows = again.store.rows(
             "select a.state from attempts a join bugs b on b.id = a.bug_id where b.run_id = ? order by a.id", run_id
@@ -227,6 +296,8 @@ def test_killed_at_every_save_while_fixing(repo, tmp_path, before, part):
             "select count(*) as n from results where run_id = ? and purpose = 'new' and passed", run_id
         )
         assert new["n"] == 5
+        last = again.store.rows("select distinct scenario from results where head = ?", again.head)
+        assert {r["scenario"] for r in last} == set("abcxy")
     assert done > 8
 
 
