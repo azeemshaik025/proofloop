@@ -2,13 +2,22 @@
 
 Makes your code keep its promises.
 
-Teruji tests what your app promises, and an AI fixes what's broken. This is a real run on our sample app, with a bug we planted:
+Teruji tests what your app promises, fixes what's broken, revalidates the fix and keeps the promise. This is a real run on our sample app, with a bug we planted:
 
-| A promise | A test | A fix |
+| A promise | A broken promise | A fix |
 |---|---|---|
-| "Only its author and editors can see a draft." | Bob opens Alice's draft. He can read it, so the test fails. | An AI changes one line. Bob gets a 404. |
+| "Only its author and editors can see a draft." | Bob opens Alice's draft, and he can read it. | One line of code changes. Bob gets a 404. |
 
-All 121 tests pass now. 6 of them were kept secret from the AI, to catch cheating. It took 5 minutes and cost $0.32. The fix waits on a branch called `stabilized` until you merge it. Your `main` is never changed, and nothing is pushed. [How a fix is proven](https://teruji.dev/how-a-fix-is-proven/)
+## It doesn't stop at the fix
+
+1. Test: every promise is tested.
+2. Fix: what's broken gets fixed.
+3. Revalidate: all tests run again, hidden ones too, as often as it takes. [How a fix is proven](docs/adr/0008-proof.md)
+4. Discover: it looks for what else could break around the fix, and saves new tests for it.
+
+You choose which new tests join. Then it starts again.
+
+In the run above, 121 tests passed after the fix. It took 5 minutes and cost $0.32. The fix waits on a branch called `stabilized` until you merge it. Your `main` is never changed, and nothing is pushed.
 
 ## Set up
 
@@ -51,10 +60,10 @@ To have the bug fixed too, save an Anthropic API key in `~/.config/teruji/anthro
 It has to be an API backend with PostgreSQL, a Dockerfile, an OpenAPI file, and docs that say how it should behave. If it needs Redis or another service to run, it won't work yet.
 
 ```sh
-# An AI drafts promises and tests from your docs
+# Draft promises and tests from your docs
 uv run teruji pack packs/my-api --repo ~/code/my-api
 
-# You read them, and say yes
+# Read them, and say yes
 uv run teruji approve packs/my-api --source ~/code/my-api
 
 # Find the bugs and fix them
@@ -78,18 +87,17 @@ Each promise has tests. [This one](packs/blog/scenarios/draft-private--another-u
 |---|---|
 | What does it cost? | Once you have a pack, finding bugs is free. Drafting one stops at $10, and a run that fixes bugs stops at $50. Change that with `--max-usd`. |
 | Can it touch my real data? | No. It runs a copy of your app with a new database and no internet. Only building its image can download packages. |
-| Where does my code go? | What the AI reads goes to Anthropic. Finding bugs uses no AI. We never receive any of it. |
+| Where does my code go? | Finding bugs sends nothing. Drafting promises and fixing bugs use an AI from Anthropic, so what it reads goes there. We never receive any of it. |
 | Which languages work? | It talks to your app over HTTP, so the language shouldn't matter. We've only tried Python. |
 | Does it use my own tests? | No, it writes and runs its own. |
-| What if a promise is wrong? | The AI can say so. Then the code stays as it is, and you decide. |
+| What if a promise is wrong? | Teruji can tell you so. Then the code stays as it is, and you decide. |
 | How good is it? | We planted 40 bugs, and it fixed 30, with no wrong fixes and no false alarms. But it was our own small app, and the same AI wrote the bugs, so expect less on yours. [All results](exam/score.md) |
 
 ## What's next
 
-- Promises written by your own coding agent, which asks you when something is unclear
-- OpenAI and OpenRouter keys
-- A score for how well your app is tested
-- Background jobs, then websites
+- Promises written by your own coding agent
+- Custom API provider for inference
+- A score for your project after every run
 
 ## Help
 
