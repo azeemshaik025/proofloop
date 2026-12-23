@@ -1,6 +1,12 @@
 # Exam score
 
-Run `e1` on 2026-12-22, on the commit "Fix the exam settings before the first exam run". The rules, settings and weaknesses are in `docs/superpowers/plans/2026-12-22-stage-4-score.md`.
+Run `e1` on 2026-12-22, on the commit "Fix the exam settings before the first exam run". The rules are in [decision record 12](../docs/adr/0012-exam.md). Each run had 1 clean pass per test, 1 fixer, 2 retries, and at most $1.50 and 45 minutes.
+
+Weaknesses:
+
+- Claude wrote the bugs and the fixes. Record 12 asks for bugs from another vendor's model, and no such key was available.
+- One author wrote the pack, the bugs and the graders.
+- All bugs are small edits in one app of about 1,200 lines.
 
 210 runs of 70 copies, 3 complete rounds. $20.69, 14.2 hours of runs.
 
