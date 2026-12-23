@@ -47,7 +47,7 @@ def report(store: Store, run_id: str) -> str:
             f"- Evidence: {bug['evidence']}",
         ]
         if bug["purpose"] == "search":
-            out.append("- Found by the last search, with a hidden scenario")
+            out.append("- Found by the last search, with a hidden test")
         if bug["reason"]:
             out.append(f"- Reason: {bug['reason']}")
         spent = store.row("select coalesce(sum(usd), 0) as usd from costs where bug_id = ?", bug["id"])["usd"]

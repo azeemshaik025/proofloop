@@ -36,6 +36,7 @@ SHOWN = {
     "evidence": """The evidence of the failure is in /evidence: failures.json says what was wrong, traffic.json has \
 every request and response in order, app.log is the app's output, tables.json is the database afterwards.""",
     "tries": "run the failing scenario on your change",
+    "tool": "Run the failing scenario on your current change, in a clean copy of the app. Takes no input.",
 }
 
 # For a bug that a hidden scenario found. What the fixer never sees, it cannot special-case.
@@ -44,6 +45,8 @@ UNSEEN = {
 the code that the rule covers until you find the one that breaks it.""",
     "tries": "check that the app starts with your change and that the known scenarios of the rule still pass. They do "
     "not include the one that fails",
+    "tool": "Run the known scenarios of the rule on your current change, in a clean copy of the app. The one that "
+    "fails is not among them. Takes no input.",
 }
 
 FIX_SCHEMA = {
@@ -196,16 +199,15 @@ class Fixer:
                 return "You have used all your tries. Finish with what you know."
             return self.try_change(loop, bug, folder / "src", f"try-{attempt['id']}-{tries}")
 
+        told = UNSEEN if unseen(loop, bug) else SHOWN
+        folders = ", ".join(f"/work/{p}" for p in self.writable)
         return self.agents.ask(
-            "fixer", prompt, self.system(loop, bug), FIX_SCHEMA,
+            "fixer", prompt, FIXER.format(folders=folders, **told), FIX_SCHEMA,
             work=folder / "src", evidence=evidence, notes=folder, writable=self.writable, on_try=on_try,
+            try_text=told["tool"],
             max_turns=loop.settings.turns, max_usd=loop.settings.fixer_usd, spent=spent,
             session=json.loads(earlier[-1]["session"])["id"] if earlier else None,
         )  # fmt: skip
-
-    def system(self, loop: Loop, bug) -> str:
-        folders = ", ".join(f"/work/{p}" for p in self.writable)
-        return FIXER.format(folders=folders, **(UNSEEN if unseen(loop, bug) else SHOWN))
 
     def known(self, loop: Loop, bug) -> list:
         return [s for s in loop.scenarios.values() if s.rule == bug["rule"]]
@@ -301,7 +303,7 @@ class Fixer:
                 loop.measure(bug["head"], [name] * missing, "old", stop_on_failure=True, **links)
                 return None
             return loop.store.update(
-                "attempts", attempt["id"], state="unproven", reason="the scenario no longer fails on the old code"
+                "attempts", attempt["id"], state="unproven", reason="the test no longer fails on the old code"
             )
 
         # 3. It passes on the new code, often enough for its label
@@ -339,7 +341,7 @@ class Fixer:
             # 5. Every hidden variant of the rule passes
             hidden = results("hidden")
             if failed := next((r for r in hidden if not r["passed"]), None):
-                reason = f"hidden variant {failed['scenario']} fails"
+                reason = f"hidden test {failed['scenario']} fails"
                 return loop.store.update("attempts", attempt["id"], state="rejected", reason=reason)
             names = {s.id for s in loop.hidden.values() if s.rule == bug["rule"]} - {name}
             if missing := names - {r["scenario"] for r in hidden}:

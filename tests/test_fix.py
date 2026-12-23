@@ -26,6 +26,7 @@ def test_a_good_fix_is_proven_reviewed_and_merged(repo, tmp_path):
     assert repo.git("log", "-1", "--format=%s", "stabilized").strip() == "Keep it right"
     assert repo.git("rev-list", "--count", f"{before}..stabilized").strip() == "1"
     assert [role for role, *_ in agents.asked] == ["fixer", "reviewer"]
+    assert agents.try_texts[0].startswith("Run the failing scenario on your current change")
     assert loop.store.spent("r1") == 1.5
     # What was proven counts, so only the missing passes are run on the new commit
     clean = loop.store.row("select count(*) as n from results where purpose = 'clean' and head = ?", loop.head)["n"]
@@ -36,7 +37,7 @@ def test_special_casing_the_failing_input_is_caught_by_a_hidden_variant(repo, tm
     loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1, "x": 1}, [{"x": 1}, {}])
     loop.run()
     bugs, tries = state(loop)
-    assert tries == [(1, 1, "rejected", "hidden variant x fails")]
+    assert tries == [(1, 1, "rejected", "hidden test x fails")]
     assert len(agents.asked) == 1  # and the fixer is not told
     # The last search sees x fail too. Nothing new could be said about the rule, so nobody is asked again
     assert bugs == [
@@ -69,6 +70,7 @@ def test_a_hidden_scenario_that_finds_a_bug_is_never_shown_to_the_fixer(repo, tm
     prompts = [prompt for role, prompt, _ in agents.asked if role == "fixer"]
     assert "Be right." in prompts[0] and "- It is right" in prompts[0]
     assert "The rule is still broken" in prompts[1]
+    assert all("The one that fails is not among them." in text for text in agents.try_texts)
     told = " ".join([*prompts, *map(str, seen)])
     assert len(seen) == 2 and "Secret" not in told and "it was wrong" not in told
     # What was proven on the new commit counts, so only y was left for the search there
@@ -76,7 +78,7 @@ def test_a_hidden_scenario_that_finds_a_bug_is_never_shown_to_the_fixer(repo, tm
         "select scenario, purpose from results where head = ? and scenario in ('x', 'y')", loop.head
     )
     assert sorted({tuple(r) for r in after}) == [("x", "new"), ("y", "hidden")]
-    assert "- Found by the last search" in report(loop.store, "r1")
+    assert "- Found by the last search, with a hidden test" in report(loop.store, "r1")
 
 
 def test_trying_a_change_for_a_hidden_scenario_runs_only_the_known_ones(repo, tmp_path):
@@ -95,7 +97,7 @@ def test_a_fix_for_one_hidden_scenario_must_hold_for_the_others(repo, tmp_path):
     loop, agents = make_fixing_loop(repo, tmp_path, {"x": 1, "y": 1}, [{"y": 1}], workers=1)
     loop.run()
     bugs, tries = state(loop)
-    assert tries == [(1, 1, "rejected", "hidden variant y fails")]
+    assert tries == [(1, 1, "rejected", "hidden test y fails")]
     assert [b[:2] for b in bugs] == [("x", "parked"), ("y", "parked")] and len(agents.asked) == 1
 
 

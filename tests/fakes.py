@@ -88,7 +88,7 @@ class FakeAgents:
     """Plays back a script. Each fixer turn is the new BUGS of the app, or a function of the work folder."""
 
     def __init__(self, turns, verdicts=()):
-        self.turns, self.verdicts, self.asked = list(turns), list(verdicts), []
+        self.turns, self.verdicts, self.asked, self.try_texts = list(turns), list(verdicts), [], []
 
     def ask(self, role, prompt, system, schema, *, work, evidence, notes, spent=0, session=None, **options):
         self.asked.append((role, prompt, session))
@@ -97,6 +97,7 @@ class FakeAgents:
             verdict = self.verdicts.pop(0) if self.verdicts else "no_objection"
             data = {"verdict": verdict, "reason": "because"} if verdict else None
             return Answer(data, "" if data else "error_max_turns", 0.5, 0.5, 1, None, "fake")
+        self.try_texts.append(options.get("try_text"))
         turn = self.turns.pop(0)
         data = {"outcome": "fixed", "explanation": "Did it.", "commit_message": "Keep it right."}
         if callable(turn):

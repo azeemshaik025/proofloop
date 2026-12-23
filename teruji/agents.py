@@ -94,10 +94,11 @@ class Agents:
     def ask(
         self, role: str, prompt: str, system: str, schema: dict, *, work: Path, evidence: Path, notes: Path,
         max_turns: int, max_usd: float, writable: list[str] | None = None,
-        on_try: Callable[[], str] | None = None, session: str | None = None, spent: float = 0,
+        on_try: Callable[[], str] | None = None, try_text: str = "", session: str | None = None, spent: float = 0,
     ) -> Answer:  # fmt: skip
         """Runs one agent to the end. `notes` keeps its transcript and what is needed to resume it.
 
+        `on_try` answers the tool that `try_text` describes to the agent.
         `spent` and `max_usd` count the whole conversation when `session` continues an earlier one.
         """
         home = notes / "home"
@@ -105,7 +106,8 @@ class Agents:
         model = self.models[role]
         job = {
             "model": model, "prompt": prompt, "system": system, "schema": schema, "session": session,
-            "tools": WRITE if writable else READ, "can_try": bool(on_try), "max_turns": max_turns, "max_usd": max_usd,
+            "tools": WRITE if writable else READ, "can_try": bool(on_try), "try_text": try_text,
+            "max_turns": max_turns, "max_usd": max_usd,
         }  # fmt: skip
         container = f"{self.name}-{role}-{os.urandom(4).hex()}"
         process = subprocess.Popen(

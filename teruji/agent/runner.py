@@ -12,7 +12,6 @@ def say(event: str, **data) -> None:
     print(json.dumps({"event": event, **data}, default=str), flush=True)
 
 
-@tool("try_change", "Run the failing scenario on your current change, in a clean copy of the app. Takes no input.", {})
 async def try_change(_args):
     say("try")
     answer = json.loads(await asyncio.to_thread(sys.stdin.readline))
@@ -23,7 +22,7 @@ async def main() -> None:
     job = json.loads(sys.stdin.readline())
     servers, tools = {}, list(job["tools"])
     if job["can_try"]:
-        servers["app"] = create_sdk_mcp_server("app", tools=[try_change])
+        servers["app"] = create_sdk_mcp_server("app", tools=[tool("try_change", job["try_text"], {})(try_change)])
         tools.append("mcp__app__try_change")
     options = ClaudeAgentOptions(
         model=job["model"],
