@@ -45,7 +45,10 @@ def cmd_run(args) -> int:
     if not args.resume:
         base = repo.sha(args.ref)
         if repo.has("stabilized") and not repo.contains(base, "stabilized"):
-            raise PackError("`stabilized` has fixes that are not in this commit: use --ref stabilized")
+            raise PackError(
+                "the branch `stabilized` has fixes from an earlier run that are not in this commit. To keep them, "
+                "merge it. If you already squashed them in, or do not want them, delete it: git branch -D stabilized"
+            )
         store.start_run(run_id, str(pack.dir), str(repo.path), base, asdict(Settings(**settings)))
     store.reopen(run_id, settings)
     print(f"run {run_id}", flush=True)
