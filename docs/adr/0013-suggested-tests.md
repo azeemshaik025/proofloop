@@ -12,7 +12,7 @@ After each kept fix, `teruji run` asks an LLM, separate from the fixer, to sugge
 
 `teruji discover` suggests tests without an LLM, with Schemathesis. It needs `uv tool install schemathesis==4.36.1`.
 
-Both write to the pack's `discovered/` folder, which no run reads and no lock covers. A person accepts a test by moving it to `scenarios/` or `hidden/` and approving the pack again. `--no-suggest` turns the LLM suggestions off.
+Both write to the pack's `discovered/` folder, which no run reads and no lock covers. A person accepts a test by moving it to `scenarios/` or `hidden/` and approving the pack again. For a profile, the person's agent shows the suggested tests after the run, and the person replies "all", "none" or their numbers. `teruji profile accept` adds those and declines the others, and `check` locks the pack again. `--no-suggest` turns the LLM suggestions off.
 
 ## Consequences
 
