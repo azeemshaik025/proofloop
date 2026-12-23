@@ -1,7 +1,6 @@
 import json
 import random
 import threading
-import time
 from dataclasses import dataclass, field
 
 from teruji.agents import Answer
@@ -37,7 +36,6 @@ class FakeKit:
 
     seed: int = 1
     broken: bool = False
-    delay: float = 0
     blind: set = field(default_factory=set)
     failing_step: str = "proof"
     calls: list = field(default_factory=list)
@@ -68,7 +66,6 @@ class FakeKit:
         return []
 
     def run(self, scenario, build, tamper=None):
-        time.sleep(self.delay)
         with self.lock:
             if self.broken:
                 raise RuntimeError("database is gone")
