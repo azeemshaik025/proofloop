@@ -28,7 +28,7 @@ git -C /tmp/blog init -q && git -C /tmp/blog add -A && git -C /tmp/blog commit -
 uv run teruji run --pack packs/blog --repo /tmp/blog --passes 1 --no-fix
 ```
 
-This only finds bugs, and costs nothing. The sample app has none, so break something in `/tmp/blog`, commit it and run again. Leave out `--no-fix` to fix bugs too. That calls the LLM and costs money: a run stops at $50 unless you set a lower cap, such as `--max-usd 2`. After each fix the LLM also suggests missing tests, which wait in the pack's `discovered/` folder until you accept them. `--no-suggest` turns that off.
+This only finds bugs, and costs nothing. The sample tests find none, so break something in `/tmp/blog`, commit it and run again. Leave out `--no-fix` to fix bugs too. That calls the LLM and costs money: a run stops at $50 unless you set a lower cap, such as `--max-usd 2`. After each fix the LLM also suggests missing tests, which wait in the pack's `discovered/` folder until you accept them. `--no-suggest` turns that off.
 
 On your own backend:
 
