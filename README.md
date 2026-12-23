@@ -21,47 +21,31 @@ The fixes and the new tests are written by an AI model from Anthropic, with your
 
 In the run above, on 22 December 2026, 119 tests passed after the fix. It took 4 minutes and cost $0.31. The fix waits on a branch called `stabilized` until you merge it. Your `main` is never changed, and nothing is pushed.
 
-## Set up
-
-You need Docker, [uv](https://docs.astral.sh/uv/) (it installs Python for you) and [runn](https://github.com/k1LoW/runn) 1.12.0 (it runs the tests). We've only tried it on a Mac with Apple silicon and Colima.
-
-```sh
-git clone https://github.com/terujihq/teruji
-cd teruji
-uv sync
-```
-
 ## Try it
 
 > [!NOTE]
 > Works with API backends for now. More is on the way.
 
-Break a copy of our sample app and watch the bug get found. It takes a few minutes, costs nothing and needs no API key.
+You need [uv](https://docs.astral.sh/uv/) and a running Docker. This one command breaks a copy of our sample app and finds the bug. It takes a few minutes, costs nothing and needs no API key. We've only tried it on a Mac with Apple silicon and Colima.
 
 ```sh
-# Copy the sample app
-cp -R targets/blog /tmp/blog
-git -C /tmp/blog init -q
-git -C /tmp/blog add -A
-git -C /tmp/blog commit -qm "Blog API"
-
-# Break it: now anyone can read a draft
-perl -pi -e 's/visible_to\(request\.user\)/all()/' /tmp/blog/apps/articles/api.py
-git -C /tmp/blog commit -qam "Let anyone read a draft"
-
-# Find the bug
-uv run teruji run --pack packs/blog --repo /tmp/blog --passes 1 --no-fix
+uvx --from git+https://github.com/terujihq/teruji teruji try
 ```
 
 You get a report of the broken promises and the tests that failed.
 
-To have the bug fixed too, save an Anthropic API key in `~/.config/teruji/anthropic-key` and run the last line without `--no-fix`.
+To see the whole loop, with the fix and the search for new tests, save an Anthropic API key in `~/.config/teruji/anthropic-key` and add `--fix`. It stops at $2.
 
 ## Use it on your own app
 
 It has to be an API backend with PostgreSQL, a Dockerfile, an OpenAPI file, and docs that say how it should behave. If it needs Redis or another service to run, it won't work yet.
 
 ```sh
+# Get Teruji
+git clone https://github.com/terujihq/teruji
+cd teruji
+uv sync
+
 # Draft promises and tests from your docs
 uv run teruji pack packs/my-api --repo ~/code/my-api
 

@@ -6,16 +6,16 @@ Open a pull request directly for a bug fix, a doc fix or a test. For a new featu
 
 ## Check your change
 
-Follow [Set up](README.md#set-up), then run:
+Get Teruji as in [Use it on your own app](README.md#use-it-on-your-own-app), then run:
 
 ```sh
 uv run ruff format .
 uv run ruff check .
 uv run pytest -m "not docker"   # no Docker, no API key, no cost
-uv run pytest                   # needs Docker and runn, still no cost
+uv run pytest                   # needs Docker, still no cost
 ```
 
-CI runs all but the last. Run that one yourself if you touched `teruji/kit/`, `teruji/agents.py`, `teruji/agent/` or `packs/`. No test calls a model.
+CI runs all but the last. The last also needs runn, which every `teruji` command but `report` fetches. Run that one yourself if you touched `teruji/kit/`, `teruji/agents.py`, `teruji/agent/` or `packs/`. No test calls a model.
 
 Why it is built this way is in the [decision records](docs/adr/). A change to one of those decisions needs a new record.
 
