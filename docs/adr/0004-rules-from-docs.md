@@ -1,6 +1,6 @@
 # 4. Rules come from the docs, and a person locks them
 
-Date: 2026-12-22. Status: accepted.
+Date: 2026-12-22. Status: accepted. Partly replaced by [record 20](0020-ask-where-they-disagree.md).
 
 ## Context
 
