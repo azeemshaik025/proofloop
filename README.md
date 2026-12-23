@@ -4,11 +4,9 @@ Makes your code keep its promises.
 
 Teruji tests what your app promises, and an AI fixes what's broken. This is a real run on our sample app, with a bug we planted:
 
-| | |
-|---|---|
-| A promise | "Only its author and editors can see a draft." |
-| A test | Bob opens Alice's draft. He can read it, so the test fails. |
-| A fix | An AI changes one line. Bob gets a 404. |
+| A promise | A test | A fix |
+|---|---|---|
+| "Only its author and editors can see a draft." | Bob opens Alice's draft. He can read it, so the test fails. | An AI changes one line. Bob gets a 404. |
 
 All 121 tests pass now. 6 of them were kept secret from the AI, to catch cheating. It took 5 minutes and cost $0.32. The fix waits on a branch called `stabilized` until you merge it. Your `main` is never changed, and nothing is pushed. [How a fix is proven](https://teruji.dev/how-a-fix-is-proven/)
 
@@ -53,9 +51,14 @@ To have the bug fixed too, save an Anthropic API key in `~/.config/teruji/anthro
 It has to be an API backend with PostgreSQL, a Dockerfile, an OpenAPI file, and docs that say how it should behave. If it needs Redis or another service to run, it won't work yet.
 
 ```sh
-uv run teruji pack packs/my-api --repo ~/code/my-api        # an AI drafts promises and tests from your docs
-uv run teruji approve packs/my-api --source ~/code/my-api   # you read them, and say yes
-uv run teruji run --pack packs/my-api --repo ~/code/my-api  # find the bugs and fix them
+# An AI drafts promises and tests from your docs
+uv run teruji pack packs/my-api --repo ~/code/my-api
+
+# You read them, and say yes
+uv run teruji approve packs/my-api --source ~/code/my-api
+
+# Find the bugs and fix them
+uv run teruji run --pack packs/my-api --repo ~/code/my-api
 ```
 
 This makes a pack: a folder of plain YAML files. You can change them, and then approve them again. Each promise quotes your docs, like this one from [our sample app](packs/blog/rules.yaml):
@@ -63,14 +66,15 @@ This makes a pack: a folder of plain YAML files. You can change them, and then a
 ```yaml
 draft-private:
   source: docs/api.md
-  quote: Only its author and editors can see a draft. For anyone else, every request about it returns 404.
+  quote: Only its author and editors can see a draft.
+    For anyone else, every request about it returns 404.
 ```
 
 Each promise has tests. [This one](packs/blog/scenarios/draft-private--another-user.yml) is Bob opening Alice's draft.
 
 ## Questions
 
-| | |
+| Question | Answer |
 |---|---|
 | What does it cost? | Once you have a pack, finding bugs is free. Drafting one stops at $10, and a run that fixes bugs stops at $50. Change that with `--max-usd`. |
 | Can it touch my real data? | No. It runs a copy of your app with a new database and no internet. Only building its image can download packages. |
