@@ -46,7 +46,7 @@ It has only been run on an Apple silicon Mac with Colima.
 1. Install [uv](https://docs.astral.sh/uv/) and Docker.
 2. Install [runn](https://github.com/k1LoW/runn) 1.12.0 and put it on your `PATH`. For `teruji discover`, also run `uv tool install schemathesis==4.36.1`.
 3. Run `uv sync`.
-4. Save an Anthropic API key in `~/.config/teruji/anthropic-key`, or set `TERUJI_KEY_FILE` to another file. Only fixing, drafting packs and suggesting need it.
+4. Save an Anthropic API key in `~/.config/teruji/anthropic-key`, or set `TERUJI_KEY_FILE` to another file. Only fixing and suggesting need it.
 
 ## Try it
 
@@ -60,9 +60,27 @@ uv run teruji run --pack packs/blog --repo /tmp/blog --passes 1 --no-fix
 
 The app has no known bugs that the pack finds, so this ends with 0 bugs. Break something in `/tmp/blog`, commit it, and run it again. Leave out `--no-fix` to have it fixed. That spends money: `--max-usd 2` sets a limit.
 
+## Test your own backend
+
+It needs PostgreSQL, a Dockerfile in the top folder, an OpenAPI 3 file and docs.
+
+1. Have its pack written by the [profiler](https://github.com/terujihq/teruji-profiler). It first says, for free, whether your project can be tested.
+2. Read the rules and lock the pack. The profiler prints this command with the right `--source`:
+
+   ```sh
+   uv run teruji approve packs/my-api --source <folder>
+   ```
+
+3. Run it. `--no-fix` only finds bugs, and costs nothing:
+
+   ```sh
+   uv run teruji run --pack packs/my-api --repo ~/code/my-api --no-fix
+   ```
+
+## Commands
+
 | Command | Does |
 |---|---|
-| `teruji pack` | Drafts a pack for a repository with AI, and checks it |
 | `teruji approve` | Checks a pack, shows it, and locks it. A run needs a locked pack |
 | `teruji run` | Runs the loop |
 | `teruji report` | Prints the report of a run |

@@ -14,7 +14,6 @@ from teruji.fix import Fixer
 from teruji.kit import AppWontStart, Kit, SetupError
 from teruji.loop import Loop, Settings
 from teruji.pack import Pack, PackError
-from teruji.profile import draft
 from teruji.repo import Repo
 from teruji.report import report
 from teruji.store import Store
@@ -89,22 +88,6 @@ def cmd_approve(args) -> int:
     return 0
 
 
-def cmd_pack(args) -> int:
-    if args.out.exists() and any(args.out.iterdir()):
-        raise PackError(f"{args.out} is not empty")
-    name, repo = f"pack-{secrets.token_hex(2)}", Repo(args.repo)
-    work = args.state / name
-    source = repo.export(repo.sha(args.ref), work / "src")
-    with Agents(name, {"profiler": args.profiler}) as agents:
-        ready, answers = draft(
-            agents, source, args.out, work, lambda pack: Kit(pack, name, work / "runs"), args.max_usd
-        )
-    print(f"{answers[-1].data['summary'] if answers[-1].data else answers[-1].problem}\n")
-    print(f"{len(answers)} rounds, ${answers[-1].total_usd:.2f}. Notes: {work}")
-    print(f"Next: teruji approve {args.out} --source {source}" if ready else "The pack still has problems.")
-    return 0 if ready else 1
-
-
 def cmd_discover(args) -> int:
     pack, name = Pack(args.pack), f"discover-{secrets.token_hex(2)}"
     with Kit(pack, name, args.state / name / "evidence") as kit:
@@ -165,14 +148,6 @@ def main() -> int:
     show = commands.add_parser("report", help="print the report for a run")
     show.add_argument("run")
     show.set_defaults(call=cmd_report)
-
-    make = commands.add_parser("pack", help="draft a pack with AI and check it")
-    make.add_argument("out", type=Path, help="new folder for the pack")
-    make.add_argument("--repo", type=Path, required=True)
-    make.add_argument("--ref", default="HEAD")
-    make.add_argument("--max-usd", type=float, default=10)
-    make.add_argument("--profiler", metavar="MODEL", default=MODELS["profiler"])
-    make.set_defaults(call=cmd_pack)
 
     approve = commands.add_parser("approve", help="check a pack, show it, and lock it")
     approve.add_argument("pack", type=Path)

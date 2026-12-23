@@ -26,16 +26,13 @@ TOOLS = Path(__file__).parents[2] / ".cache/bin"
 START_SECONDS = 60
 SCENARIO_SECONDS = 60
 CRASH_PATTERNS = ["Traceback (most recent call last)", "Internal Server Error"]
-CONTAINED = [
-    "--memory",
-    "512m",
-    "--pids-limit",
-    "256",
-    "--cap-drop",
-    "ALL",
-    "--security-opt",
-    "no-new-privileges",
-]
+DATABASES = {"postgresql"}
+SERVICES: set[str] = set()  # what else can run next to an app
+
+
+def contained(memory: str = "512m") -> list[str]:
+    limits = ["--memory", memory, "--pids-limit", "256"]
+    return [*limits, "--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
 
 
 class SetupError(Exception):
@@ -104,6 +101,7 @@ def runbook(scenario: Path, app: dict, url: str, dsn: str, openapi: str | None) 
 class Kit:
     def __init__(self, pack: Pack, run_id: str, out: Path, runn: str = "runn") -> None:
         self.pack, self.app, self.out = pack, pack.app, Path(out).resolve()
+        self.crash_patterns = self.app.get("crash_patterns", CRASH_PATTERNS)
         self.name = f"teruji-{run_id}"
         self.password, self.root_password = secrets.token_hex(12), secrets.token_hex(12)
         found = shutil.which(runn, path=f"{os.environ['PATH']}{os.pathsep}{TOOLS}")
@@ -177,7 +175,7 @@ class Kit:
 
     def _start(self, name: str, build: Build, database: str, *extra: str) -> list[str]:
         labels = ["--name", name, "--label", f"teruji={self.name}", "--network", self.name]
-        return ["run", *extra, *labels, *CONTAINED, *self._env(database), build.image]
+        return ["run", *extra, *labels, *contained(self.app.get("memory", "512m")), *self._env(database), build.image]
 
     def build(self, src: Path, version: str) -> Build:
         build = Build(f"{self.name}:{version}", f"tpl_{version}")
@@ -214,8 +212,8 @@ class Kit:
             sent = f" {json.dumps(r['sent'])[:800]}" if r["sent"] is not None else ""
             out.append(f"- {r['method']} {r['path']}{sent} -> {r['status']} {json.dumps(r['body'])[:800]}")
         log = (folder / "app.log").read_text()
-        if "Traceback" in log:
-            out.append("\nFrom the log:\n" + log[log.rindex("Traceback") :][:3000])
+        if crash := next((p for p in self.crash_patterns if p in log), None):
+            out.append("\nFrom the log:\n" + log[log.rindex(crash) :][:3000])
         return "\n".join(out)
 
     def differences(self, old: str, new: str) -> list[str]:
@@ -358,7 +356,7 @@ class Kit:
 
     def _crashes(self, records: list[dict], log: str, app: str) -> list[dict]:
         found = [f"{r['method']} {r['path']} returned {r['status']}" for r in records if r["status"] >= 500]
-        found += [f"the log has `{p}`" for p in self.app.get("crash_patterns", CRASH_PATTERNS) if p in log]
+        found += [f"the log has `{p}`" for p in self.crash_patterns if p in log]
         if not self._running(app):
             found.append("the app process exited")
         return [{"validator": "crash", "message": m} for m in found]

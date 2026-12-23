@@ -10,13 +10,21 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from teruji.kit import CONTAINED, SetupError, docker
+from teruji.kit import SetupError, contained, docker
 
 KEY_FILE = Path(os.environ.get("TERUJI_KEY_FILE", "~/.config/teruji/anthropic-key")).expanduser()
-MODELS = dict.fromkeys(("fixer", "reviewer", "profiler", "suggester"), "claude-opus-5-6")
+MODEL = "claude-opus-5-6"
+MODELS = dict.fromkeys(("fixer", "reviewer", "suggester"), MODEL)
 READ = ["Read", "Grep", "Glob"]
 WRITE = [*READ, "Edit", "Write"]
 SECONDS = 1500
+
+SUMMARY = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["summary"],
+    "properties": {"summary": {"type": "string", "description": "At most three sentences"}},
+}
 
 
 @dataclass
@@ -50,7 +58,7 @@ class Agents:
         docker("network", "create", "--internal", *label, self.name)
         mount = f"type=bind,src={KEY_FILE},dst=/key,readonly"
         docker(
-            "run", "-d", "--name", f"{self.name}-key", *label, *CONTAINED, "--mount", mount,
+            "run", "-d", "--name", f"{self.name}-key", *label, *contained(), "--mount", mount,
             "teruji-agent", "python", "/opt/keyproxy.py",
         )  # fmt: skip
         docker("network", "connect", "--alias", "models", self.name, f"{self.name}-key")
@@ -82,10 +90,10 @@ class Agents:
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "DISABLE_AUTOUPDATER": "1",
         }
-        limits = [x if x != "512m" else "2g" for x in CONTAINED]
         return [
             "docker", "run", "-i", "--rm", "--name", container, "--label", f"teruji={self.name}",
-            "--network", self.name, "--read-only", "--tmpfs", "/tmp", "--tmpfs", "/home/agent:uid=1000", *limits,
+            "--network", self.name, "--read-only", "--tmpfs", "/tmp", "--tmpfs", "/home/agent:uid=1000",
+            *contained("2g"),
             *(x for m in mounts for x in ("--mount", m)),
             *(x for k, v in env.items() for x in ("-e", f"{k}={v}")),
             "teruji-agent", "python", "-u", "/opt/runner.py",

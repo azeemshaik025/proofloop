@@ -33,7 +33,7 @@ CI runs all but the last. Run that one yourself if you touched `teruji/kit/`, `t
 | `teruji/fix.py` | How a fix is asked for, proven, reviewed and merged |
 | `teruji/kit/` | Everything about Docker, PostgreSQL and HTTP |
 | `teruji/agents.py`, `teruji/agent/` | The containers that agents run in |
-| `teruji/profile.py`, `teruji/check.py` | Drafting and checking packs |
+| `teruji/pack.py`, `teruji/check.py` | Reading and checking packs |
 | `teruji/suggest.py`, `teruji/discover.py` | Proposing new scenarios |
 | `packs/blog/`, `targets/blog/` | The sample pack and app |
 | `exam/` | Planted bugs, their graders and the score |
@@ -47,6 +47,7 @@ A change that breaks one of these needs a very good reason:
 - Code decides. An agent may propose a fix or a scenario, or block a fix. It never decides that something passed.
 - A fixer never sees the pack, the hidden scenarios or the git history of the app.
 - The loop does not know about HTTP, Docker or databases. That belongs in the kit.
+- `teruji` never imports the [profiler](https://github.com/terujihq/teruji-profiler). A pack is all that passes between them.
 - A broken setup stops the run. It is never reported as a bug in the app.
 - Expected results come from the docs of the app under test, never from its code.
 - Do not change the framework or a pack to pass an exam bug you have read. Write new bugs instead.

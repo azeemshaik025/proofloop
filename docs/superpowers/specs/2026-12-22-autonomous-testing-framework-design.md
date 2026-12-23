@@ -241,7 +241,7 @@ Fixes go to a `stabilized` branch in the repository under test, through a separa
 
 | Command | Does |
 |---|---|
-| `pack` | Draft and check a repo pack |
+| `teruji-profiler` | Work out what a repository is, then draft and check its pack. It has its own repository |
 | `approve` | Show the pack for approval and lock it |
 | `run` | Run the loop |
 | `report` | Print the report for a run |
