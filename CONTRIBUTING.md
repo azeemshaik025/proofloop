@@ -1,6 +1,6 @@
 # Contributing
 
-A report of where Teruji broke on your backend is worth as much as code. Say what you would change or build in [issue 1](https://github.com/terujihq/teruji/issues/1).
+A report of where Teruji broke on your backend is worth as much as code. Say what you would change or build by [opening an issue](https://github.com/terujihq/teruji/issues/new/choose).
 
 Open a pull request directly for a bug fix, a doc fix or a test. For a new feature, or a change to how fixes are proven, open an issue first.
 
@@ -34,6 +34,6 @@ Why it is built this way is in the [decision records](docs/adr/). A change to on
 
 ## Open a pull request
 
-Keep it to one change, with a test that fails without it. Write one-line commit messages that name the effect. If AI wrote the code, read it and run it before you ask for a review.
+Fork the repository, make your change there, and open a pull request. Keep it to one change, with a test that fails without it. Write one-line commit messages that name the effect. If AI wrote the code, read it and run it before you ask for a review.
 
 Contributions are licensed under the [MIT License](LICENSE). Everyone here follows the [code of conduct](CODE_OF_CONDUCT.md). Report security problems [in private](SECURITY.md).
