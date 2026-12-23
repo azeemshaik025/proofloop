@@ -39,10 +39,18 @@ class ModelError(SetupError):
         super().__init__(message)
 
 
+def check_key(without: str = "") -> None:
+    if not KEY_FILE.is_file():
+        raise SetupError(
+            f"this needs an Anthropic API key, and there is no file {KEY_FILE}. Create a key at "
+            "https://platform.claude.com/settings/keys, save it in that file with nothing else in it, and run this "
+            f"again. Teruji does not read ANTHROPIC_API_KEY.{without}"
+        )
+
+
 class Agents:
     def __init__(self, run_id: str, models: dict[str, str] | None = None) -> None:
-        if not KEY_FILE.is_file():
-            raise SetupError(f"no API key at {KEY_FILE}")
+        check_key()
         self.name = f"teruji-{run_id}-agents"
         self.models = {**MODELS, **(models or {})}
         self.close()

@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from teruji import cli
+from teruji import agents, cli, demo
 from teruji.agents import MODELS
 from teruji.store import Store
 
@@ -17,7 +17,7 @@ def test_a_resumed_run_keeps_every_limit_that_is_not_given(tmp_path, monkeypatch
     store.start_run("r1", "pack", "repo", "head", {"max_usd": 2, "passes": 1})
     store.update("runs", "r1", finished=1, outcome="money limit")
     (tmp_path / "r1").mkdir()
-    for name in ("Pack", "Repo", "run_pack", "ready"):
+    for name in ("Pack", "Repo", "run_pack", "ready", "check_key"):
         monkeypatch.setattr(cli, name, MagicMock())
     monkeypatch.setattr(sys, "argv", ["teruji", "--state", str(tmp_path), "run", "--resume", "r1", *given])
     assert cli.main() == 0
@@ -59,7 +59,7 @@ def test_try_finds_the_bug_fast_and_without_ai(trying, tmp_path, capsys):
 
 def test_try_with_fix_shows_the_whole_loop_for_two_dollars(trying, tmp_path, monkeypatch, capsys):
     (tmp_path / "key").write_text("x")
-    monkeypatch.setattr(cli, "KEY_FILE", tmp_path / "key")
+    monkeypatch.setattr(agents, "KEY_FILE", tmp_path / "key")
     code, seen = trying("--fix")
     assert code == 0 and seen["fix"] and seen["suggest"] and seen["models"]["fixer"] == MODELS["fixer"]
     assert (seen["settings"]["hidden_passes"], seen["settings"]["max_usd"]) == (1, 2)
@@ -67,10 +67,35 @@ def test_try_with_fix_shows_the_whole_loop_for_two_dollars(trying, tmp_path, mon
 
 
 def test_try_with_fix_says_at_once_that_it_needs_a_key(trying, tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(cli, "KEY_FILE", tmp_path / "missing")
+    monkeypatch.setattr(agents, "KEY_FILE", tmp_path / "missing")
     code, seen = trying("--fix")
-    assert code == 2 and seen == {} and "--fix needs an Anthropic API key" in capsys.readouterr().err
+    said = capsys.readouterr().err
+    assert code == 2 and seen == {} and "needs an Anthropic API key" in said and "leave out --fix" in said
     assert not (tmp_path / "cache").exists()
+
+
+@pytest.fixture
+def running(tmp_path, monkeypatch, trying):
+    """`teruji run` on the sample app in `app`, up to the run itself."""
+    pack, repo = demo.make(tmp_path)
+    monkeypatch.setattr(agents, "KEY_FILE", tmp_path / "missing")
+
+    def call(*given):
+        command = ["teruji", "--state", str(repo.path / "state"), "run", "--pack", str(pack), "--repo", str(repo.path)]
+        monkeypatch.setattr(sys, "argv", [*command, *given])
+        return cli.main()
+
+    return repo, call
+
+
+def test_a_run_says_how_to_get_a_key_before_it_starts(running, tmp_path, capsys):
+    repo, call = running
+    assert call() == 2
+    said = capsys.readouterr()
+    for part in (str(tmp_path / "missing"), "platform.claude.com", "ANTHROPIC_API_KEY", "--no-fix"):
+        assert part in said.err
+    assert "run " not in said.out
+    assert call("--no-fix") == 0
 
 
 def test_progress_is_one_line_and_only_for_a_person(tmp_path, monkeypatch):
