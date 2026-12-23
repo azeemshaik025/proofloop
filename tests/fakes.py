@@ -89,16 +89,25 @@ class FakeAgents:
 
     def __init__(self, turns, verdicts=()):
         self.turns, self.verdicts, self.asked, self.try_texts = list(turns), list(verdicts), [], []
+        self.limits = []
 
     def ask(self, role, prompt, system, schema, *, work, evidence, notes, spent=0, session=None, **options):
         self.asked.append((role, prompt, session))
+        self.limits.append((role, options["max_usd"] - spent))
+        broke = Answer(
+            None, "error_max_budget_usd", options["max_usd"] - spent, options["max_usd"], 1, "s1", "fake", True
+        )
         (notes / "home").mkdir(parents=True, exist_ok=True)
         if role == "reviewer":
             verdict = self.verdicts.pop(0) if self.verdicts else "no_objection"
+            if verdict == "broke":
+                return broke
             data = {"verdict": verdict, "reason": "because"} if verdict else None
             return Answer(data, "" if data else "error_max_turns", 0.5, 0.5, 1, None, "fake")
         self.try_texts.append(options.get("try_text"))
         turn = self.turns.pop(0)
+        if turn == "broke":
+            return broke
         data = {"outcome": "fixed", "explanation": "Did it.", "commit_message": "Keep it right."}
         if callable(turn):
             said = turn(work)

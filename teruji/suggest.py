@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from teruji.check import falsifiable
-from teruji.fix import asked, charge
+from teruji.fix import allowance, asked, charge
 from teruji.loop import Loop
 from teruji.pack import Pack, Scenario, file_problems, read_yaml
 from teruji.profile import SCHEMA, STEPS
@@ -79,7 +79,7 @@ class Suggester:
                 loop, bug, "suggester",
                 lambda p=prompt, s=session, u=spent: self.agents.ask(
                     "suggester", p, SUGGESTER, SCHEMA, work=folder, evidence=evidence, notes=notes,
-                    writable=["cases"], max_turns=loop.settings.turns, max_usd=loop.settings.fixer_usd,
+                    writable=["cases"], max_turns=loop.settings.turns, max_usd=allowance(loop, u),
                     session=s, spent=u,
                 ),
             )  # fmt: skip

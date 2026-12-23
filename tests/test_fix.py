@@ -218,6 +218,42 @@ def test_what_a_broken_model_call_cost_is_counted(repo, tmp_path):
     assert loop.store.spent("r1") == 2 + 1 + 0.5
 
 
+def test_no_call_may_cost_more_than_the_run_has_left(repo, tmp_path):
+    loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1}, [{"b": 1, "n": 1}, {}], max_usd=3.5)
+    assert loop.run() == "settled"
+    assert agents.limits == [("fixer", 3), ("fixer", 2), ("reviewer", 1.5)]
+
+
+def test_fixers_that_work_side_by_side_share_what_is_left(repo, tmp_path):
+    loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1}, [{}, {}], max_usd=4, fixers=2)
+    loop.run()
+    assert agents.limits[:2] == [("fixer", 2)] * 2
+
+
+@pytest.mark.parametrize(
+    ("turns", "verdicts", "left"),
+    [(["broke", {}], [], ("fixer", 1, 1, "new", None)), ([{}], ["broke"], ("reviewer", 1, 1, "proven", None))],
+)
+def test_a_bug_waits_when_the_run_has_no_money_left(repo, tmp_path, turns, verdicts, left):
+    loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1}, turns, verdicts, max_usd=1.5)
+    assert loop.run() == "money limit"
+    assert state(loop) == ([("b", "open", None)], [left[1:]])
+    assert agents.asked[-1][0] == left[0] and loop.store.spent("r1") == 1.5
+    asked = len(agents.asked)
+    loop.store.reopen("r1")
+    assert loop.run() == "money limit" and len(agents.asked) == asked
+    loop.store.reopen("r1", {"max_usd": 10})
+    again = make_loop(repo, tmp_path, loop.head, loop.kit, fix=loop.fix, store=loop.store, hidden="xy")
+    assert again.run() == "settled"
+    assert [b[:2] for b in state(again)[0]] == [("b", "merged")]
+
+
+def test_a_fixer_that_uses_up_its_own_limit_has_failed(repo, tmp_path):
+    loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1}, ["broke"])
+    assert loop.run() == "settled"
+    assert state(loop) == ([("b", "parked", "no fix survived")], [(1, 1, "failed", "error_max_budget_usd")])
+
+
 def test_one_failed_start_does_not_reject_a_good_fix(repo, tmp_path):
     loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1}, [{}])
     real, failed = loop.kit.run, []

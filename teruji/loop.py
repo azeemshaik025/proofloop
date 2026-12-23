@@ -102,9 +102,12 @@ class Loop:
     def limit_reached(self) -> str | None:
         if time.time() - self.info["started"] > self.settings.max_hours * 3600:
             return "time limit"
-        if self.store.spent(self.run_id) >= self.settings.max_usd:
+        if self.money_left() <= 0:
             return "money limit"
         return None
+
+    def money_left(self) -> float:
+        return self.settings.max_usd - self.store.spent(self.run_id)
 
     def parked(self) -> set[str]:
         rows = self.store.rows("select scenario from bugs where run_id = ? and state = 'parked'", self.run_id)

@@ -28,6 +28,7 @@ class Answer:
     turns: int
     session: str | None
     model: str
+    capped: bool = False  # stopped because `max_usd` was used up
 
 
 class ModelError(SetupError):
@@ -101,13 +102,15 @@ class Agents:
         `on_try` answers the tool that `try_text` describes to the agent.
         `spent` and `max_usd` count the whole conversation when `session` continues an earlier one.
         """
+        model, left = self.models[role], max_usd - spent
+        if left <= 0:
+            return Answer(None, "no money left", 0, spent, 0, session, model, capped=True)
         home = notes / "home"
         home.mkdir(parents=True, exist_ok=True)
-        model = self.models[role]
         job = {
             "model": model, "prompt": prompt, "system": system, "schema": schema, "session": session,
             "tools": WRITE if writable else READ, "can_try": bool(on_try), "try_text": try_text,
-            "max_turns": max_turns, "max_usd": max_usd,
+            "max_turns": max_turns, "max_usd": left,  # the SDK does not count what a resumed session spent before
         }  # fmt: skip
         container = f"{self.name}-{role}-{os.urandom(4).hex()}"
         process = subprocess.Popen(
@@ -144,7 +147,7 @@ class Agents:
                         last = event.get("error") or event.get("line") or last
         except queue.Empty:
             # The real cost is unknown, so count the most it can have been
-            return Answer(None, f"no answer in {SECONDS} seconds", max_usd - spent, max_usd, 0, session, model)
+            return Answer(None, f"no answer in {SECONDS} seconds", left, max_usd, 0, session, model)
         except BrokenPipeError:
             pass
         finally:
@@ -161,4 +164,5 @@ class Agents:
         done = result["outcome"] == "success" and isinstance(result["data"], dict)
         problem = "" if done else f"{result['outcome']}: {result['errors'] or result['text']}"[:500]
         data = result["data"] if done else None
-        return Answer(data, problem, **used, session=result["session"], model=model)
+        capped = result["outcome"] == "error_max_budget_usd"
+        return Answer(data, problem, **used, session=result["session"], model=model, capped=capped)

@@ -47,8 +47,8 @@ def cases(loop):
 
 
 def test_a_suggestion_is_kept_for_a_person_and_changes_nothing_else(repo, tmp_path, pack):
-    loop, agents = studied(repo, tmp_path, pack, writes(new="/new"))
-    assert [role for role, *_ in agents.asked] == ["fixer", "reviewer", "suggester"]
+    loop, agents = studied(repo, tmp_path, pack, writes(new="/new"), max_usd=4)
+    assert agents.limits == [("fixer", 3), ("reviewer", 3), ("suggester", 2.5)]
     path = pack.dir / "discovered/rule--new.yml"
     assert path.read_text().startswith("# Suggested in run r1 after fixing b. Passes now.\n")
     assert yaml.safe_load(path.read_text())["labels"] == ["rule"]

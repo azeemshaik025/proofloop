@@ -82,11 +82,12 @@ class Store:
     def spent(self, run_id: str) -> float:
         return self.row("select coalesce(sum(usd), 0) as usd from costs where run_id = ?", run_id)["usd"]
 
-    def reopen(self, run_id: str) -> None:
-        """Continues a run that was killed or stopped. The time in between does not count towards its limit."""
+    def reopen(self, run_id: str, settings: dict | None = None) -> None:
+        """Continues a run that is not settled, with some settings changed. The time in between does not count."""
         run = self.row("select * from runs where id = ?", run_id)
-        if run["finished"] and not run["outcome"].startswith("stopped"):
+        if run["outcome"] == "settled":
             return
         latest = self.row("select max(at) as at from results where run_id = ?", run_id)["at"]
         used = (run["finished"] or latest or run["started"]) - run["started"]
-        self.update("runs", run_id, started=time.time() - used, finished=None, outcome=None)
+        changed = json.dumps({**json.loads(run["settings"]), **(settings or {})})
+        self.update("runs", run_id, started=time.time() - used, finished=None, outcome=None, settings=changed)

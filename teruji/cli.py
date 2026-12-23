@@ -24,6 +24,7 @@ from teruji.suggest import Suggester
 def cmd_run(args) -> int:
     args.state.mkdir(parents=True, exist_ok=True)
     store = Store(args.state / "teruji.db")
+    settings = {f.name: getattr(args, f.name) for f in fields(Settings) if getattr(args, f.name) is not None}
     if args.resume:
         row = store.row("select * from runs where id = ?", args.resume)
         if not row:
@@ -34,14 +35,13 @@ def cmd_run(args) -> int:
             raise PackError("needs --pack and --repo, or --resume")
         pack, repo = Pack(args.pack), Repo(args.repo)
         run_id = time.strftime("%m%d-%H%M-") + secrets.token_hex(2)
-        settings = {f.name: getattr(args, f.name) for f in fields(Settings)}
     pack.require_lock()
     if not args.resume:
         base = repo.sha(args.ref)
         if repo.has("stabilized") and not repo.contains(base, "stabilized"):
             raise PackError("`stabilized` has fixes that are not in this commit: use --ref stabilized")
         store.start_run(run_id, str(pack.dir), str(repo.path), base, asdict(Settings(**settings)))
-    store.reopen(run_id)
+    store.reopen(run_id, settings)
     print(f"run {run_id}", flush=True)
     work, models = args.state / run_id, {r: getattr(args, r) for r in MODELS}
     run_pack(store, run_id, pack, repo, work, models, not args.no_fix, not args.no_suggest)
@@ -159,8 +159,9 @@ def main() -> int:
     run.add_argument("--pack", type=Path)
     run.add_argument("--repo", type=Path, help="git repository under test")
     run.add_argument("--ref", default="HEAD", help="commit to start from")
-    run.add_argument("--resume", metavar="RUN", help="continue an interrupted run")
+    run.add_argument("--resume", metavar="RUN", help="continue a run, with any limit given here")
     add_settings(run)
+    run.set_defaults(**{f.name: None for f in fields(Settings)})  # so that a resumed run knows which ones were given
     run.add_argument("--no-fix", action="store_true", help="only find bugs")
     run.add_argument("--no-suggest", action="store_true", help="do not look for missing tests around each fix")
     run.set_defaults(call=cmd_run)

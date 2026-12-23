@@ -16,13 +16,14 @@ def ask(tmp_path, monkeypatch):
     """Runs `ask` against a program that prints one result instead of an agent in a container."""
     monkeypatch.setattr(agents, "docker", lambda *args, **options: None)
 
-    def call(result):
+    def call(result, **options):
         fake = object.__new__(Agents)
         fake.name, fake.models = "x", {"fixer": "m"}
         line = json.dumps({"event": "result", **EMPTY, **result}) if result else "exec: python: not found"
-        code = f"input(); print({line!r})"
+        code = f"open({str(tmp_path / 'job.json')!r}, 'w').write(input()); print({line!r})"
         fake.command = lambda *args: [sys.executable, "-c", code]
-        return fake.ask("fixer", "", "", {}, work=tmp_path, evidence=tmp_path, notes=tmp_path, max_turns=1, max_usd=3)
+        folders = {"work": tmp_path, "evidence": tmp_path, "notes": tmp_path}
+        return fake.ask("fixer", "", "", {}, **folders, max_turns=1, max_usd=3, **options)
 
     return call
 
@@ -36,6 +37,19 @@ def test_a_good_answer(ask):
 def test_an_agent_that_reaches_its_limit_has_no_answer(ask, outcome):
     answer = ask({**DATA, "outcome": outcome, "is_error": True, "data": None, "errors": ["limit"]})
     assert answer.data is None and outcome in answer.problem
+    assert answer.capped == (outcome == "error_max_budget_usd")
+
+
+def test_a_resumed_call_gets_only_what_is_left(ask, tmp_path):
+    answer = ask({**DATA, "usd": 2.5}, session="s1", spent=1)
+    assert json.loads((tmp_path / "job.json").read_text())["max_usd"] == 2
+    assert (answer.usd, answer.total_usd) == (1.5, 2.5)
+
+
+def test_a_call_with_nothing_left_does_not_start(ask, tmp_path):
+    answer = ask(DATA, session="s1", spent=3)
+    assert (answer.data, answer.usd, answer.total_usd, answer.capped) == (None, 0, 3, True)
+    assert answer.problem and not (tmp_path / "job.json").exists()
 
 
 @pytest.mark.parametrize(

@@ -1,6 +1,7 @@
 """Fixes one bug: agents propose, code proves, a reviewer may block, and the smallest proven change is merged."""
 
 import json
+import math
 import re
 import shutil
 from collections.abc import Callable
@@ -104,6 +105,16 @@ def asked(loop: Loop, bug, role: str, call: Callable):
     return loop.trusted(once)
 
 
+def allowance(loop: Loop, spent: float = 0, share: float = math.inf) -> float:
+    """The most that a conversation may cost in all: its own limit, or less if the run has less left."""
+    return min(loop.settings.fixer_usd, spent + min(share, loop.money_left()))
+
+
+def cut_short(loop: Loop, answer) -> bool:
+    """The run's money ended this call, not its own limit. Its step stays open, for a run that is resumed with more."""
+    return answer.capped and answer.total_usd < loop.settings.fixer_usd
+
+
 def charge(loop: Loop, bug, role: str, answer) -> None:
     loop.store.add(
         "costs", run_id=loop.run_id, bug_id=bug["id"], role=role, model=answer.model, usd=answer.usd,
@@ -157,16 +168,19 @@ class Fixer:
         return loop.work / "attempts" / f"{attempt['bug_id']}-{attempt['fixer']}" / f"round{round_ or attempt['round']}"
 
     def propose(self, loop: Loop, bug, waiting: list, attempts: list) -> None:
+        share = loop.money_left() / len(waiting)
+
         def ask(attempt):
-            return attempt, asked(loop, bug, "fixer", lambda: self.ask_fixer(loop, bug, attempt, attempts))
+            return attempt, asked(loop, bug, "fixer", lambda: self.ask_fixer(loop, bug, attempt, attempts, share))
 
         with ThreadPoolExecutor(len(waiting)) as pool:
             for attempt, answer in pool.map(ask, waiting):
                 with loop.store.together():
                     charge(loop, bug, "fixer", answer)
-                    loop.store.update("attempts", attempt["id"], **self.outcome(loop, bug, attempt, answer))
+                    if not cut_short(loop, answer):
+                        loop.store.update("attempts", attempt["id"], **self.outcome(loop, bug, attempt, answer))
 
-    def ask_fixer(self, loop: Loop, bug, attempt, attempts: list):
+    def ask_fixer(self, loop: Loop, bug, attempt, attempts: list, share: float):
         """Starts from a clean copy every time, so an interrupted round leaves nothing behind."""
         folder, evidence = self.folder(loop, attempt), self.folder(loop, attempt) / "evidence"
         shutil.rmtree(folder, ignore_errors=True)
@@ -205,7 +219,7 @@ class Fixer:
             "fixer", prompt, FIXER.format(folders=folders, **told), FIX_SCHEMA,
             work=folder / "src", evidence=evidence, notes=folder, writable=self.writable, on_try=on_try,
             try_text=told["tool"],
-            max_turns=loop.settings.turns, max_usd=loop.settings.fixer_usd, spent=spent,
+            max_turns=loop.settings.turns, max_usd=allowance(loop, spent, share), spent=spent,
             session=json.loads(earlier[-1]["session"])["id"] if earlier else None,
         )  # fmt: skip
 
@@ -400,12 +414,14 @@ class Fixer:
             return self.agents.ask(
                 "reviewer", prompt, REVIEWER, REVIEW_SCHEMA, work=loop.source(attempt["head"]),
                 evidence=notes / "evidence", notes=notes, max_turns=loop.settings.turns,
-                max_usd=loop.settings.fixer_usd,
+                max_usd=allowance(loop),
             )  # fmt: skip
 
         for n in (1, 2):
             answer = asked(loop, bug, "reviewer", lambda n=n: ask(folder / f"review{n}"))
             charge(loop, bug, "reviewer", answer)
+            if cut_short(loop, answer):
+                return
             if answer.data:
                 break
         verdict = answer.data or {"verdict": "block", "reason": f"the reviewer gave no answer: {answer.problem}"}
