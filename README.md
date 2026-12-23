@@ -6,7 +6,7 @@ Teruji tests what your app promises, fixes what's broken, revalidates the fix an
 
 | A promise | A broken promise | A fix |
 |---|---|---|
-| "Only its author and editors can see a draft." | Bob opens Alice's draft, and he can read it. | One line of code changes. Bob gets a 404. |
+| Only you can see your email address. | It's on your public profile. | It's private again. |
 
 ## It doesn't stop at the fix
 
@@ -19,7 +19,7 @@ You choose which new tests join, and the next run uses them.
 
 The fixes and the new tests are written by an AI model from Anthropic, with your own API key. Finding bugs uses no AI and sends nothing.
 
-In the run above, on 22 December 2026, 121 tests passed after the fix. It took 5 minutes and cost $0.32. The fix waits on a branch called `stabilized` until you merge it. Your `main` is never changed, and nothing is pushed.
+In the run above, on 22 December 2026, 119 tests passed after the fix. It took 4 minutes and cost $0.31. The fix waits on a branch called `stabilized` until you merge it. Your `main` is never changed, and nothing is pushed.
 
 ## Set up
 
@@ -81,7 +81,7 @@ draft-private:
     For anyone else, every request about it returns 404.
 ```
 
-Each promise has tests. [This one](packs/blog/scenarios/draft-private--another-user.yml) is Bob opening Alice's draft.
+[One of its tests](packs/blog/scenarios/draft-private--another-user.yml) lets another user open the draft, and expects a 404.
 
 ## Questions
 
@@ -93,7 +93,7 @@ Each promise has tests. [This one](packs/blog/scenarios/draft-private--another-u
 | Which languages work? | It talks to your app over HTTP, so the language shouldn't matter. We've only tried Python. |
 | Does it use my own tests? | No, it writes and runs its own. |
 | What if a promise is wrong? | Teruji can tell you so. Then the code stays as it is, and you decide. |
-| How good is it? | We planted 40 bugs, and it fixed 30, with no wrong fixes and no false alarms. But it was our own small app, and the same AI wrote the bugs, so expect less on yours. [All results](exam/score.md) |
+| How good is it? | We planted 40 bugs. It fixed 30 and missed 10, with no wrong fixes and no false alarms. But it was our own small app, and the same AI wrote the bugs, so expect less on yours. [All results](exam/score.md) |
 
 ## What's next
 
