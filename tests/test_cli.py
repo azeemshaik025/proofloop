@@ -98,6 +98,16 @@ def test_a_run_says_how_to_get_a_key_before_it_starts(running, tmp_path, capsys)
     assert call("--no-fix") == 0
 
 
+def test_a_run_says_once_that_uncommitted_changes_are_not_tested(running, capsys):
+    repo, call = running
+    for _ in range(2):  # the second time, the folder of the first run is there
+        assert call("--no-fix") == 0
+        assert "not committed" not in capsys.readouterr().out
+    (repo.path / "new.py").write_text("1")
+    assert call("--no-fix") == 0
+    assert capsys.readouterr().out.count("Some changes are not committed, so they are not tested.") == 1
+
+
 def test_after_a_squash_the_old_branch_is_in_the_way_until_it_is_deleted(running, tmp_path, capsys):
     repo, call = running
     old = repo.sha("HEAD")
