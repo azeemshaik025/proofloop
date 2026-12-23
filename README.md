@@ -4,7 +4,7 @@ Makes your code keep its promises.
 
 You decide what your software promises. Teruji tests every promise, and fixes what it finds broken. An AI writes each fix, but Teruji keeps it only if it passes every test, including tests that AI never saw.
 
-Works with API backends. Teruji has only been tested on our own sample app, where it found and fixed 30 of 40 bugs we planted, with no wrong fixes and no false alarms on 30 copies without a bug ([score](exam/score.md)). It finds only what a promise covers, and the same AI model wrote those bugs, the tests and the fixes, so expect less on other projects.
+Works with API backends for now. More is on the way. Teruji has only been tested on our own sample app, where it found and fixed 30 of 40 bugs we planted, with no wrong fixes and no false alarms on 30 copies without a bug ([score](exam/score.md)). It finds only what a promise covers, and the same AI model wrote those bugs, the tests and the fixes, so expect less on other projects.
 
 ## How it works
 
@@ -31,7 +31,7 @@ git -C /tmp/blog commit -qam "Let anyone read a draft"
 uv run teruji run --pack packs/blog --repo /tmp/blog --passes 1 --no-fix
 ```
 
-The `perl` line plants a bug: anyone can now open another user's draft. Teruji reports it 5 times, once for each test it breaks, because the sample app's docs promise that only a draft's author and editors can see it. After the first start, this takes about 2 minutes. This only finds bugs, and costs nothing. Leave out `--no-fix` to fix bugs too. Fixing calls an AI and costs money: a run stops at $50 unless you set a lower cap, such as `--max-usd 2`. After each fix the AI also suggests missing tests, which wait in `packs/blog/discovered/` until you accept them. `--no-suggest` turns that off.
+The `perl` line plants a bug: anyone can now open another user's draft. Teruji reports it once for each test it breaks, because the sample app's docs promise that only a draft's author and editors can see it. This takes a few minutes. This only finds bugs, and costs nothing. Leave out `--no-fix` to fix bugs too. Fixing calls an AI and costs money: a run stops at $50 unless you set a lower cap, such as `--max-usd 2`. After each fix the AI also suggests missing tests, which wait in `packs/blog/discovered/` until you accept them. `--no-suggest` turns that off.
 
 On your own backend, which needs PostgreSQL, a Dockerfile, an OpenAPI file and docs:
 
