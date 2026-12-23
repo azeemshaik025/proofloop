@@ -232,9 +232,8 @@ SETTINGS_HELP = {
 
 def add_settings(command) -> None:
     for f in fields(Settings):
-        command.add_argument(
-            f"--{f.name.replace('_', '-')}", type=f.type, default=f.default, help=SETTINGS_HELP[f.name]
-        )
+        told = f"{SETTINGS_HELP[f.name]} (default {f.default})"
+        command.add_argument(f"--{f.name.replace('_', '-')}", type=f.type, default=f.default, help=told)
     for role, model in MODELS.items():
         command.add_argument(f"--{role}", metavar="MODEL", default=model, help=f"model for the {role}")
 

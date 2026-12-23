@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import sys
 import time
 from unittest.mock import MagicMock
@@ -137,6 +138,18 @@ def test_a_run_that_has_no_commit_to_test_says_so_in_one_line(running, tmp_path,
         said = capsys.readouterr()
         assert told in said.err and given[1] in said.err and said.err.count("\n") == 1
         assert "run " not in said.out
+
+
+def test_every_option_of_a_run_is_explained(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["teruji", "run", "--help"])
+    with pytest.raises(SystemExit):
+        cli.main()
+    shown = " ".join(capsys.readouterr().out.split("options:")[1].split())
+    options = re.split(r" (?=--[a-z])", shown)[1:]
+    assert len(options) >= 18
+    # An option without a help text shows only its name and a placeholder in capitals
+    assert not [o for o in options if re.fullmatch(r"--[a-z-]+( [A-Z_]+)?", o)]
+    assert "(default 50)" in shown
 
 
 def test_progress_is_one_line_and_only_for_a_person(tmp_path, monkeypatch):
