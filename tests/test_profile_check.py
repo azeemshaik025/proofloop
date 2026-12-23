@@ -428,7 +428,8 @@ def test_the_check_says_what_to_ask_what_waits_and_how_to_start(repo, folder, ru
     assert code == 0 and "5 promises that the app breaks, as a person confirmed" in text
     assert "7 promises for the person to decide about after this run" in text and "rule12" in text
     assert f"My Teruji profile is in {folder}. Run `teruji profile guide`" in text and '"After a run"' in text
-    command = shlex.split(text[text.index("teruji run") : text.index("--no-fix")])
+    monkeypatch.setattr("teruji.agents.KEY_FILE", tmp_path / "missing")
+    command = shlex.split(text[text.index("teruji run") : text.index("--no-fix")]) + ["--no-fix"]
     assert teruji(*command[1:])[0] == 0
     assert len(list((folder / "runs").glob("*/report.md"))) == 1 and not (tmp_path / "state").exists()
     assert "about 5 of these 7" in said("check", "--repo", repo.path)[1]
