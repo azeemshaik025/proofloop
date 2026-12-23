@@ -21,16 +21,18 @@ Why it is built this way is in the [decision records](docs/adr/). A change to on
 
 ## Rules that keep the results honest
 
-- Code decides. An agent may propose a fix or a scenario, or block a fix. It never decides that something passed.
-- A fixer never sees the pack, the hidden scenarios or the git history of the app.
-- The loop does not know about HTTP, Docker or databases. That belongs in the kit.
+A pack is the folder with your promises and their tests. In its files, a promise is a `rule` and a test is a `scenario`.
+
+- Code decides. An AI may propose a fix or a test, or block a fix. It never decides that something passed.
+- The AI that fixes a bug never sees the pack's files, the hidden tests or the app's git history.
+- The loop (`teruji/loop.py`) does not know about HTTP, Docker or databases. That belongs in the kit (`teruji/kit/`).
 - A broken setup stops the run. It is never reported as a bug in the app.
 - Expected results come from the docs of the app under test, never from its code.
-- Do not change the framework or a pack to pass an exam bug you have read. Write new bugs instead.
+- Do not change Teruji or a pack to pass an exam bug you have read. Write new bugs instead.
 
 ## Change a pack
 
-`teruji approve packs/blog --source targets/blog` locks the pack, and a run refuses a pack that changed after its lock, so commit `pack.lock` with your change. Each rule needs an exact quote from the docs, at least 1 scenario and at least 2 hidden ones.
+`teruji approve packs/blog --source targets/blog` locks the pack, and a run refuses a pack that changed after its lock, so commit `pack.lock` with your change. Each promise quotes the docs word for word, and needs at least 1 test and 2 hidden ones.
 
 ## Open a pull request
 

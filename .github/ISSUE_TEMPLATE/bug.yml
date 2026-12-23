@@ -11,7 +11,7 @@ body:
   - type: textarea
     attributes:
       label: How to repeat it
-      description: The smallest repository, pack or scenario that shows it. A link is fine.
+      description: The smallest app, pack or test that shows it. A link is fine.
     validations:
       required: true
   - type: input
