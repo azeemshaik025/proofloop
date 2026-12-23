@@ -1,5 +1,6 @@
 """Checks a pack against the running app before anyone approves it."""
 
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -20,22 +21,36 @@ def falsifiable(result: Result) -> list[tuple[str, str]]:
     return sorted(set(found))
 
 
-def check(kit: Kit, pack: Pack, src: Path, settled: set[str] | None = None, workers: int = WORKERS) -> dict:
+def digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def check(
+    kit: Kit, pack: Pack, src: Path, settled: set[str] | None = None, workers: int = WORKERS, version: str = ""
+) -> dict:
     """Problems with the pack itself, rules the app already breaks, and scenarios that notice nothing.
 
-    `settled` remembers scenarios that need no second look while a pack is being written.
+    `settled` remembers scenarios that need no second look. With another `version` of the code they run again, but
+    nobody has to falsify their answers again.
     """
     report = {"problems": pack.problems(), "guesses": pack.guesses(src), "broken": [], "weak": []}
     if report["problems"]:
         return report
     build = kit.build(src, "check")
-    if kit.snapshot(build) != kit.snapshot(build):
+    tables = kit.snapshot(build)
+    if not tables:
+        report["problems"].append(
+            "the database has no tables after the app has started, so the app keeps its data somewhere else. "
+            "Set `env` and `migrate` so that it uses {db_url}"
+        )
+        return report
+    if tables != kit.snapshot(build):
         report["problems"].append("two resets gave different data")
     settled = set() if settled is None else settled
     files = [pack.dir / name for name in ("app.yaml", pack.app["openapi"], "Dockerfile")]
     setup = "".join(p.read_text() for p in files if p.is_file())
-    keys = {s: setup + s.path.read_text() for s in (*pack.scenarios, *pack.hidden)}
-    everything = [s for s, key in keys.items() if key not in settled]
+    keys = {s: digest(setup + s.path.read_text()) for s in (*pack.scenarios, *pack.hidden)}
+    everything = [s for s, key in keys.items() if key + version not in settled]
 
     def tampered(job: tuple[Scenario, tuple[str, str]]) -> str | None:
         scenario, how = job
@@ -49,10 +64,10 @@ def check(kit: Kit, pack: Pack, src: Path, settled: set[str] | None = None, work
                 validators = sorted({f["validator"] for f in result.failures})
                 shown = kit.describe(result.evidence)
                 report["broken"].append({"scenario": scenario.id, "validators": validators, "shown": shown})
-        jobs = [(s, how) for s, r in results.items() if r.passed for how in falsifiable(r)]
+        jobs = [(s, how) for s, r in results.items() if r.passed and keys[s] not in settled for how in falsifiable(r)]
         weak = list(pool.map(tampered, jobs))
     report["weak"] = [w for w in weak if w]
     unsure = {s for (s, _), w in zip(jobs, weak, strict=True) if w}
-    settled |= {keys[s] for s, r in results.items() if r.passed and s not in unsure}
+    settled |= {key for s, r in results.items() if r.passed and s not in unsure for key in (keys[s], keys[s] + version)}
     report["runs"] = len(everything) + len(jobs)
     return report

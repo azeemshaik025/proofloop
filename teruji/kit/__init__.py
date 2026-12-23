@@ -370,7 +370,7 @@ class Kit:
         return " union all ".join(
             f"select '{t}', md5(coalesce(string_agg(x::text, chr(10) order by x::text), '')) from \"{t}\" x"
             for t in names if t not in skip
-        )  # fmt: skip
+        ) or "select '', '' where false"  # fmt: skip
 
     def _tables(self, db: psycopg.Connection) -> dict[str, list]:
         names = [t for (t,) in db.execute("select tablename from pg_tables where schemaname = 'public' order by 1")]

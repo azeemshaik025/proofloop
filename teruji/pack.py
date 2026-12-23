@@ -10,6 +10,7 @@ KINDS = {"api-backend"}
 MIN_HIDDEN = 2
 FILE_KEYS = {"desc", "labels", "vars", "steps"}
 STEP_KEYS = {"desc", "req", "db", "exec", "test", "bind"}
+PERSON, PROMISES = "person", "promises.md"  # the source of a rule that no doc holds, and the file with their words
 
 
 class PackError(Exception):
@@ -93,14 +94,15 @@ class Pack:
         return found
 
     def guesses(self, source: Path) -> list[str]:
-        """Rules whose quote is not in the file they name."""
+        """Rules whose quote is not in the file they name, or not among the words that a person said."""
         texts: dict[str, str] = {}
         found = []
         for rule_id, rule in self.rules.items():
             name = rule.get("source", "")
-            path = (source / name).resolve()
+            root = self.dir if name == PERSON else source
+            path = (root / (PROMISES if name == PERSON else name)).resolve()
             if name not in texts:
-                inside = path.is_relative_to(source.resolve()) and path.is_file()
+                inside = path.is_relative_to(root.resolve()) and path.is_file()
                 texts[name] = squash(path.read_text()) if inside else ""
             if not rule.get("quote") or squash(rule["quote"]) not in texts[name]:
                 found.append(rule_id)
