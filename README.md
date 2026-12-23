@@ -28,13 +28,13 @@ The fixes and the new tests are written by an AI model from Anthropic, with your
 > [!NOTE]
 > Works with API backends for now. More is on the way.
 
-You need [uv](https://docs.astral.sh/uv/) and a running Docker. This one command breaks a copy of our sample app and finds the bug. It takes a few minutes, costs nothing and needs no API key. We've only tried it on a Mac with Apple silicon and Colima.
+You need [uv](https://docs.astral.sh/uv/), git and a running Docker. This one command copies our sample blog app, plants a bug that lets anyone read a draft, and looks for it. It takes a few minutes, costs nothing and needs no API key. We've only tried it on a Mac with Apple silicon and Colima.
 
 ```sh
 uvx --from git+https://github.com/terujihq/teruji teruji try
 ```
 
-You get a report of the broken promises and the tests that failed.
+You get a report of the broken promises and the tests that failed. In ours, 5 of 115 tests failed and showed 2 broken promises, both from that one bug.
 
 To see the whole loop, with the fix and the search for new tests, save an Anthropic API key in `~/.config/teruji/anthropic-key` and add `--fix`. It stops at $2.
 

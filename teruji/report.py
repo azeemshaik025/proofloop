@@ -1,6 +1,7 @@
 import json
 import re
 from pathlib import Path
+from shlex import quote
 
 from teruji.loop import NO_FIXER
 from teruji.pack import PackError, read_yaml, squash
@@ -88,7 +89,7 @@ def headline(store: Store, run, promises: dict[str, list], no_fix: bool) -> list
     tests = sum(map(len, promises.values()))
     if no_fix:
         out = [f"{some(len(promises), 'promise')} {'is' if len(promises) == 1 else 'are'} broken. "
-               f"{some(tests, 'test')} failed. --no-fix is on, so nothing was fixed."]  # fmt: skip
+               f"{some(tests, 'test')} failed. This run only looked for bugs, so nothing was fixed."]  # fmt: skip
         return out + ["One mistake in the code can make several tests fail."] * (tests > len(promises))
     if promises:
         states = [state(bugs) for bugs in promises.values()]
@@ -129,8 +130,16 @@ def report(store: Store, run_id: str) -> str:
         *headline(store, run, promises, no_fix),
         "",
         f"Outcome: {run['outcome'] or 'still running'}. {count['runs']} runs of {count['scenarios']} tests "
-        f"in {minutes:.0f} minutes, ${store.spent(run_id):.2f}.",
+        f"in {some(round(minutes), 'minute')}, ${store.spent(run_id):.2f}.",
     ]
+    if run["outcome"] in ("money limit", "time limit"):
+        option = "--max-usd" if run["outcome"] == "money limit" else "--max-hours"
+        folder = store.path.parent
+        place = "" if folder == Path("state").resolve() else f"--state {quote(str(folder))} "
+        out[-1] += (
+            " So not everything was done, and suggesting missing tests comes last. "
+            f"To continue, use `teruji {place}run --resume {run_id} {option}` and a higher number."
+        )
     if run["head"] != run["base"]:
         out += ["", f"Fixes are on `stabilized` at {run['head'][:12]}, starting from {run['base'][:12]}."]
     for rule_id, broken in sorted(promises.items(), key=lambda p: list(STATES).index(state(p[1]))):

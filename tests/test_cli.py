@@ -1,10 +1,13 @@
+import io
 import json
 import sys
-from unittest.mock import Mock
+import time
+from unittest.mock import MagicMock
 
 import pytest
 
 from teruji import cli
+from teruji.agents import MODELS
 from teruji.store import Store
 
 
@@ -14,8 +17,80 @@ def test_a_resumed_run_keeps_every_limit_that_is_not_given(tmp_path, monkeypatch
     store.start_run("r1", "pack", "repo", "head", {"max_usd": 2, "passes": 1})
     store.update("runs", "r1", finished=1, outcome="money limit")
     (tmp_path / "r1").mkdir()
-    for name in ("Pack", "Repo", "run_pack"):
-        monkeypatch.setattr(cli, name, Mock())
+    for name in ("Pack", "Repo", "run_pack", "ready"):
+        monkeypatch.setattr(cli, name, MagicMock())
     monkeypatch.setattr(sys, "argv", ["teruji", "--state", str(tmp_path), "run", "--resume", "r1", *given])
     assert cli.main() == 0
     assert json.loads(store.row("select settings from runs")["settings"]) == {"max_usd": limit, "passes": 1}
+
+
+@pytest.fixture
+def trying(tmp_path, monkeypatch):
+    """`teruji try` up to the run itself."""
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "ready", MagicMock())
+    seen = {}
+
+    def run_pack(store, run_id, pack, repo, work, models, fix, suggest):
+        settings = json.loads(store.row("select settings from runs")["settings"])
+        work.mkdir()
+        seen.update(settings=settings, fix=fix, suggest=suggest, models=models, app=repo.path, pack=pack.dir)
+        store.update("runs", run_id, finished=time.time(), outcome="settled")
+        if fix:
+            repo.set_branch("stabilized", repo.sha("main"))
+
+    monkeypatch.setattr(cli, "run_pack", run_pack)
+
+    def call(*given):
+        monkeypatch.setattr(sys, "argv", ["teruji", "try", *given])
+        return cli.main(), seen
+
+    return call
+
+
+def test_try_finds_the_bug_fast_and_without_ai(trying, tmp_path, capsys):
+    code, seen = trying()
+    assert code == 0 and not seen["fix"]
+    assert (seen["settings"]["passes"], seen["settings"]["hidden_passes"]) == (1, 0)
+    assert seen["app"].is_relative_to((tmp_path / "cache/try").resolve()) and seen["pack"].parent == seen["app"].parent
+    out = capsys.readouterr().out
+    assert f"The app is in {seen['app']}" in out and "report.md" in out and "run the same command with `--fix`" in out
+
+
+def test_try_with_fix_shows_the_whole_loop_for_two_dollars(trying, tmp_path, monkeypatch, capsys):
+    (tmp_path / "key").write_text("x")
+    monkeypatch.setattr(cli, "KEY_FILE", tmp_path / "key")
+    code, seen = trying("--fix")
+    assert code == 0 and seen["fix"] and seen["suggest"] and seen["models"]["fixer"] == MODELS["fixer"]
+    assert (seen["settings"]["hidden_passes"], seen["settings"]["max_usd"]) == (1, 2)
+    assert "log -p main..stabilized" in capsys.readouterr().out
+
+
+def test_try_with_fix_says_at_once_that_it_needs_a_key(trying, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "KEY_FILE", tmp_path / "missing")
+    code, seen = trying("--fix")
+    assert code == 2 and seen == {} and "--fix needs an Anthropic API key" in capsys.readouterr().err
+    assert not (tmp_path / "cache").exists()
+
+
+def test_progress_is_one_line_and_only_for_a_person(tmp_path, monkeypatch):
+    store = Store(tmp_path / "teruji.db")
+    store.start_run("r1", "pack", "repo", "head", {})
+    for name, passed in (("a", 1), ("a", 0), ("b", 1)):
+        store.add("results", run_id="r1", head="h", scenario=name, purpose="clean", passed=passed, seconds=1,
+                  failures=[], evidence="")  # fmt: skip
+    store.add("costs", run_id="r1", role="fixer", model="m", usd=0.25)
+    assert cli.progress(store, "r1", 9) == "2 of 9 tests have run, 1 failed. 3 runs, $0.25"
+
+    class Screen(io.StringIO):
+        def isatty(self):
+            return self.person
+
+    for person in (True, False):
+        screen = Screen()
+        screen.person = person
+        monkeypatch.setattr(sys, "stdout", screen)
+        with cli.watching(tmp_path / "teruji.db", "r1", 9, every=0.01):
+            time.sleep(0.1)
+        assert ("2 of 9 tests" in screen.getvalue()) == person
+        assert not person or screen.getvalue().endswith("\r\033[K")

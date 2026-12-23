@@ -23,6 +23,7 @@ from teruji.pack import Pack, Scenario
 POSTGRES = "postgres:17-alpine"
 PYTHON = "python:3.13-slim"
 TOOLS = Path(__file__).parents[2] / ".cache/bin"
+CACHE = Path.home() / ".cache/teruji"  # in the home folder, because Colima shares no other with containers
 START_SECONDS = 60
 SCENARIO_SECONDS = 60
 CRASH_PATTERNS = ["Traceback (most recent call last)", "Internal Server Error"]
@@ -106,7 +107,7 @@ class Kit:
         self.pack, self.app, self.out = pack, pack.app, Path(out).resolve()
         self.name = f"teruji-{run_id}"
         self.password, self.root_password = secrets.token_hex(12), secrets.token_hex(12)
-        found = shutil.which(runn, path=f"{os.environ['PATH']}{os.pathsep}{TOOLS}")
+        found = shutil.which(runn, path=os.pathsep.join([os.environ["PATH"], str(TOOLS), str(CACHE / "bin")]))
         if not found:
             raise SetupError(f"{runn} is not installed")
         self.runn = str(Path(found).resolve())

@@ -1,5 +1,6 @@
 import threading
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fakes import FakeKit, app, make_loop
@@ -61,13 +62,31 @@ def test_a_bug_too_rare_to_measure_needs_59_passes(repo, tmp_path):
     assert (bug["label"], bug["failure_rate"], bug["passes"]) == ("sometimes", 0, 59)
 
 
-def test_a_failure_drops_the_runs_that_are_still_waiting(repo, tmp_path):
-    loop = make_loop(repo, tmp_path, app(repo, tmp_path, {"a": 1}), FakeKit(delay=0.02), workers=2)
+def test_a_failure_drops_the_runs_that_are_still_waiting(repo, tmp_path, monkeypatch):
+    loop = make_loop(repo, tmp_path, app(repo, tmp_path, {"a": 1}), workers=2)
+    jobs, dropped, run = [], threading.Event(), loop.kit.run
+
+    class Pool(ThreadPoolExecutor):
+        def submit(self, *args):
+            job = super().submit(*args)
+            jobs.append(job)
+            job.add_done_callback(lambda job: job.cancelled() and job is jobs[-1] and dropped.set())
+            return job
+
+    def play(scenario, build):
+        # `a` fails at once. The others last until the last waiting run is dropped, or for a while if none ever is
+        if scenario.id != "a":
+            dropped.wait(timeout=1)
+        return run(scenario, build)
+
+    monkeypatch.setattr("teruji.loop.ThreadPoolExecutor", Pool)
+    loop.kit.run = play
     worker = threading.Thread(target=loop.step, daemon=True)
     worker.start()
-    worker.join(timeout=3)
+    worker.join(timeout=30)
     assert not worker.is_alive()
-    assert len(loop.kit.calls) < 6
+    # At most `a`, the run next to it, and the one that took the place of `a` before the rest was dropped
+    assert len(jobs) == 8 and len(loop.kit.calls) <= 3
 
 
 def test_two_scenarios_with_one_cause_get_a_bug_each(repo, tmp_path):

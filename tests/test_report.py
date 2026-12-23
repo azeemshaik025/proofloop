@@ -1,4 +1,6 @@
 import json
+import time
+from pathlib import Path
 
 import pytest
 
@@ -118,7 +120,7 @@ def test_failed_tests_stand_under_the_promise_that_they_break(run):
     bug("polite--hello", "polite", label="sometimes", failure_rate=0.4)
     text = report(store, "r1")
     assert text.startswith(
-        "# Run r1\n\n2 promises are broken. 3 tests failed. --no-fix is on, so nothing was fixed.\n"
+        "# Run r1\n\n2 promises are broken. 3 tests failed. This run only looked for bugs, so nothing was fixed.\n"
         "One mistake in the code can make several tests fail.\n"
     )
     assert (
@@ -128,7 +130,7 @@ def test_failed_tests_stand_under_the_promise_that_they_break(run):
     ) in text
     assert "## Not fixed: Always say thanks.\n\nIn your own words (polite). 1 test failed.\n" in text
     assert "  - Fails in 40% of its runs\n" in text
-    assert NO_FIXER not in text and "parked" not in text and "bug" not in text
+    assert NO_FIXER not in text and "parked" not in text and "bug" not in text.split("## ", 1)[1]
 
 
 def test_a_promise_is_fixed_only_when_all_its_bugs_are(run):
@@ -151,13 +153,27 @@ def test_a_run_that_was_cut_off_says_what_is_open(run):
     store.update("runs", "r1", outcome="money limit")
     text = report(store, "r1")
     assert "\n1 promise was broken: 1 unfinished. 1 test failed.\n" in text and "Outcome: money limit." in text
+    assert (
+        f"To continue, use `teruji --state {store.path.parent} run --resume r1 --max-usd` and a higher number." in text
+    )
     assert "## Unfinished: Always say thanks." in text and "  - Not confirmed yet\n" in text
+
+
+def test_the_default_folder_is_not_named_in_the_command_that_continues(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    Path("state").mkdir()
+    store = Store(Path("state/teruji.db"))
+    store.start_run("r1", "pack", "repo", "h1", {})
+    store.update("runs", "r1", finished=time.time(), outcome="time limit")
+    assert "To continue, use `teruji run --resume r1 --max-hours` and a higher number." in report(store, "r1")
 
 
 def test_nothing_found(run):
     store, _, passed = run
     passed("a", "b", "b")
-    assert "\nAll 2 tests passed.\n" in report(store, "r1")
+    assert "\nAll 2 tests passed.\n" in report(store, "r1") and " in 2 minutes, $0.00." in report(store, "r1")
+    store.update("runs", "r1", finished=store.row("select started from runs")["started"] + 70)
+    assert " in 1 minute, $0.00." in report(store, "r1")
     store.update("runs", "r1", outcome="time limit")
     assert "\n2 tests ran and none failed, but the run did not finish.\n" in report(store, "r1")
 
