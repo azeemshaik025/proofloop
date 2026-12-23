@@ -43,7 +43,8 @@ class FakeKit:
     calls: list = field(default_factory=list)
 
     def __post_init__(self):
-        self.random, self.lock = random.Random(self.seed), threading.Lock()
+        # A sequence for each scenario, so that the order of the threads does not change any result
+        self.random, self.lock = {}, threading.Lock()
 
     def build(self, src, version):
         if self.broken:
@@ -68,7 +69,8 @@ class FakeKit:
             if self.broken:
                 raise RuntimeError("database is gone")
             self.calls.append(scenario.id)
-            failed = self.random.random() < build.get(scenario.id, 0) or (tamper and scenario.id not in self.blind)
+            chance = self.random.setdefault(scenario.id, random.Random(f"{self.seed} {scenario.id}"))
+            failed = chance.random() < build.get(scenario.id, 0) or (tamper and scenario.id not in self.blind)
         return FakeResult([{"validator": "scenario", "step": self.failing_step, "message": "wrong"}] if failed else [])
 
 
