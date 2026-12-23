@@ -5,6 +5,8 @@ from pathlib import Path
 
 import yaml
 
+FORMAT = 1
+KINDS = {"api-backend"}
 MIN_HIDDEN = 2
 FILE_KEYS = {"desc", "labels", "vars", "steps"}
 STEP_KEYS = {"desc", "req", "db", "exec", "test", "bind"}
@@ -75,6 +77,10 @@ class Pack:
     def __init__(self, path: Path | str) -> None:
         self.dir = Path(path).resolve()
         self.app = read_yaml(self.dir / "app.yaml")
+        if self.app.get("format", FORMAT) != FORMAT:
+            raise PackError(f"app.yaml: format {self.app['format']} is not supported, only {FORMAT}")
+        if self.app.get("kind", "api-backend") not in KINDS:
+            raise PackError(f"app.yaml: kind {self.app['kind']} is not supported, only {', '.join(sorted(KINDS))}")
         self.rules = read_yaml(self.dir / "rules.yaml")
         self.scenarios = self.load("scenarios", hidden=False)
         self.hidden = self.load("hidden", hidden=True)

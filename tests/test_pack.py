@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 import yaml
 
@@ -77,3 +79,16 @@ def test_a_changed_file_is_named(folder):
     (folder / "hidden/new.yml").write_text("x: 1")
     with pytest.raises(PackError, match="hidden/carol.yml, hidden/new.yml"):
         pack.require_lock()
+
+
+@pytest.mark.parametrize("line", ["format: 2", "kind: web-frontend"])
+def test_a_pack_it_cannot_run_is_refused(folder, line):
+    app = yaml.safe_load((folder / "app.yaml").read_text())
+    (folder / "app.yaml").write_text(yaml.safe_dump({**app, **yaml.safe_load(line)}))
+    with pytest.raises(PackError, match="is not supported"):
+        Pack(folder)
+
+
+def test_the_framework_does_not_know_the_profiler():
+    code = [p.read_text() for p in (Path(__file__).parents[1] / "teruji").rglob("*.py")]
+    assert code and not any("teruji_profiler" in text for text in code)
