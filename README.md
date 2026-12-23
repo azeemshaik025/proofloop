@@ -1,8 +1,5 @@
 # Teruji
 
-> [!WARNING]
-> Works with API backends for now. More is on the way.
-
 Makes your code keep its promises.
 
 You decide what your software promises. Teruji tests every promise, and fixes what it finds broken. An AI writes each fix, but Teruji keeps it only if it passes every test, including tests that AI never saw.
@@ -25,6 +22,9 @@ If a promise looks wrong rather than the code, the AI can say so, and Teruji set
 3. To write promises or fix bugs, save an Anthropic API key in `~/.config/teruji/anthropic-key`, or point `TERUJI_KEY_FILE` at another file. Writing promises and fixing bugs send your code to Anthropic's API. Finding bugs sends nothing. Teruji runs on your own computer, and we never receive your code or your results.
 
 ## Try it
+
+> [!NOTE]
+> Works with API backends for now. More is on the way.
 
 ```sh
 cp -R targets/blog /tmp/blog
