@@ -33,7 +33,7 @@ def test_paths_with_spaces_and_accents_survive(repo, tmp_path):
 
 def test_knows_what_was_never_committed(repo, tmp_path):
     assert not repo.uncommitted(), "a bare repository has no files of its own"
-    subprocess.run(["git", "clone", "-q", repo.path, tmp_path / "clone"], check=True)
+    subprocess.run(["git", "clone", "-q", "-b", "main", repo.path, tmp_path / "clone"], check=True)
     clone = Repo(tmp_path / "clone")
     (clone.path / "state").mkdir()
     (clone.path / "state/teruji.db").write_text("x")
