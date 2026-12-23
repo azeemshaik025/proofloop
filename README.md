@@ -12,10 +12,10 @@ Teruji tests what your app promises, fixes what's broken, revalidates the fix an
 
 1. Test: every promise is tested.
 2. Fix: what's broken gets fixed.
-3. Revalidate: all tests run again, hidden ones too, as often as it takes. [How a fix is proven](docs/adr/0008-proof.md)
-4. Discover: it looks for what else could break around the fix, and saves new tests for it.
+3. Revalidate: the failed test runs again and again, then all the others, hidden ones too. [How a fix is proven](docs/proof.md)
+4. Discover: it looks for what else could break around the fix, and saves any new tests it finds.
 
-You choose which new tests join. Then it starts again.
+You choose which new tests join, and the next run uses them.
 
 In the run above, 121 tests passed after the fix. It took 5 minutes and cost $0.32. The fix waits on a branch called `stabilized` until you merge it. Your `main` is never changed, and nothing is pushed.
 
