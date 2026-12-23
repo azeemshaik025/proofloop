@@ -46,7 +46,7 @@ It has only been run on an Apple silicon Mac with Colima.
 1. Install [uv](https://docs.astral.sh/uv/) and Docker.
 2. Install [runn](https://github.com/k1LoW/runn) 1.12.0 and put it on your `PATH`. For `teruji discover`, also run `uv tool install schemathesis==4.36.1`.
 3. Run `uv sync`.
-4. Save an Anthropic API key in `~/.config/testing-framework/anthropic-key`, or set `TERUJI_KEY_FILE` to another file. Only fixing, drafting packs and suggesting need it.
+4. Save an Anthropic API key in `~/.config/teruji/anthropic-key`, or set `TERUJI_KEY_FILE` to another file. Only fixing, drafting packs and suggesting need it.
 
 ## Try it
 

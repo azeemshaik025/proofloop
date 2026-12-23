@@ -12,7 +12,7 @@ from pathlib import Path
 
 from teruji.kit import CONTAINED, SetupError, docker
 
-KEY_FILE = Path(os.environ.get("TERUJI_KEY_FILE", "~/.config/testing-framework/anthropic-key")).expanduser()
+KEY_FILE = Path(os.environ.get("TERUJI_KEY_FILE", "~/.config/teruji/anthropic-key")).expanduser()
 MODELS = dict.fromkeys(("fixer", "reviewer", "profiler", "suggester"), "claude-opus-5-6")
 READ = ["Read", "Grep", "Glob"]
 WRITE = [*READ, "Edit", "Write"]
