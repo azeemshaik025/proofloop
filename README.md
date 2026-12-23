@@ -10,7 +10,7 @@ For example:
 |---|---|---|
 | Only its author and editors can see a draft. | Another user opens it and reads it all. | Everyone else gets "not found" instead. |
 
-Promises come from your docs. An AI drafts them, and you approve them.
+Promises come from your docs. Your own coding agent writes them.
 
 ## It doesn't stop at the fix
 
@@ -25,7 +25,7 @@ Promises come from your docs. An AI drafts them, and you approve them.
 
 Your `main` is never changed, nothing is pushed, and new tests join only if you choose them.
 
-The fixes and the new tests are written by an AI model from Anthropic, with your own API key. Plain code, not the AI, decides whether a fix passes. Drafting promises and fixing bugs send your code to Anthropic. Finding bugs uses no AI and sends nothing.
+The fixes and the new tests are written by an AI model from Anthropic, with your own API key. Plain code, not the AI, decides whether a fix passes. Fixing bugs sends your code to Anthropic. Finding bugs uses no AI and sends nothing.
 
 ## Try it
 
@@ -44,31 +44,23 @@ To see the whole loop, with the fix and the search for new tests, save an Anthro
 
 ## Use it on your own app
 
-It has to be an API backend with PostgreSQL, a Dockerfile, an OpenAPI file, and docs that say how it should behave. If it needs Redis or another service to run, it won't work yet.
+It has to be an API backend with PostgreSQL, and docs that say how it should behave. If it needs Redis or another service to run, it won't work yet.
 
-```sh
-# Get Teruji
-git clone https://github.com/terujihq/teruji
-cd teruji
-uv sync
+To get your project ready, open it in your own coding agent, and paste this:
 
-# Draft promises and tests from your docs
-uv run teruji pack packs/my-api --repo ~/code/my-api
-
-# Read them, and say yes
-uv run teruji approve packs/my-api --source ~/code/my-api
-
-# Find the bugs and fix them
-uv run teruji run --pack packs/my-api --repo ~/code/my-api
+```text
+Write a Teruji profile for this project. Run `uvx --from git+https://github.com/terujihq/teruji teruji profile guide` and follow all of what it prints.
 ```
 
-`teruji pack` writes the promises and tests as plain YAML files. You can change them, and then approve them again.
+Your agent installs Teruji, and checks that your project can be tested. Then it writes the promises and their tests from your docs, and asks you when your docs and your app disagree. It doesn't change your code.
+
+When it's done, it gives you the command that finds the bugs. Leave out `--no-fix` to fix them too.
 
 ## Questions
 
 | Question | Answer |
 |---|---|
-| What does it cost? | Finding bugs is free. Drafting promises stops at $10, and fixing at $50. Change it with `--max-usd`. |
+| What does it cost? | Finding bugs is free. Fixing stops at $50, and you can change that with `--max-usd`. |
 | Which languages work? | It talks to your app over HTTP, so any language should work. We've only tried Python. |
 | Can't the AI just change the tests? | No. The tests live outside your app, and the AI writing a fix never sees the hidden ones. [How a fix is proven](docs/proof.md) |
 | What if a promise is wrong? | Teruji can tell you so. Then the code stays as it is, and you decide what to do. |
