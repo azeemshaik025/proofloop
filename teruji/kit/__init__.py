@@ -179,7 +179,10 @@ class Kit:
 
     def build(self, src: Path, version: str) -> Build:
         build = Build(f"{self.name}:{version}", f"tpl_{version}")
-        done = docker("build", "-q", "--label", f"teruji={self.name}", "-t", build.image, str(src), check=False)
+        own = self.pack.dir / "Dockerfile"  # written for a project that has none
+        file = ["-f", str(own)] if own.is_file() else []
+        label = ["--label", f"teruji={self.name}"]
+        done = docker("build", "-q", *file, *label, "-t", build.image, str(src), check=False)
         if done.returncode:
             raise AppWontStart("build", done.stderr)
         self.sql(f'drop database if exists "{build.template}" with (force)')

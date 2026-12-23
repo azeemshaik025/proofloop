@@ -62,9 +62,9 @@ The app has no known bugs that the pack finds, so this ends with 0 bugs. Break s
 
 ## Test your own backend
 
-It needs PostgreSQL, a Dockerfile in the top folder, an OpenAPI 3 file and docs.
+It needs PostgreSQL, and docs that say how it should behave.
 
-1. Have its pack written by the [profiler](https://github.com/terujihq/teruji-profiler). It first says, for free, whether your project can be tested.
+1. Have its pack written by the [profiler](https://github.com/terujihq/teruji-profiler). It first says, for free, whether your project can be tested. If there is no Dockerfile or OpenAPI 3 file, it writes one into the pack.
 2. Read the rules and lock the pack. The profiler prints this command with the right `--source`:
 
    ```sh

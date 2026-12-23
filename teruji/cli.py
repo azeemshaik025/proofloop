@@ -73,6 +73,8 @@ def cmd_approve(args) -> int:
     for scenario in (*pack.scenarios, *pack.hidden):
         if scenario.id in broken:
             print(f"The app breaks this now: {scenario.id} ({scenario.desc})")
+    if drafted := pack.app.get("drafted"):
+        print(f"Written by AI, because the project has none: {', '.join(drafted)}")
     print(f"{len(pack.rules)} rules, {len(pack.scenarios)} scenarios, {len(pack.hidden)} hidden variants\n")
     for rule_id, rule in pack.rules.items():
         guess = "  GUESS, not in its source" if rule_id in found["guesses"] else ""

@@ -6,7 +6,7 @@ Bug reports, questions, small fixes and big ideas are all welcome. The project i
 
 There is no task list yet. Try Teruji, get to know how it works, then say in [issue 1](https://github.com/terujihq/teruji/issues/1) what could be better and what you would like to build.
 
-To run it on your own backend, you need a Dockerfile, PostgreSQL, an OpenAPI file and docs that say how the backend should behave.
+To run it on your own backend, you need PostgreSQL, and docs that say how the backend should behave.
 
 For a bug fix, a doc fix or a new test, open a pull request directly. For a new feature, or a change to how fixes are proven, open an issue first, so that nobody writes code that does not fit.
 

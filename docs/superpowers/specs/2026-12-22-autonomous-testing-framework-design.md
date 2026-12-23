@@ -16,7 +16,7 @@ A person acts at two points: approving the rules before a run, and promoting fix
 
 In scope:
 
-- HTTP API backends that start with Docker Compose and have an OpenAPI file
+- HTTP API backends. A missing Dockerfile or OpenAPI file is drafted into the pack
 - PostgreSQL databases
 - One repository and one run at a time, on an Apple silicon Mac
 
@@ -24,7 +24,6 @@ Out of scope:
 
 - Frontends, command-line tools and other project types
 - MySQL, SQLite and other databases
-- Repositories with no API spec
 - Stand-ins for outside HTTP services
 - Control of the clock or randomness inside the app
 - Running the repository's own test suite as part of the proof
@@ -51,6 +50,8 @@ packs/<repo>/
   repo.md        what the app does, for people and agents
   app.yaml       compose file, health check, migrate and seed commands,
                  source paths a fixer may change, validator exceptions
+  openapi.yml    a copy of the repository's, or a draft if it has none
+  Dockerfile     only if the repository has none
   rules.yaml     each rule with its source file and exact quote
   scenarios/     runn files, each naming the rule it tests
   hidden/        runn files used only to prove fixes
@@ -69,8 +70,9 @@ Every rule has at least one scenario and at least two hidden variants. For the r
 2. Code checks the setup. The app must become healthy, and two resets must give identical data. Errors go back to the profiler, at most 5 times.
 3. Code checks the sources. A rule whose quote is not in the named file is marked as a guess.
 4. Code checks the scenarios. The recording proxy tampers with the response each scenario depends on. A scenario that still passes is rejected.
-5. Code runs every scenario and hidden variant on the current app. Rules the app already breaks are listed first for approval, because each is a real bug or a wrong rule.
-6. The user approves, which writes `pack.lock`.
+5. A drafted OpenAPI file describes the code, so an answer that differs from it is a mistake in the draft, never a bug.
+6. Code runs every scenario and hidden variant on the current app. Rules the app already breaks are listed first for approval, because each is a real bug or a wrong rule.
+7. The user approves, which writes `pack.lock`.
 
 A run refuses to start if the pack does not match its lock.
 
