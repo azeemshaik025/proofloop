@@ -98,6 +98,20 @@ def test_a_run_says_how_to_get_a_key_before_it_starts(running, tmp_path, capsys)
     assert call("--no-fix") == 0
 
 
+def test_after_a_squash_the_old_branch_is_in_the_way_until_it_is_deleted(running, tmp_path, capsys):
+    repo, call = running
+    old = repo.sha("HEAD")
+    tree = repo.export(old, tmp_path / "copy")
+    (tree / "fix.py").write_text("1")
+    repo.set_branch("stabilized", repo.commit(old, tree, "Fix"))
+    repo.set_branch("main", repo.commit(old, tree, "The same fix, squashed"))
+    assert call("--no-fix") == 2
+    said = capsys.readouterr().err
+    assert "merge" in said and "git branch -D stabilized" in said and "--ref" not in said
+    repo.git("branch", "-D", "stabilized")
+    assert call("--no-fix") == 0
+
+
 def test_progress_is_one_line_and_only_for_a_person(tmp_path, monkeypatch):
     store = Store(tmp_path / "teruji.db")
     store.start_run("r1", "pack", "repo", "head", {})
