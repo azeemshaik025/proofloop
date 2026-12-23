@@ -104,3 +104,5 @@ We built that search because of these 10 misses, and 7 of them had a hidden test
 | follow-race | 0 | 0 | 0 | 3 | $0.00 | 10 |
 
 Never found: drafts-in-feed, image-lost, follow-race.
+
+Two of the 3 fixes of slug-moves changed more than the planted bug: a title that changes only from "Hello" to "hello" now gets a new slug. That follows the docs of the app, and the graders accept it.
