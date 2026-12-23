@@ -6,9 +6,9 @@ Teruji tests what your app promises, fixes what's broken, revalidates the fix an
 
 For example:
 
-| A promise | A broken promise | A fix |
+| Your docs say | What the app did | After the fix |
 |---|---|---|
-| Every seat is sold once. | Two people tap Buy at the same moment. Both get it. | One gets the seat. The other sees it's sold. |
+| Only its author and editors can see a draft. | Another user opens it and reads it all. | Everyone else gets "not found" instead. |
 
 Promises come from your docs. An AI drafts them, and you approve them.
 
@@ -73,7 +73,7 @@ uv run teruji run --pack packs/my-api --repo ~/code/my-api
 | Where does my code go? | Finding bugs sends nothing. Drafting promises and fixing bugs send code to Anthropic, never to us. |
 | Which languages work? | It talks to your app over HTTP, so any language should work. We've only tried Python. |
 | Does it use my own tests? | No. It writes its own tests from your docs, and runs them on a copy of your app. |
-| Can't the AI just change the tests? | No. The tests live outside your app, and the AI never sees the hidden ones. [How a fix is proven](docs/proof.md) |
+| Can't the AI just change the tests? | No. The tests live outside your app, and the AI writing a fix never sees the hidden ones. [How a fix is proven](docs/proof.md) |
 | What if a promise is wrong? | Teruji can tell you so. Then the code stays as it is, and you decide what to do. |
 | How good is it? | We measured it only on our own small app, with bugs we planted. Expect less on yours. [All results](exam/score.md) |
 

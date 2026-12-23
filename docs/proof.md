@@ -1,6 +1,6 @@
 # How a fix is proven
 
-An AI writes each fix, but code decides whether it is kept. Each promise has tests that send requests to your app and check the answers, and at least 2 hidden tests that the AI never sees. A fix has to pass five checks, in this order:
+An AI writes each fix, but code decides whether it is kept. Each promise has tests that send requests to your app and check the answers, and at least 2 hidden tests that the AI writing the fix never sees. A fix has to pass five checks, in this order:
 
 1. It changes only the folders you allowed.
 2. The broken test fails on the old code. If it passes there, the fix proves nothing and is set aside.

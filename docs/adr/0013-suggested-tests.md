@@ -16,4 +16,4 @@ Both write to the pack's `discovered/` folder, which no run reads and no lock co
 
 ## Consequences
 
-Suggestions cost money. They have not yet finished a run with a real model. The exam runs without them.
+Suggestions cost money. The first run with a real model, `teruji try --fix` on 24 December 2026, suggested 5 tests, and all 5 passed. The exam runs without them.
