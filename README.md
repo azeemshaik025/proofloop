@@ -17,7 +17,7 @@ Teruji tests what your app promises, fixes what's broken, revalidates the fix an
 
 You choose which new tests join, and the next run uses them.
 
-In the run above, 121 tests passed after the fix. It took 5 minutes and cost $0.32. The fix waits on a branch called `stabilized` until you merge it. Your `main` is never changed, and nothing is pushed.
+In the run above, on 22 December 2026, 121 tests passed after the fix. It took 5 minutes and cost $0.32. The fix waits on a branch called `stabilized` until you merge it. Your `main` is never changed, and nothing is pushed.
 
 ## Set up
 
