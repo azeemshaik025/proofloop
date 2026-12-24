@@ -460,7 +460,7 @@ def failed(test: dict, fixing: bool) -> list:
     if test["label"] == "sometimes" and test["rate"]:
         notes.append(f"It fails in {test['rate']:.0%} of its runs.")
     if not test["attempts"] and test["state"] == "fixed":
-        notes.append("It passes since the fix for another test.")
+        notes.append("It passes now, after the fix for another test.")
     elif not test["label"] and fixing:
         notes.append("Not run on the fixed code yet.")
     if test["reason"]:

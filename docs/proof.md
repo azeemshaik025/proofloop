@@ -25,7 +25,7 @@ Last, a second session with the model reviews the fix. It can reject the fix, bu
 
 Teruji does not run your project's own tests, so run them on `stabilized` before you merge. But the model reads them. If one of them expects the wrong answer that Teruji found, the model writes no fix. If one of them expects what a fix removes, the second session rejects that fix. The report names the test in both cases.
 
-Then every test runs again on the fixed code, and each hidden test once more. A hidden test that fails now is a new bug, and the session that fixes it never sees that test.
+Then every test runs again on the fixed code, and each hidden test once more. If another test had failed too, it has to pass 5 times on the fixed code, or 59 times if it failed only sometimes. A hidden test that fails now is a new bug, and the session that fixes it never sees that test.
 
 What we have not seen yet: in our exam, all 89 fixes passed the five checks the first time. The check of the tests is newer than the exam. So the checks have never had to turn a real fix down, only fixes we made up to try them.
 
