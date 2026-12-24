@@ -133,7 +133,8 @@ class KeyProxy(BaseHTTPRequestHandler):
             far.request("POST", self.path, body, headers)
             answer = far.getresponse()
             status = answer.status
-            self.send_response_only(status)
+            # The agent's program tries again for 3 minutes after 401, and a wrong key stays wrong
+            self.send_response_only(403 if status == 401 else status)
             for name, value in answer.getheaders():
                 if name.lower() not in DROP:
                     self.send_header(name, value)

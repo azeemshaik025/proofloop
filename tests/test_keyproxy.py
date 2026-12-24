@@ -111,6 +111,11 @@ def test_another_path_is_refused_with_the_secret_too(proxy):
     assert proxy.passed_on == []
 
 
+def test_a_wrong_key_is_told_with_a_status_after_which_the_agents_program_does_not_try_again(proxy):
+    proxy.model.status, proxy.model.pieces = 401, [b"invalid x-api-key"]
+    assert proxy.post() == (403, b"invalid x-api-key")
+
+
 @pytest.mark.parametrize(
     "pieces",
     [
