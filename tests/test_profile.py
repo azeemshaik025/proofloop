@@ -309,11 +309,15 @@ def test_an_app_that_gives_no_answer_gets_the_likely_reason(source, tmp_path, mo
 def test_an_app_that_leaves_other_data_on_each_start_gets_the_way_out(source, tmp_path, monkeypatch):
     write_draft(tmp_path / "draft", right=RULE)
     draft.expand(tmp_path / "draft", source, tmp_path / "out", FOUND.profile("api-backend"))
-    found = {"problems": ["two resets gave different data", "x"], "guesses": [], "broken": [], "weak": []}
+    problems = ["two resets gave different data: cache, stamps", "x"]
+    found = {"problems": problems, "guesses": [], "broken": [], "weak": []}
     monkeypatch.setattr(draft, "check", lambda *args: found)
     must, _ = draft.examine(nullcontext, tmp_path / "out", source, set(), False)
     assert must.startswith("The profile is not valid.\n- x\n\nThe app started twice on the same fresh database")
-    assert "`ignore_tables: [settings]`" in must and "two resets" not in must
+    assert "left different data: cache, stamps." in must and "two resets" not in must
+    # Tables that only the health address writes must stay watched, so that way out comes first
+    health = Pack(tmp_path / "out").app["health"]
+    assert must.index(f"If GET {health} writes to the database") < must.index("`ignore_tables: [settings]`")
 
 
 @pytest.mark.parametrize(

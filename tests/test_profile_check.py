@@ -39,7 +39,7 @@ NO_PATH = (
     f'The last requests:\n{LOGIN}\n- GET /api/users/1b4e28ba-2fa1-11d2-883f-0016d3cca427 -> 200 {{"name": "Bob"}}'
 )
 SERVER_ERROR = NOT_LISTED.replace("409", "500")
-WROTE = "- side effects: POST /api/login was rejected with 401 but changed users\n\nThe last requests:\n" + LOGIN
+WROTE = "POST /api/login was rejected with 401 but changed users"
 
 
 def write(folder, name, quote, expect="404", steps=STEPS, source="docs.md"):
@@ -94,10 +94,11 @@ def say_in_app(folder, **keys):
 def app(monkeypatch):
     """What the app would do: which rules it breaks and how, and what is wrong with the profile.
 
-    `api` holds what the project's API file describes otherwise, by rule or test. `tries` says which API file each
-    try used: theirs, or the one that judges nothing.
+    `api` holds what the project's API file describes otherwise, by rule or test. `writes` holds what the kit says
+    about a refused request that changes data, by rule or test. `tries` says which API file each try used: theirs, or
+    the one that judges nothing.
     """
-    state = {"breaks": [], "crashes": [], "api": {}, "writes": [], "must": "", "tries": []}
+    state = {"breaks": [], "crashes": [], "api": {}, "writes": {}, "must": "", "tries": []}
 
     def examine(kit_for, out, source, settled, *rest):
         pack = Pack(out)
@@ -106,13 +107,15 @@ def app(monkeypatch):
         state["tries"].append("theirs" if theirs else "blind")
         broken = {}
         for s in (*pack.scenarios, *pack.hidden):
-            crashed = s.id in state["crashes"]
+            crashed, said = s.id in state["crashes"], state["writes"].get(s.rule) or state["writes"].get(s.id)
+            changed = f"- side effects: {said}\n\nThe last requests:\n{LOGIN}" if said else ""
             if {s.rule, s.id} & {*state["breaks"]}:
-                broken[s.id] = {"shown": "404", "crashed": crashed, "validators": ["crash" if crashed else "scenario"]}
+                kinds = ["crash" if crashed else "scenario"] + ["side effects"] * bool(said)
+                broken[s.id] = {"shown": f"404\n{changed}".strip(), "crashed": crashed, "validators": kinds}
             elif theirs and (shown := state["api"].get(s.rule) or state["api"].get(s.id)):
                 broken[s.id] = {"shown": shown, "crashed": False, "validators": ["api spec"]}
-            elif {s.rule, s.id} & {*state["writes"]}:
-                broken[s.id] = {"shown": WROTE, "crashed": False, "validators": ["side effects"]}
+            elif said:
+                broken[s.id] = {"shown": changed, "crashed": False, "validators": ["side effects"]}
         return state["must"], broken
 
     monkeypatch.setattr(check, "examine", examine)
@@ -825,7 +828,7 @@ def test_the_check_reports_an_api_file_that_is_out_of_date_and_is_ready(repo, co
 
 
 def test_a_refused_request_that_changes_data_is_no_question(repo, commit, folder, app):
-    app["writes"], app["breaks"] = ["reason", "price--two"], ["price--one"]
+    app["writes"], app["breaks"] = {"reason": WROTE, "price--two": WROTE}, ["price--one"]
     done = check_profile(folder, repo)
     assert list(done.wrote) == ["reason"] and len(done.wrote["reason"]["shown"]) == 3
     assert list(done.ask) == ["price"] and len(done.ask["price"]["shown"]) == 1 and not done.decided
@@ -834,15 +837,40 @@ def test_a_refused_request_that_changes_data_is_no_question(repo, commit, folder
     assert done.ready and sorted(done.wrote) == ["price", "reason"] and not (done.ask or done.decided)
 
 
+def test_nobody_is_asked_about_an_accepted_test_when_another_promise_changed_data(repo, commit, folder, app):
+    check_profile(folder, repo)
+    suggest(folder, "reason--more")
+    accept(folder, ["reason--more"])
+    app["breaks"], app["writes"] = ["reason--more"], {"price": WROTE}
+    done = check_profile(folder, repo)
+    assert done.ready and not done.ask and (list(done.wrote), list(done.decided)) == (["price"], ["reason"])
+
+
 def test_the_check_names_the_way_out_when_a_refused_request_changes_data(
     repo, commit, folder, app, monkeypatch, capsys
 ):
-    app["writes"] = ["reason"]
+    app["writes"] = {"reason": WROTE}
     code, text = checked(folder, repo, monkeypatch, capsys)
     assert code == 0 and "A REFUSED REQUEST CHANGED DATA" in text and "`ignore_tables`" in text
-    assert "was rejected with 401 but changed users" in text and "ASK A PERSON" not in text
+    assert "\nusers:\n- POST /api/login was rejected with 401 (reason--" in text and "ASK A PERSON" not in text
     assert "- 1 promise where the app refused a request and still changed data" in text
     assert "1 promise straight from the docs" in text
+
+
+def test_each_request_that_changed_a_table_is_listed_once(repo, commit, folder, app, monkeypatch, capsys):
+    refused = "DELETE /api/orders/{} was rejected with 403 but changed {}"
+    app["writes"] = {
+        "price--one": refused.format("17", "logins"),
+        "price--two": refused.format("18?force=1", "logins, orders") + f"\n- side effects: {WROTE}",
+        "price--three": "PUT /api/users/2 was rejected with 403 but changed users",
+        "reason": refused.format("1b4e28ba-2fa1-11d2-883f-0016d3cca427", "logins"),
+    }
+    app["breaks"] = ["price--three"]  # a test that also fails for another reason, about which a person is asked
+    text = checked(folder, repo, monkeypatch, capsys)[1]
+    shown = text[text.index("A REFUSED REQUEST") : text.index("ASK A PERSON about 1 promise")]
+    once = "- DELETE /api/orders/{id} was rejected with 403"
+    assert f"\n\nlogins:\n{once} (price--one)\n\norders:\n{once} (price--two)\n\nusers:\n- POST /api/login" in shown
+    assert "\n- PUT /api/users/{id} was rejected with 403 (price--three)\n" in shown and "requests:" not in shown
 
 
 def test_every_sentence_that_no_promise_quotes_is_shown_under_its_part(repo, commit, folder, app, monkeypatch, capsys):

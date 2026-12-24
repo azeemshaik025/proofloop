@@ -183,11 +183,11 @@ def listed(title: str, items: list[str]) -> list[str]:
     return [title + "\n" + "\n".join([f"- {i}" for i in items[:SHOWN]] + more)] if items else []
 
 
-RESETS = "two resets gave different data"  # as `teruji.check` says it
+RESETS = "two resets gave different data"  # as `teruji.check` says it. The names of the tables can follow
 DIFFERENT = (
-    "The app started twice on the same fresh database and left different data. It writes something by chance when "
-    "it starts, such as an admin with a random password or the time. Name those tables in app.yaml, and they are not "
-    "watched: `ignore_tables: [settings]`."
+    "The app started twice on the same fresh database and left different data{}. If GET {} writes to the database, "
+    "give `health` another address. If the app writes something by chance when it starts, such as an admin with a "
+    "random password or the time, name those tables in app.yaml, and they are not watched: `ignore_tables: [settings]`."
 )
 
 
@@ -223,8 +223,12 @@ def examine(
     # Such a file describes the code, so an answer that differs from it is a mistake in the file and never a bug
     differs = [b["scenario"] for b in found["broken"] if spec_from_code and b["validators"] == ["api spec"]]
     must = [
-        *listed("The profile is not valid.", [p for p in found["problems"] if p != RESETS]),
-        *[DIFFERENT] * (RESETS in found["problems"]),
+        *listed("The profile is not valid.", [p for p in found["problems"] if not p.startswith(RESETS)]),
+        *[
+            DIFFERENT.format(p.removeprefix(RESETS), pack.app["health"])
+            for p in found["problems"]
+            if p.startswith(RESETS)
+        ],
         *listed("These quotes are not in their source file. Copy them exactly.", found["guesses"]),
         *listed(
             "These tests notice nothing. The check ran each again and changed the app's answer to the step that is "
