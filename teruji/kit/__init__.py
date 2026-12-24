@@ -66,9 +66,13 @@ class Result:
         return json.loads((Path(self.evidence) / "traffic.json").read_text())
 
 
-def docker(*args: str, check: bool = True, timeout: float = 600) -> subprocess.CompletedProcess:
+def docker(
+    *args: str, check: bool = True, timeout: float = 600, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess:
+    """`env` holds variables for the command itself. `-e NAME` gives one to a container without showing its value."""
     try:
-        done = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
+        own = os.environ | env if env else None
+        done = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, env=own)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise SetupError(f"docker {args[0]}: {exc}") from None
     if check and done.returncode:

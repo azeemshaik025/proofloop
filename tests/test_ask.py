@@ -18,7 +18,7 @@ def ask(tmp_path, monkeypatch):
 
     def call(result, **options):
         fake = object.__new__(Agents)
-        fake.name, fake.models = "x", {"fixer": "m"}
+        fake.name, fake.models, fake.secret = "x", {"fixer": "m"}, "of-this-run"
         line = json.dumps({"event": "result", **EMPTY, **result}) if result else "exec: python: not found"
         code = f"open({str(tmp_path / 'job.json')!r}, 'w').write(input()); print({line!r})"
         fake.command = lambda *args: [sys.executable, "-c", code]
@@ -31,6 +31,12 @@ def ask(tmp_path, monkeypatch):
 def test_a_good_answer(ask):
     answer = ask(DATA)
     assert (answer.data, answer.problem, answer.usd, answer.session) == ({"a": 1}, "", 0.5, "s1")
+
+
+def test_the_secret_for_the_key_container_goes_to_the_agent_and_not_into_its_notes(ask, tmp_path):
+    ask(DATA)
+    assert json.loads((tmp_path / "job.json").read_text())["secret"] == "of-this-run"
+    assert "of-this-run" not in (tmp_path / "transcript.jsonl").read_text()
 
 
 @pytest.mark.parametrize("outcome", ["error_max_turns", "error_max_budget_usd"])
