@@ -248,7 +248,8 @@ class Fixer:
             loop.kit.copy_evidence(failure["evidence"], evidence)
         spent = 0.0
         if earlier:
-            shutil.copytree(self.folder(loop, attempt, earlier[-1]["round"]) / "home", folder / "home")
+            # The agent could write there, so a link is copied as a link and never as the file behind it
+            shutil.copytree(self.folder(loop, attempt, earlier[-1]["round"]) / "home", folder / "home", symlinks=True)
             if earlier[-1]["evidence"]:
                 loop.kit.copy_evidence(earlier[-1]["evidence"], evidence / "rejected")
             spent = json.loads(earlier[-1]["session"])["usd"]
