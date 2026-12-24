@@ -1,4 +1,5 @@
 import json
+import re
 import shlex
 import shutil
 import time
@@ -960,12 +961,96 @@ def test_a_file_in_the_profile_that_nothing_reads_is_named(repo, commit, folder,
     ]
 
 
-def test_a_folder_that_holds_no_profile_is_named(repo, commit, folder, app, tmp_path):
-    with pytest.raises(PackError, match="nothing does not exist"):
-        check_profile(tmp_path / "nothing", repo)
-    (folder / "app.yaml").unlink()
-    with pytest.raises(PackError, match="shop has no app.yaml"):
-        check_profile(folder, repo)
+@pytest.mark.parametrize(
+    "command",
+    [
+        "promise . words",
+        "later . price",
+        "answer . price app --asked q --said a",
+        "accept .",
+        "check . --repo .",
+        "check missing --repo .",
+    ],
+)
+def test_no_command_touches_a_folder_that_is_no_profile(command, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.argv", ["teruji", "profile", *command.split()])
+    assert main() == 2 and "there is no profile in" in capsys.readouterr().err and list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "", "app.yaml", "promises", "promises/price.yml", "promises.md", "answers.json", "later.json", "accepted",
+        "declined", "pack", "pack/app.yaml", "pack/scenarios", "pack/discovered", ".state", ".state/src", ".state/runs",
+        ".state/memory.json", "runs", "runs/teruji.db",
+    ],
+)  # fmt: skip
+def test_a_link_in_a_profile_is_refused_before_anything_is_touched(name, repo, commit, folder, app, tmp_path):
+    """Teruji writes and deletes in a profile. A link takes that to another folder, such as one of the person's own."""
+    check_profile(folder, repo)
+    suggest(folder, "reason--more")
+    link, mine = folder / name, tmp_path / "mine"
+    if link.exists():
+        link.rename(mine)
+    elif not link.suffix:
+        mine.mkdir()
+        (mine / "src").mkdir()
+        (mine / "src/main.py").write_text("1")
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(mine)
+
+    def there():
+        return {p: p.read_bytes() for p in (mine, *mine.rglob("*")) if p.is_file()}
+
+    before = there()
+    for command in (
+        lambda: check_profile(folder, repo),
+        lambda: answer(folder, "price", "app", "Which is right? A or B", "A"),
+        lambda: later(folder, ["price"]),
+        lambda: accept(folder, []),
+        lambda: promise(folder, "Refunds need no reason."),
+    ):
+        with pytest.raises(PackError, match=f"^{re.escape(name or str(folder))} is a link"):
+            command()
+    assert there() == before
+
+
+@pytest.mark.parametrize("command", ["check", "answer", "later", "accept", "promise"])
+def test_no_command_goes_through_a_link_to_a_profile(command, repo, commit, folder, app, monkeypatch, capsys):
+    link = folder.with_name("link")
+    link.symlink_to(folder)
+    given = {
+        "check": ["--repo", str(repo.path)],
+        "answer": ["price", "app", "--asked", "Which is right? A or B", "--said", "A"],
+        "later": ["price"],
+        "accept": [],
+        "promise": ["Refunds need no reason."],
+    }
+    before = sorted(folder.rglob("*"))
+    monkeypatch.setattr("sys.argv", ["teruji", "profile", command, str(link), *given[command]])
+    assert main() == 2 and capsys.readouterr().err.startswith(f"teruji: {link} is a link")
+    assert sorted(folder.rglob("*")) == before
+
+
+def test_a_project_may_have_links_of_its_own(repo, commit, folder, app, tmp_path):
+    (tmp_path / "src/CLAUDE.md").symlink_to("docs.md")
+    commit()
+    assert check_profile(folder, repo).ready
+    assert next((folder / ".state/src").glob("*/CLAUDE.md")).is_symlink()  # the copy stays until the next check
+    shutil.copytree(folder / ".state/src", folder / "runs/1224-1800-ab12/src", symlinks=True)
+    assert check_profile(folder, repo).ready
+
+
+def test_a_folder_that_does_not_show_what_is_in_it_is_refused(folder):
+    """Without the right to list it, a link in it still leads somewhere."""
+    (folder / "accepted").mkdir()
+    (folder / "accepted").chmod(0o300)
+    try:
+        with pytest.raises(PackError, match="accepted: Permission denied"):
+            accept(folder, [])
+    finally:
+        (folder / "accepted").chmod(0o700)
 
 
 def test_a_promise_needs_words(folder):

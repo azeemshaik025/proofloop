@@ -87,7 +87,7 @@ def series(names: list[str]) -> str:
 
 
 def cmd_check(args) -> int:
-    folder, repo = args.profile.resolve(), Repo(args.repo)
+    folder, repo = args.profile.absolute(), Repo(args.repo)  # `resolve` would follow a link that must be refused
     done = check_profile(folder, repo, args.ref, args.workers, args.moved, print)
     print(f"Commit {done.commit[:12]}: {done.promises} promises, {done.tests} tests.")
     if repo.uncommitted(folder):

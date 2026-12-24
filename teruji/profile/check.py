@@ -16,7 +16,7 @@ from teruji.check import WORKERS, digest
 from teruji.kit import Kit
 from teruji.pack import FORMAT, PERSON, PROMISES, Pack, PackError, read_yaml, squash
 from teruji.profile.detect import WORDS, Found, detect, in_words
-from teruji.profile.draft import LEAST, examine, expand, listed, read_promises
+from teruji.profile.draft import LEAST, RUNS, examine, expand, listed, no_links, read_promises
 from teruji.repo import Repo
 from teruji.store import Store
 from teruji.tools import ready
@@ -39,7 +39,6 @@ NOTHING = "|-: =~^\"'`*+#._"  # the frame of a table, a line across the page, th
 ITEM = r"\s*(?:[-*+]|#\.|\d+[.)])\s+"
 FEW = 3  # words that a quote may leave out of a sentence
 MOST = 5  # questions that a person answers before a run
-RUNS = "runs"  # where the runs of a profile are kept, beside its pack
 STATUS = {str(int(s)) for s in HTTPStatus if 200 <= s < 500}
 # What app.yaml may hold besides `format`, `kind`, `stack`, `without` and `docs`. Nothing reads another key
 SHAPES = {
@@ -180,6 +179,17 @@ def promise_file(folder: Path, id: str) -> Path:
     return path
 
 
+def must_be_profile(folder: Path) -> None:
+    """Refuses a folder that is no profile, or has a link in it, before anything there is touched."""
+    if folder.exists():
+        no_links(folder)
+    if not (folder / "app.yaml").is_file():
+        raise PackError(
+            f"there is no profile in {folder.resolve()}: it has no app.yaml. "
+            "That file starts with the lines that `teruji profile look` prints"
+        )
+
+
 def keep(folder: Path, name: str, id: str, **entry) -> None:
     kept, now = load(folder / name), digest(promise_file(folder, id).read_text())
     kept[id] = {**entry, "promise": now, "at": time.time()}
@@ -210,6 +220,7 @@ def questions(folder: Path) -> set[str]:
 
 def answer(folder: Path, id: str, verdict: str, asked: str, said: str) -> None:
     """Keeps what a person was asked about a promise and what they said, until its quote or its tests change."""
+    must_be_profile(folder)
     if len(questions(folder) - {id}) >= MOST:
         raise PackError(
             f"a person answers at most {MOST} questions before a run. Put this one aside: "
@@ -220,6 +231,7 @@ def answer(folder: Path, id: str, verdict: str, asked: str, said: str) -> None:
 
 def later(folder: Path, ids: list[str]) -> None:
     """Puts disagreements aside until the next run is over, or until the promise changes."""
+    must_be_profile(folder)
     if done := sorted(answered(folder).keys() & set(ids)):
         raise PackError(f"a person already answered about {', '.join(done)}")
     for id in ids:
@@ -237,6 +249,7 @@ def suggestions(folder: Path) -> dict[str, Path]:
 
 def accept(folder: Path, chosen: list[str]) -> None:
     """Moves the chosen tests to where every check takes them from, and the other suggestions out of the way."""
+    must_be_profile(folder)
     waiting = suggestions(folder)
     if unknown := sorted(set(chosen) - waiting.keys()):
         raise PackError(f"there is no suggested test {', '.join(unknown)}, only {', '.join(waiting) or 'none'}")
@@ -248,6 +261,7 @@ def accept(folder: Path, chosen: list[str]) -> None:
 
 def promise(folder: Path, said: str) -> str:
     """Keeps a promise that a person made, and returns the quote for its file."""
+    must_be_profile(folder)
     quote = squash(said)
     if not quote:
         raise PackError("a promise is kept in the person's own words, and these are empty")
@@ -398,10 +412,7 @@ def check_profile(
     say: Callable[[str], None] = lambda text: None,
 ) -> Checked:  # fmt: skip
     """Compares the profile with the docs, then with the running app, and locks its pack if nothing is left to do."""
-    if not folder.is_dir():
-        raise PackError(f"{folder} does not exist, so there is no profile to check")
-    if not (folder / "app.yaml").is_file():
-        raise PackError(f"{folder} has no app.yaml. It starts with the lines that `teruji profile look` prints")
+    must_be_profile(folder)
     out, state = folder / "pack", folder / ".state"
     promises, wrong, waiting = read_promises(folder)
     if not promises:

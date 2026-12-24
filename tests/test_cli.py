@@ -198,6 +198,24 @@ def test_what_is_missing_is_said_before_anything_is_made(running, tmp_path, monk
     assert not Path("state").exists() and not (unchecked / "runs").exists() and cli.ready.call_count == 0
 
 
+@pytest.mark.parametrize("name", ["runs", "pack"])
+def test_a_run_does_not_go_where_a_link_in_the_profile_leads(name, running, tmp_path, monkeypatch, capsys):
+    repo, _ = running
+    folder, mine = tmp_path / "shop", tmp_path / "mine"
+    (folder / "promises").mkdir(parents=True)
+    shutil.copytree(tmp_path / "pack", folder / "pack")
+    if name == "pack":
+        (folder / "pack").rename(mine)
+    else:
+        mine.mkdir()
+    (folder / name).symlink_to(mine)
+    before = sorted(mine.rglob("*"))
+    for given in (["--profile", str(folder)], ["--pack", str(folder / "pack")]):
+        monkeypatch.setattr(sys, "argv", ["teruji", "run", *given, "--repo", str(repo.path)])
+        assert cli.main() == 2 and capsys.readouterr().err.startswith(f"teruji: {name} is a link")
+    assert sorted(mine.rglob("*")) == before and cli.ready.call_count == 0
+
+
 def test_a_stopped_run_keeps_its_results_and_says_how_to_go_on(running, monkeypatch, capsys):
     repo, call = running
     finish = cli.run_pack
