@@ -457,7 +457,7 @@ def attempt(number: int, a: dict, last: bool) -> Html:
 def failed(test: dict, fixing: bool) -> list:
     """One failed test: what was wrong, the requests it made, and every try at a fix."""
     notes = []
-    if test["label"] == "sometimes":
+    if test["label"] == "sometimes" and test["rate"]:
         notes.append(f"It fails in {test['rate']:.0%} of its runs.")
     elif not test["label"] and test["state"] == "fixed":
         notes.append("It passes on the fixed code.")

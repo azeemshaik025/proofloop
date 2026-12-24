@@ -1,11 +1,13 @@
+import re
 import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from itertools import count
 from types import SimpleNamespace
 
 import pytest
-from fakes import FakeKit, app, make_loop
+from fakes import FakeKit, app, make_fixing_loop, make_loop
 
 from teruji.kit import Build, Kit, Result, docker
 from teruji.loop import ESTIMATE_RUNS, RERUNS
@@ -55,15 +57,16 @@ def test_a_bug_that_sometimes_fails(repo, tmp_path):
     assert len(loop.outcomes(bug, "estimate")) == ESTIMATE_RUNS
 
 
-def test_a_bug_too_rare_to_measure_needs_59_passes(repo, tmp_path):
-    loop = make_loop(repo, tmp_path, app(repo, tmp_path, {"b": 1}), names="b", workers=1)
-    loop.step()
-    loop.kit.run = lambda scenario, build, run=loop.kit.run: run(scenario, {})
-    loop.step()
-    for _ in range(3):
-        loop.step()
+def test_a_failure_that_never_comes_back_is_only_reported(repo, tmp_path):
+    loop, agents = make_fixing_loop(repo, tmp_path, {}, [{}], names="b", workers=1)
+    real, times = loop.kit.run, count(1)
+    loop.kit.run = lambda scenario, _, tamper=None: real(scenario, {"b": next(times) == 1}, tamper)
+    assert loop.run() == "settled"
     (bug,) = bugs(loop)
-    assert (bug["label"], bug["failure_rate"], bug["passes"]) == ("sometimes", 0, 59)
+    assert (bug["label"], bug["failure_rate"], bug["state"]) == ("sometimes", 0, "parked")
+    said = r"Not fixed: it failed in 1 of 2\d runs, but in none of the last 20, so no fix could be proven\n"
+    assert re.search(said, report(loop.store, "r1")) and "Fails in" not in report(loop.store, "r1")
+    assert agents.asked == []
 
 
 def test_a_failure_drops_the_runs_that_are_still_waiting(repo, tmp_path, monkeypatch):

@@ -174,9 +174,12 @@ class Fixer:
             loop.park(bug, f"{LOOKS_WRONG}: {wrong}" if wrong else "no fix survived")
 
     def parked_with(self, loop: Loop, bug):
-        """A parked bug of the same rule. Its fixer knew at least as much as one that is told only the rule."""
+        """A parked bug of the same rule. Its fixer knew at least as much as one that is told only the rule.
+
+        One that did not fail again had no fixer.
+        """
         return loop.store.row(
-            "select * from bugs where run_id = ? and rule = ? and state = 'parked' order by id",
+            "select * from bugs where run_id = ? and rule = ? and state = 'parked' and failure_rate > 0 order by id",
             loop.run_id, bug["rule"],
         )  # fmt: skip
 

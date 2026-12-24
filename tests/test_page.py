@@ -300,6 +300,15 @@ def test_a_try_that_was_refused_shows_how_far_its_checks_came(start):
     assert "\n" not in refused["reason"] and "it was wrong" not in page + json.dumps(found)
 
 
+def test_a_failure_that_never_came_back_has_no_share_of_the_runs(start):
+    loop = start({"b": 1})
+    loop.run()
+    loop.store.update("bugs", 1, label="sometimes", failure_rate=0.4)
+    assert "It fails in 40% of its runs." in render(facts(loop.store, "r1"))
+    loop.store.update("bugs", 1, failure_rate=0)
+    assert "of its runs" not in render(facts(loop.store, "r1"))
+
+
 def test_a_run_that_only_looked_calls_the_promise_broken(start):
     loop = start({"b": 1})
     assert "This run only finds bugs." in render(facts(loop.store, "r1"))
