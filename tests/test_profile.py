@@ -709,6 +709,12 @@ def test_the_guide_prints_the_whole_skill_and_its_parts(monkeypatch, capsys):
     assert "a request to the app can show" in shown[1] and "## app.yaml" in shown[2]
 
 
+def test_the_skill_asks_for_a_pull_request_from_the_runs_of_the_profile(tmp_path, monkeypatch, capsys):
+    command = re.search(r"`teruji (.*pull-request <run>)`", guide.steps())[1]
+    monkeypatch.setattr(sys, "argv", ["teruji", *command.replace("<profile>", str(tmp_path)).split()])
+    assert main() == 2 and f"there are no runs in {tmp_path / 'runs'}." in capsys.readouterr().err
+
+
 def test_an_answer_says_what_is_right_today_only_for_old_docs(tmp_path, monkeypatch, capsys):
     write_draft(tmp_path, right=RULE)
     args = ["answer", tmp_path, "right", "docs", "--asked", "A or B?", "--said", "B"]
