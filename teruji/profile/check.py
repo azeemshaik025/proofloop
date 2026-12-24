@@ -95,6 +95,7 @@ class Checked:
     api_name: str = ""  # the API file that is out of date: the project's, or the profile's from an older one
     api_file: list[str] = field(default_factory=list)  # answers of the app that this file describes otherwise
     wrote: dict[str, dict] = field(default_factory=dict)  # promises where a refused request only changed data
+    tables: dict[str, dict[str, str]] = field(default_factory=dict)  # each such request and a test, by table
     moved: list[str] = field(default_factory=list)  # tests whose `expect` changed since the docs were read
     left_out: list[str] = field(default_factory=list)  # promises whose docs are out of date
     app_is_wrong: list[str] = field(default_factory=list)
@@ -367,6 +368,11 @@ def project(app: dict, found: Found) -> tuple[Found, list[str], list[str]]:
     return found, [], found.problems(app["kind"])
 
 
+def alike(request: str) -> str:
+    """The request without what is another one in every test: an id in the path, and the query."""
+    return re.sub(r"(?<=/)(?:\d+|[0-9a-fA-F-]{16,})(?=[/\s]|$)", "{id}", re.sub(r"\?\S*", "", request))
+
+
 def differences(broken: dict[str, dict]) -> list[str]:
     """Each answer of the app that the API file describes otherwise. A server error is not one of them."""
     found = set()
@@ -378,8 +384,7 @@ def differences(broken: dict[str, dict]) -> list[str]:
         method, path, status = sent[-1] if sent else ("", id, "")
         if status >= "500":
             continue
-        # An id in the path is another one in every test
-        path = re.sub(r"(?<=/)(?:\d+|[0-9a-fA-F-]{16,})(?=/|$)", "{id}", path)
+        path = alike(path)
         means = next((text.format(status=status) for known, text in DIFFERS if sent and re.search(known, said[1])), "")
         detail = re.search(r"Validation Errors: \[(.*?)\](?:, Line|$)", said[1])
         if means and detail:
@@ -530,6 +535,11 @@ def run(
         rule = pack.rules[id]
         # No page says whether a refused request may change data, so nobody can be asked about that
         wrote = [t for t in tests if broken[t.id]["validators"] == ["side effects"]]
+        for test in tests:
+            for line in re.findall(r"^- side effects: (.+)", broken[test.id]["shown"], re.M):
+                request, _, tables = line.partition(" but changed ")
+                for table in tables.split(", "):
+                    result.tables.setdefault(table, {}).setdefault(alike(request), test.id)
         doubted = [
             t for t in tests
             if not (broken[t.id]["crashed"] or t in wrote or t.id in said or rule["source"] == PERSON)

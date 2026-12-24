@@ -133,11 +133,14 @@ def cmd_check(args) -> int:
         print("The app answers otherwise than that file says:")
         print("\n".join(f"- {line}" for line in done.api_file))
         print("Teruji compares the file with the app again when the file changes.")
-    if done.wrote:
-        print("\nA REFUSED REQUEST CHANGED DATA in these tests. No page says whether it may, so nobody is asked.")
-        print("Read the code. If the app writes there on purpose, such as a last login or a count of failed")
-        print("attempts, name the table under `ignore_tables` in app.yaml. If not, change nothing: it is a bug.")
-        show(done.wrote)
+    if done.tables:
+        print("\nA REFUSED REQUEST CHANGED DATA. No page says whether it may, so nobody is asked. Read the code.")
+        print("If the app writes to a table on purpose, such as a last login or a count of failed attempts, name")
+        print("the table under `ignore_tables` in app.yaml. Teruji then no longer watches it, so first look at")
+        print("every request that is listed for it. If the app doesn't do it on purpose, change nothing: it is")
+        print("a bug. Each request is listed once, with a test that sends it.")
+        for table, requests in sorted(done.tables.items()):
+            print(f"\n{table}:\n" + "\n".join(f"- {request} ({test})" for request, test in sorted(requests.items())))
     if done.decided:
         print("\nTHE APP IS WRONG, so nobody is asked about these. They are in a person's own words, or the person")
         print("accepted the test, or the app answered with a server error. Read each one again. Correct a test that")
