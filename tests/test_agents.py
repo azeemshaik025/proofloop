@@ -1,5 +1,6 @@
 import contextlib
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -98,6 +99,20 @@ class Model(BaseHTTPRequestHandler):
 HTTPServer(("0.0.0.0", 8080), Model).serve_forever()
 """
 
+WRITES = r"""
+import json, pathlib
+
+def write(path):
+    try:
+        pathlib.Path(path).write_text("changed")
+        return True
+    except OSError:
+        return False
+
+paths = {"source": "/work/app/new.py", "home": "/home/agent/x", "notes": "/home/agent/.claude/x"}
+print(json.dumps({name: write(path) for name, path in paths.items()}))
+"""
+
 
 @pytest.fixture(scope="module")
 def agents():
@@ -121,9 +136,11 @@ def folders(request):
 
 @pytest.fixture
 def made_up_key(folders, monkeypatch):
-    """Enough where no model is called."""
-    (folders / "key").write_text("sk-ant-made-up")
-    monkeypatch.setattr("teruji.agents.KEY_FILE", folders / "key")
+    """Enough where no model is called. Only its owner can read it, as with a person's own key file."""
+    key = folders / "key"
+    key.write_text("sk-ant-made-up")
+    key.chmod(0o600)
+    monkeypatch.setattr("teruji.agents.KEY_FILE", key)
 
 
 def test_what_an_agent_can_reach(agents, folders):
@@ -152,6 +169,17 @@ def test_what_an_agent_can_reach(agents, folders):
     assert (folders / "work/README.md").read_text() == "An app\n"
 
 
+def test_an_agent_reads_and_writes_as_the_person_who_runs_teruji(folders, made_up_key):
+    """On Linux a container sees who owns a file."""
+    with Agents("agent-person") as agents:
+        assert docker("exec", f"{agents.name}-key", "cat", "/key").stdout == "sk-ant-made-up"
+        work, notes = folders / "work", folders / "notes/home"
+        command = agents.command("teruji-person", work, ["app"], folders / "evidence", notes)
+        done = subprocess.run([*command[:-3], "python", "-c", WRITES], capture_output=True, text=True, timeout=90)
+    assert json.loads(done.stdout or done.stderr) == {"source": True, "home": True, "notes": True}
+    shutil.rmtree(folders)  # without sudo: what the agent wrote belongs to the person
+
+
 def test_only_the_agents_of_a_run_can_call_its_key_container(folders, made_up_key):
     with Agents("agent-outside") as agents:
         addresses = "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}"
@@ -161,11 +189,12 @@ def test_only_the_agents_of_a_run_can_call_its_key_container(folders, made_up_ke
         way_out = "import socket; socket.create_connection(('api.anthropic.com', 443), timeout=10)"
         docker("exec", f"{agents.name}-key", "python", "-c", way_out)
         # Another container of this computer, then a step of a build: both are on Docker's own network
-        docker("run", "--rm", "teruji-agent", "python", "-c", OUTSIDE, *ips)
+        docker("run", "--rm", agents.image, "python", "-c", OUTSIDE, *ips)
         build = folders / "build"
         build.mkdir()
         (build / "probe.py").write_text(OUTSIDE)
-        (build / "Dockerfile").write_text(f"FROM teruji-agent\nCOPY probe.py /\nRUN python /probe.py {' '.join(ips)}\n")
+        steps = f"FROM {agents.image}\nCOPY probe.py /\nRUN python /probe.py {' '.join(ips)}\n"
+        (build / "Dockerfile").write_text(steps)
         docker("rmi", docker("build", "-q", "--no-cache", str(build)).stdout.strip())
         # A container on the run's network that does not have its secret
         command = agents.command("teruji-outside", folders / "work", [], folders / "evidence", folders / "notes/home")
@@ -181,7 +210,7 @@ def test_the_agents_program_sends_the_secret_where_the_key_goes(folders, made_up
         docker("rm", "-f", stand_in)
         docker(
             "run", "-d", "--name", stand_in, "--label", f"teruji={agents.name}", "--network", agents.name,
-            "--network-alias", "models", "teruji-agent", "python", "-u", "-c", MODEL,
+            "--network-alias", "models", agents.image, "python", "-u", "-c", MODEL,
         )  # fmt: skip
         places = {"work": folders / "work", "evidence": folders / "evidence", "notes": folders / "notes"}
         with contextlib.suppress(SetupError):
