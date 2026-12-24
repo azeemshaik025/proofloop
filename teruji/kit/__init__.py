@@ -190,7 +190,8 @@ class Kit:
             self.bin = self.out / "bin"
             self.bin.mkdir(parents=True, exist_ok=True)
             helper = self.bin / "race"
-            helper.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m teruji.kit.race\n')
+            # -P, because it starts in the folder of a run, and Python would load a yaml.py from there
+            helper.write_text(f'#!/bin/sh\nexec "{sys.executable}" -P -m teruji.kit.race\n')
             helper.chmod(0o755)
         except BaseException:  # also Ctrl-C: nothing else would remove what has started by now
             self.close()
