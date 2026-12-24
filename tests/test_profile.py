@@ -454,7 +454,7 @@ def backend(repo, tmp_path, monkeypatch):
         "Dockerfile": "FROM node", "openapi.yml": "openapi: 3.0.0\npaths: {/a: {get: {}}}", "README.md": "Be right.",
     }.items():  # fmt: skip
         (tmp_path / "src" / name).write_text(text)
-    repo.set_branch("main", repo.commit(None, tmp_path / "src", "Backend"))
+    repo.set_branch("main", repo.commit("main", tmp_path / "src", "Backend"))
     return repo
 
 
@@ -467,7 +467,7 @@ def test_an_unsupported_project_stops_before_money_is_spent(backend, tmp_path, m
 def test_a_look_makes_no_copy_of_secrets(repo, tmp_path, monkeypatch):
     for name in (".envrc", ".env.example"):
         (tmp_path / "src" / name).write_text("KEY=1")
-    repo.set_branch("main", repo.commit(None, tmp_path / "src", "Settings"))
+    repo.set_branch("main", repo.commit("main", tmp_path / "src", "Settings"))
     copied = []
     monkeypatch.setattr(cli, "detect", lambda source: copied.extend(source.rglob(".env*")) or Found())
     run(monkeypatch, "look", repo.path)
@@ -490,7 +490,7 @@ def test_money_is_spent_only_after_a_yes(backend, tmp_path, monkeypatch, capsys)
 
 def test_without_docs_an_agent_can_ask_but_nothing_is_paid_for(backend, tmp_path, monkeypatch, capsys):
     (tmp_path / "src/README.md").unlink()
-    backend.set_branch("main", backend.commit(None, tmp_path / "src", "No docs"))
+    backend.set_branch("main", backend.commit("main", tmp_path / "src", "No docs"))
     assert run(monkeypatch, "look", backend.path, "--without", "redis") == 0
     assert "ask the person what it promises" in capsys.readouterr().out
     assert run(monkeypatch, "write", backend.path, tmp_path / "out", "--without", "redis", answer="y") == 2
@@ -571,7 +571,7 @@ def test_a_person_is_asked_too_when_teruji_sees_no_api_backend(
     backend, tmp_path, monkeypatch, capsys, package, question
 ):
     (tmp_path / "src/package.json").write_text(package)
-    backend.set_branch("main", backend.commit(None, tmp_path / "src", "Another project"))
+    backend.set_branch("main", backend.commit("main", tmp_path / "src", "Another project"))
     assert run(monkeypatch, "look", backend.path) == 1
     text = " ".join(capsys.readouterr().out.split())
     assert question in text and "wait for their answer" in text and "format: 1" not in text
@@ -583,7 +583,7 @@ def test_a_person_is_asked_too_when_teruji_sees_no_api_backend(
 def test_the_question_says_once_that_the_framework_is_not_known(backend, tmp_path, monkeypatch, capsys):
     (tmp_path / "src/package.json").write_text("{}")
     (tmp_path / "src/go.mod").write_text("require github.com/lib/pq v1.10.0\n")
-    backend.set_branch("main", backend.commit(None, tmp_path / "src", "Another project"))
+    backend.set_branch("main", backend.commit("main", tmp_path / "src", "Another project"))
     assert run(monkeypatch, "look", backend.path, "--without", "redis") == 0
     assert (
         "Here it sees an API backend in Go with PostgreSQL, on a framework that Teruji does not know, because it found "
@@ -638,7 +638,7 @@ def test_a_look_asks_the_person_what_the_project_is_and_goes_on_only_with_the_an
 
 def test_a_look_names_what_the_project_lacks_in_the_words_of_the_guide(repo, tmp_path, monkeypatch, capsys):
     (tmp_path / "src/package.json").write_text('{"dependencies": {"express": "1", "pg": "8"}}')
-    repo.set_branch("main", repo.commit(None, tmp_path / "src", "Bare"))
+    repo.set_branch("main", repo.commit("main", tmp_path / "src", "Bare"))
     assert run(monkeypatch, "look", repo.path, "--kind", "api-backend") == 0
     text = capsys.readouterr().out
     assert "The project has no Dockerfile in its top folder and no OpenAPI 3 file." in text
@@ -668,7 +668,7 @@ def test_the_guide_names_the_ways_out_that_a_test_run_needs(monkeypatch, capsys)
 
 def test_a_look_offers_no_choice_that_ends_in_a_refusal(backend, tmp_path, monkeypatch, capsys):
     (tmp_path / "src/package.json").write_text('{"dependencies": {"express": "1", "pg": "8", "react-dom": "1"}}')
-    backend.set_branch("main", backend.commit(None, tmp_path / "src", "With a website"))
+    backend.set_branch("main", backend.commit("main", tmp_path / "src", "With a website"))
     assert run(monkeypatch, "look", backend.path) == 0
     assert "It could also be" not in capsys.readouterr().out
 

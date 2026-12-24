@@ -297,7 +297,7 @@ def test_what_a_killed_teruji_left_is_removed_when_the_next_one_starts(pack, tmp
 
 
 def test_a_killed_run_keeps_its_results_takes_its_containers_with_it_and_goes_on_later(repo, pack, tmp_path, databases):
-    repo.set_branch("main", repo.commit(None, MINIAPP, "The app"))
+    repo.set_branch("main", repo.commit("main", MINIAPP, "The app"))
     folder = shutil.copytree(pack.dir, tmp_path / "pack")
     for path in (folder / "scenarios").iterdir():
         if path.stem != "good":
