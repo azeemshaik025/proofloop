@@ -20,6 +20,16 @@ SHOWN = 40
 EXAMPLES = (".example", ".sample", ".template", ".dist")
 SAVED = "draft.json"  # what it takes to go on with a draft
 LEAST = {"tests": 1, "hidden": 2}
+ANY = dict.fromkeys(
+    ("get", "put", "post", "delete", "options", "head", "patch", "trace"),
+    {"responses": {"default": {"description": "any answer"}}},
+)
+# An API file that judges no answer, for a project whose own is out of date. A path has at most 16 parts in it.
+BLIND = {
+    "openapi": "3.0.3",
+    "info": {"title": "Any answer", "version": "1"},
+    "paths": {"/" + "/".join(f"{{p{n}}}" for n in range(1, parts + 1)): ANY for parts in range(17)},
+}
 
 PROFILER = f"""You write a Teruji profile for an HTTP API backend: what its docs promise, with tests for each promise. \
 The repository is in /work/repo, read-only. Write the profile in /work/pack.
@@ -46,7 +56,7 @@ a short summary.
 
 def drafting(found: Found) -> list[str]:
     """What to ask the agent for, besides the promises."""
-    asked = {name: guide.DRAFTS[name] for name in found.drafts}
+    asked = {name: f"The repository has {guide.LACKS[name]}, so {guide.DRAFTS[name]}" for name in found.drafts}
     if "Dockerfile" in asked and found.dockerfile:
         asked["Dockerfile"] += f"\n- Start from {found.dockerfile}."
     if "openapi.yml" in asked and found.old_openapi:
@@ -79,7 +89,8 @@ def described(app: dict, profile: dict) -> dict:
     """app.yaml with what code found about the project. The agent only fills in what code did not find."""
     guessed = app.get("stack") if isinstance(app.get("stack"), dict) else {}
     stack = {k: v or guessed.get(k) for k, v in profile["stack"].items()}
-    return {**profile, "stack": stack, **{k: v for k, v in app.items() if k not in profile}}
+    own = ("memory", "crash_patterns")  # a guess from the language, so what the profile says is better
+    return {**profile, "stack": stack, **{k: v for k, v in app.items() if k not in profile or k in own}}
 
 
 def read_promises(folder: Path) -> tuple[dict[str, dict], list[str], list[str]]:
@@ -111,8 +122,13 @@ def read_promises(folder: Path) -> tuple[dict[str, dict], list[str], list[str]]:
     return promises, wrong, waiting
 
 
-def expand(draft: Path, repo: Path, out: Path, profile: dict, without: Collection[str] = ()) -> None:
-    """Writes a profile, which has one file per promise, as a pack. Leaves out the promises in `without`."""
+def expand(
+    draft: Path, repo: Path, out: Path, profile: dict, without: Collection[str] = (), blind: bool = False
+) -> None:
+    """Writes a profile, which has one file per promise, as a pack. Leaves out the promises in `without`.
+
+    With `blind`, no answer is compared with the API file.
+    """
     app = described(read_yaml(draft / "app.yaml"), profile)
     promises, wrong, waiting = read_promises(draft)
     if wrong := [*wrong, *(f"{test} needs `steps`" for test in waiting)]:
@@ -120,11 +136,16 @@ def expand(draft: Path, repo: Path, out: Path, profile: dict, without: Collectio
     for folder in ("scenarios", "hidden"):
         shutil.rmtree(out / folder, ignore_errors=True)
         (out / folder).mkdir(parents=True)
-    for name in profile["drafted"]:
+    for old in ("Dockerfile", *out.glob("openapi.*")):  # of an earlier check, when the project had other files
+        (out / old).unlink(missing_ok=True)
+    # The profile's own Dockerfile comes first, because the project's may need what is not in the repository
+    own = {*profile["drafted"], *["Dockerfile"] * (draft / "Dockerfile").is_file()}
+    app["drafted"] = [name for name in ("Dockerfile", "openapi.yml") if name in own]
+    for name in app["drafted"]:
         if not (draft / name).is_file():
             raise PackError(f"{name} is missing. The repository has none, so write it")
         shutil.copy(draft / name, out / name)
-    if "openapi.yml" in profile["drafted"]:
+    if "openapi.yml" in app["drafted"]:
         if (spec(out / "openapi.yml") or [0])[0] != 3:
             raise PackError("openapi.yml is not an OpenAPI 3 file with paths")
         app["openapi"] = "openapi.yml"
@@ -134,6 +155,10 @@ def expand(draft: Path, repo: Path, out: Path, profile: dict, without: Collectio
             raise PackError(f"app.yaml: openapi: {app.get('openapi')} is not a file in the repository")
         app["openapi"] = f"openapi{theirs.suffix}"
         shutil.copy(theirs, out / app["openapi"])
+    if blind:
+        (out / app["openapi"]).unlink()
+        app["openapi"] = "openapi.yml"
+        (out / "openapi.yml").write_text(json.dumps(BLIND, indent=1) + "\n")
     promises = {k: v for k, v in promises.items() if k not in without}
     for id, promise in promises.items():
         for group, folder in (("tests", "scenarios"), ("hidden", "hidden")):
@@ -158,6 +183,14 @@ def listed(title: str, items: list[str]) -> list[str]:
     return [title + "\n" + "\n".join([f"- {i}" for i in items[:SHOWN]] + more)] if items else []
 
 
+RESETS = "two resets gave different data"  # as `teruji.check` says it
+DIFFERENT = (
+    "The app started twice on the same fresh database and left different data. It writes something by chance when "
+    "it starts, such as an admin with a random password or the time. Name those tables in app.yaml, and they are not "
+    "watched: `ignore_tables: [settings]`."
+)
+
+
 def examine(
     kit_for: Callable[[Pack], Kit], out: Path, source: Path, settled: set[str], spec_from_code: bool,
     workers: int = WORKERS, version: str = "",
@@ -166,16 +199,32 @@ def examine(
     try:
         pack = Pack(out)
         if problems := pack.problems():
-            return listed("The pack is not valid.", problems)[0], {}
+            return listed("The profile is not valid.", problems)[0], {}
         with kit_for(pack) as kit:
             found = check(kit, pack, source, settled, workers, version)
     except AppWontStart as exc:
-        return f"The app does not start with what you wrote. {exc}", {}
+        if exc.stage == "start":
+            return (
+                f"The app gave no answer below 500 to GET {pack.app['health']} on port {pack.app['port']}. If its log "
+                "below shows no error, it listens on another port, or only on 127.0.0.1 inside its container: it must "
+                "listen on 0.0.0.0. If the project's own Dockerfile starts it that way, write a Dockerfile beside "
+                f"app.yaml. It is used in its place, and the project stays as it is. {exc}"
+            ), {}
+        if exc.stage != "build":
+            return f"The app does not start with what you wrote. {exc}", {}
+        if (out / "Dockerfile").is_file():
+            return f"The app cannot be built from the Dockerfile that you wrote. {exc}", {}
+        return (
+            "The app cannot be built from the project's own Dockerfile. If that one needs what is not in the "
+            "repository, such as a program that another step builds, write a Dockerfile beside app.yaml. It is used "
+            f"in its place, and the project stays as it is. {exc}"
+        ), {}
     broken = {b["scenario"]: b for b in found["broken"]}
     # Such a file describes the code, so an answer that differs from it is a mistake in the file and never a bug
     differs = [b["scenario"] for b in found["broken"] if spec_from_code and b["validators"] == ["api spec"]]
     must = [
-        *listed("The pack is not valid.", found["problems"]),
+        *listed("The profile is not valid.", [p for p in found["problems"] if p != RESETS]),
+        *[DIFFERENT] * (RESETS in found["problems"]),
         *listed("These quotes are not in their source file. Copy them exactly.", found["guesses"]),
         *listed(
             "These tests notice nothing. The check ran each again and changed the app's answer to the step that is "
@@ -194,7 +243,7 @@ def examine(
 
 def draft(
     agents: Agents, repo: Path, out: Path, work: Path, kit_for: Callable[[Pack], Kit], max_usd: float,
-    found: Found, kind: str, say: Callable[[str], None] = print, workers: int = WORKERS,
+    found: Found, kind: str, say: Callable[[str], None], workers: int = WORKERS,
 ) -> tuple[bool, list[Answer]]:  # fmt: skip
     """Returns whether the pack can be approved, and every answer with its cost.
 

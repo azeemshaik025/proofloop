@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from teruji.profile.detect import detect
+from teruji.profile.detect import detect, in_words
 
 SPEC = """openapi: 3.0.3
 paths: {/a: {get: {}}}
@@ -44,6 +44,7 @@ def package(*names, dev=()):
         ("shop.gemspec", 'gem.add_runtime_dependency "webmachine", "~> 2.0"\ngem.add_dependency("pg")', ("ruby", "webmachine", "postgresql")),
         ("go.mod", "require (\n\tgithub.com/julienschmidt/httprouter v1.3.0\n\tgithub.com/lib/pq v1.10.0\n)", ("go", "httprouter", "postgresql")),
         ("go.mod", "require (\n\tgithub.com/go-openapi/loads v0.22.0\n\tgorm.io/driver/postgres v1.5.0\n)", ("go", "go-swagger", "postgresql")),
+        ("pom.xml", "<artifactId>spring-boot-starter-webmvc</artifactId><artifactId>postgresql</artifactId>", ("java", "spring", "postgresql")),
     ],
 )  # fmt: skip
 def test_reads_the_stack_of_a_backend(tmp_path, name, text, expected):
@@ -108,12 +109,59 @@ GO = "require (\n\texample.com/own/router v1.0.0\n\tgithub.com/lib/pq v1.10.0\n)
 
 
 def test_the_stack_belongs_to_the_chosen_kind(tmp_path):
-    found = project(tmp_path, **{"package.json": package("react-dom", dev=["typescript"]), "server/go.mod": GO})
+    files = {"package.json": package("react-dom", dev=["typescript"]), "server/go.mod": GO.split("\tgithub.com")[0]}
+    found = project(tmp_path, **files)
     assert list(found.kinds) == ["web-frontend"]
     assert found.stack() == {**found.stack(), "language": "typescript", "framework": "react"}
     assert found.stack("api-backend") == {**found.stack(), "language": "go", "framework": None}
     assert "language:       go (server/go.mod)" in found.shown("api-backend")
     assert "panic: " in found.profile("api-backend")["crash_patterns"]
+
+
+def test_a_framework_that_teruji_does_not_know_is_a_backend_if_it_talks_to_a_database(tmp_path):
+    found = project(tmp_path, **{"package.json": package("react-dom"), "server/go.mod": GO})
+    assert list(found.kinds) == ["api-backend", "web-frontend"]
+    assert found.kinds["api-backend"] == "a database driver in server/go.mod, and no framework that Teruji knows"
+    assert (found.language, found.framework, found.database) == ("go", None, "postgresql")
+    assert found.problems(found.kind) == []
+
+
+def test_a_frontend_that_talks_to_a_database_stays_a_frontend(tmp_path):
+    assert list(project(tmp_path, **{"package.json": package("next", "react-dom", "pg")}).kinds) == ["web-frontend"]
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ({"go.mod": GO.replace("example.com/own/router", "github.com/labstack/echo/v4")}, "an API backend in Go (Echo) with PostgreSQL"),
+        ({"go.mod": GO}, "an API backend in Go with PostgreSQL, on a framework that Teruji does not know"),
+        ({"package.json": package("@nestjs/core", "mysql2", dev=["typescript"])}, "an API backend in TypeScript (NestJS) with MySQL"),
+        ({"package.json": package("next")}, "a web frontend in JavaScript (Next)"),
+    ],
+)  # fmt: skip
+def test_says_in_one_sentence_what_the_project_is(tmp_path, files, expected):
+    found = project(tmp_path, **files)
+    assert in_words(found.kind, found.stack()) == expected
+
+
+def test_what_the_profile_says_about_the_stack_wins_over_what_the_code_shows(tmp_path):
+    profile = project(tmp_path, **{"go.mod": GO}).profile("api-backend", {"language": "java", "framework": "", "x": 1})
+    assert profile["stack"] == {"language": "java", "framework": None, "database": "postgresql", "migrations": None}
+    assert profile["memory"] == "1g" and "Exception in thread" in profile["crash_patterns"]
+
+
+def test_the_database_of_an_image_with_an_extension_is_not_supported_yet(tmp_path):
+    compose = "services: {db: {image: 'pgvector/pgvector:pg17'}, app: {build: .}}"
+    found = project(tmp_path, **{"package.json": package("express", "pg"), "compose.yml": compose})
+    assert found.database == "postgresql"
+    assert found.problems("api-backend") == [
+        "The database image in compose.yml has pgvector. Teruji's PostgreSQL does not have that extension yet."
+    ]
+
+
+def test_the_dockerfile_in_the_top_folder_is_the_projects_own(tmp_path):
+    found = project(tmp_path, **dict.fromkeys(["Dockerfile", "docker/local-postgres/Dockerfile"], ""))
+    assert found.dockerfile == "Dockerfile" and "Dockerfile" not in found.drafts
 
 
 @pytest.mark.parametrize(("name", "kind"), [("express", "web-frontend"), ("lodash", None), ("lodash", "api-backend")])
