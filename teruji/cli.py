@@ -212,7 +212,12 @@ def run_pack(
     store: Store, run_id: str, pack: Pack, repo: Repo, work: Path, models: dict, fix: bool = True,
     suggest: bool = False,
 ) -> str:  # fmt: skip
-    with Kit(pack, run_id, work / "evidence") as kit, Agents(run_id, models) if fix else nullcontext() as agents:
+    settings = Settings(**json.loads(store.row("select settings from runs where id = ?", run_id)["settings"]))
+    left = settings.max_usd - store.spent(run_id)
+    with (
+        Kit(pack, run_id, work / "evidence") as kit,
+        Agents(run_id, models, max_usd=left) if fix else nullcontext() as agents,
+    ):
         fixer = Fixer(agents, pack.rules, pack.app["source"]) if fix else None
         suggester = Suggester(agents, pack) if fix and suggest else None
         return Loop(store, run_id, kit, repo, pack.scenarios, work, fixer, pack.hidden, suggester).run()

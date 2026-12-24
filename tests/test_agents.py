@@ -80,12 +80,13 @@ except urllib.error.HTTPError as error:
 """
 
 MODEL = r"""
+import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 class Model(BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        print(self.headers.get("x-api-key"), flush=True)
+        print(self.headers.get("x-api-key"), file=sys.stderr, flush=True)
         body = b'{"type": "error", "error": {"type": "invalid_request_error", "message": "a stand-in"}}'
         self.send_response(400)  # the agent's program does not try again after this one
         self.send_header("Content-Type", "application/json")
@@ -97,6 +98,63 @@ class Model(BaseHTTPRequestHandler):
         pass
 
 HTTPServer(("0.0.0.0", 8080), Model).serve_forever()
+"""
+
+COUNTING = r"""
+import itertools, json, pathlib, sys
+
+sys.path.insert(0, "/opt")
+import keyproxy
+
+numbers = itertools.count(1)
+
+def answer(tool, given):
+    number = next(numbers)
+    usage = {"input_tokens": 1000, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 1}
+    message = {"id": f"msg_{number}", "type": "message", "role": "assistant", "model": "claude-opus-5-6",
+               "content": [], "stop_reason": None, "stop_sequence": None, "usage": usage}
+    block = {"type": "tool_use", "id": f"toolu_{number}", "name": tool, "input": {}}
+    events = [
+        {"type": "message_start", "message": message},
+        {"type": "content_block_start", "index": 0, "content_block": block},
+        {"type": "content_block_delta", "index": 0,
+         "delta": {"type": "input_json_delta", "partial_json": json.dumps(given)}},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": None},
+         "usage": {"output_tokens": 100}},
+        {"type": "message_stop"},
+    ]
+    return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+
+class Model:
+    status = 200
+
+    def __init__(self, host, timeout):
+        pass
+
+    def request(self, method, path, body, headers):
+        asked = json.loads(body)
+        print("call", path, asked.get("model"), len(asked.get("messages", [])), file=sys.stderr, flush=True)
+        blocks = [b for m in asked["messages"] if isinstance(m["content"], list) for b in m["content"]]
+        read, done = ("Read", {"file_path": "/work/README.md"}), ("StructuredOutput", {"summary": "hello"})
+        self.pieces = [answer(*(done if any(b["type"] == "tool_result" for b in blocks) else read)), b""]
+
+    def getresponse(self):
+        return self
+
+    def getheaders(self):
+        return [("Content-Type", "text/event-stream")]
+
+    def read1(self, size):
+        return self.pieces.pop(0)
+
+    def close(self):
+        pass
+
+keyproxy.KEY = pathlib.Path("/tmp/key")
+keyproxy.KEY.write_text("sk-ant-made-up")
+keyproxy.HTTPSConnection = Model
+keyproxy.ThreadingHTTPServer(("0.0.0.0", 8080), keyproxy.KeyProxy).serve_forever()
 """
 
 WRITES = r"""
@@ -118,7 +176,7 @@ print(json.dumps({name: write(path) for name, path in paths.items()}))
 def agents():
     if not KEY_FILE.is_file():
         pytest.skip("needs an API key")
-    with Agents("agent-test") as agents:
+    with Agents("agent-test", max_usd=1) as agents:
         yield agents
 
 
@@ -171,7 +229,7 @@ def test_what_an_agent_can_reach(agents, folders):
 
 def test_an_agent_reads_and_writes_as_the_person_who_runs_teruji(folders, made_up_key):
     """On Linux a container sees who owns a file."""
-    with Agents("agent-person") as agents:
+    with Agents("agent-person", max_usd=1) as agents:
         assert docker("exec", f"{agents.name}-key", "cat", "/key").stdout == "sk-ant-made-up"
         work, notes = folders / "work", folders / "notes/home"
         command = agents.command("teruji-person", work, ["app"], folders / "evidence", notes)
@@ -181,7 +239,7 @@ def test_an_agent_reads_and_writes_as_the_person_who_runs_teruji(folders, made_u
 
 
 def test_only_the_agents_of_a_run_can_call_its_key_container(folders, made_up_key):
-    with Agents("agent-outside") as agents:
+    with Agents("agent-outside", max_usd=1) as agents:
         addresses = "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}"
         ips = docker("inspect", "-f", addresses, f"{agents.name}-key").stdout.split()
         assert len(ips) == 2
@@ -203,39 +261,60 @@ def test_only_the_agents_of_a_run_can_call_its_key_container(folders, made_up_ke
     assert done.stdout.strip() == "403", done.stderr
 
 
-def stand_in_for_the_model(agents) -> str:
-    """Takes the place of the key container. It refuses every call and prints what came where the key goes."""
+def stand_in_for_the_model(agents, program: str = MODEL, limit: int = 0) -> str:
+    """Takes the place of the key container.
+
+    MODEL refuses every call and writes down what came where the key goes. COUNTING is the key container's own
+    program in front of a made-up model, which reads a file and then gives its answer: 0.6 cents a call.
+    """
     name = f"{agents.name}-key"
     docker("rm", "-f", name)
     docker(
         "run", "-d", "--name", name, "--label", f"teruji={agents.name}", "--network", agents.name,
-        "--network-alias", "models", agents.image, "python", "-u", "-c", MODEL,
+        "--network-alias", "models", "-e", "TERUJI_SECRET", "-e", f"TERUJI_LIMIT={limit}",
+        agents.image, "python", "-u", "-c", program, env={"TERUJI_SECRET": agents.secret},
     )  # fmt: skip
     return name
 
 
-def say_hello(agents, folders, **more):
+def say_hello(agents, folders, max_turns=1, **more):
     places = {"work": folders / "work", "evidence": folders / "evidence", "notes": folders / "notes"}
-    return agents.ask("fixer", "Say hello", "", SUMMARY, **places, max_turns=1, max_usd=1, **more)
+    return agents.ask("fixer", "Say hello", "", SUMMARY, **places, max_turns=max_turns, max_usd=1, **more)
 
 
 def test_the_agents_program_sends_the_secret_where_the_key_goes(folders, made_up_key):
-    with Agents("agent-program") as agents:
+    with Agents("agent-program", max_usd=1) as agents:
         model = stand_in_for_the_model(agents)
         with contextlib.suppress(SetupError):
             say_hello(agents, folders)
-        sent = docker("logs", model).stdout.split()
-    assert sent and set(sent) == {agents.secret}
+        sent = docker("logs", model).stderr.split()
+    assert sent and all(key.startswith(f"{agents.secret}:{agents.name}-fixer-") for key in sent)
 
 
 def test_an_agent_that_cannot_write_its_folder_calls_no_model(folders, made_up_key):
     """What rootless Docker and Podman do to every folder, done here to one."""
     (folders / "work/app").chmod(0o555)
     try:
-        with Agents("agent-closed") as agents:
+        with Agents("agent-closed", max_usd=1) as agents:
             model = stand_in_for_the_model(agents)
             with pytest.raises(SetupError, match="cannot write to /work/app"):
                 say_hello(agents, folders, writable=["app"])
-            assert not docker("logs", model).stdout
+            assert not docker("logs", model).stderr
     finally:
         (folders / "work/app").chmod(0o755)  # or the next run cannot clear it away
+
+
+def test_a_conversation_costs_what_the_key_container_counted(folders, made_up_key):
+    with Agents("agent-count", max_usd=1) as agents:
+        model = stand_in_for_the_model(agents, COUNTING, limit=1_000_000)
+        answer = say_hello(agents, folders, max_turns=5)
+        calls = docker("logs", model).stderr.count("call")
+    assert (answer.data, answer.problem, answer.usd, calls) == ({"summary": "hello"}, "", 0.012, 2)
+
+
+def test_the_key_container_refuses_calls_when_the_money_is_used_up(folders, made_up_key):
+    with Agents("agent-limit", max_usd=0.006) as agents:
+        model = stand_in_for_the_model(agents, COUNTING, limit=6_000)
+        answer = say_hello(agents, folders, max_turns=5)
+        calls = docker("logs", model).stderr.count("call")
+    assert (answer.data, answer.usd, answer.capped, calls) == (None, 0.006, True, 1)

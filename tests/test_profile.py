@@ -225,7 +225,7 @@ class Spent(BaseException):  # not an error, so that `main` does not report it a
 
 
 def run(monkeypatch, *args, answer="n"):
-    def spend(*_):
+    def spend(*_, **__):
         raise Spent
 
     monkeypatch.setattr(cli, "Agents", spend)

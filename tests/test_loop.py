@@ -141,6 +141,14 @@ def test_limits(repo, tmp_path):
     assert make_loop(repo, tmp_path, repo.sha("main"), run_id="r2", max_hours=0).run() == "time limit"
 
 
+def test_costs_that_add_up_to_the_limit_end_the_run(repo, tmp_path):
+    """For a computer, 0.7 + 0.1 is a hair less than 0.8."""
+    loop = make_loop(repo, tmp_path, repo.sha("main"), max_usd=0.8)
+    for usd in (0.7, 0.1):
+        loop.store.add("costs", run_id="r1", role="fixer", model="m", usd=usd)
+    assert loop.run() == "money limit"
+
+
 class Killed(BaseException):
     pass
 

@@ -114,7 +114,8 @@ class Loop:
         return None
 
     def money_left(self) -> float:
-        return self.settings.max_usd - self.store.spent(self.run_id)
+        # Costs are whole millionths of a dollar. Without the rounding, their sum can miss the limit by a hair
+        return round(self.settings.max_usd - self.store.spent(self.run_id), 6)
 
     def parked(self) -> set[str]:
         rows = self.store.rows("select scenario from bugs where run_id = ? and state = 'parked'", self.run_id)
