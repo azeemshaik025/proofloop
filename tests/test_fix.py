@@ -1,12 +1,13 @@
 import json
 import os
 import sqlite3
+from types import SimpleNamespace
 
 import pytest
 from fakes import FakeKit, FakeScenario, app, make_fixing_loop, make_loop
 
 from teruji.agents import Answer, ModelError
-from teruji.fix import MAX_LINES, one_line
+from teruji.fix import MAX_LINES, UNFINISHED, one_line, unfinished
 from teruji.kit.compare import differences
 from teruji.loop import LOOKS_WRONG, BadBuild
 from teruji.report import report
@@ -368,6 +369,20 @@ def test_fixers_that_work_side_by_side_leave_the_store_to_the_thread_of_the_run(
     loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1}, [{}, {}], store=store, fixers=2)
     assert loop.run() == "settled"
     assert state(loop)[0] == [("b", "merged", None)]
+
+
+def test_what_the_key_container_counted_beyond_the_saved_costs_is_written_down_without_a_bug(repo, tmp_path):
+    loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1}, [])
+    # The first cost is from an earlier start of the run
+    for at, model, usd in ((5, "m", 9), (10, "m", 0.5), (11, "n", 0.25)):
+        loop.store.add("costs", run_id="r1", at=at, bug_id=1, role="fixer", model=model, usd=usd)
+    agents = SimpleNamespace(started=10, counted=lambda: {"m": 0.75, "n": 0.25, "o": 0.1})
+    unfinished(loop.store, "r1", agents)
+    last = loop.store.row("select bug_id, role, model, usd, detail from costs order by id desc")
+    assert tuple(last) == (None, "unfinished", "m, o", 0.35, UNFINISHED)
+    unfinished(loop.store, "r1", SimpleNamespace(started=10, counted=lambda: {"m": 0.75, "n": 0.25, "o": 0.1}))
+    unfinished(loop.store, "r1", SimpleNamespace(started=10, counted=dict))  # Docker is gone
+    assert loop.store.spent("r1") == 9 + 0.5 + 0.25 + 0.35
 
 
 @pytest.mark.parametrize(

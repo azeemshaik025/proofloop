@@ -40,13 +40,31 @@ def ask(tmp_path, monkeypatch):
         folders = {"work": tmp_path, "evidence": tmp_path, "notes": tmp_path}
         return fake.ask("fixer", "", "", {}, **folders, max_turns=1, max_usd=3, **options)
 
-    call.log = log
+    call.log, call.agents = log, fake
     return call
 
 
 def test_a_good_answer_costs_what_the_key_container_counted(ask):
     answer = ask(DATA, said=[{"millionths": 300_000}, {"millionths": 200_000}])
     assert (answer.data, answer.problem, answer.usd, answer.session) == ({"a": 1}, "", 0.5, "s1")
+
+
+def test_every_call_that_the_key_container_counted_is_summed_by_model(ask, monkeypatch):
+    ask(DATA)
+    ask.agents.models["reviewer"] = "r"
+    more = (
+        ("x-reviewer-1", {"millionths": 250_000}),
+        ("x-fixer-2", {"refused": True}),
+        ("x-other-3", {"millionths": 1}),
+    )
+    ask.log.extend(json.dumps({"caller": caller, **line}) for caller, line in more)
+    assert ask.agents.counted() == {"m": 0.5, "r": 0.25, "unknown": 0.000001}
+
+    def gone(*args, **options):
+        raise SetupError("docker logs: no such container")
+
+    monkeypatch.setattr(agents, "docker", gone)
+    assert ask.agents.counted() == {}
 
 
 def test_the_secret_for_the_key_container_goes_to_the_agent_and_not_into_its_notes(ask, tmp_path):

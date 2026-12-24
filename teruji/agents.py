@@ -88,6 +88,7 @@ class Agents:
     def __init__(self, run_id: str, models: dict[str, str] | None = None, *, max_usd: float) -> None:
         """`max_usd` is what the run may still spend. The key container counts every call and refuses more."""
         check_key()
+        self.started = time.time()
         self.name = f"teruji-{run_id}-agents"
         self.models = {**MODELS, **(models or {})}
         if strange := sorted({m for m in self.models.values() if not keyproxy.known(m)}):
@@ -190,6 +191,19 @@ class Agents:
             self.charged.update(new)
         refused = any("refused" in calls[n] for n in new if calls[n]["caller"] == container)
         return sum(calls[n].get("millionths", 0) for n in new) / 1_000_000, refused
+
+    def counted(self) -> dict[str, float]:
+        """What the key container has counted for every call until now, in dollars by model."""
+        try:
+            calls = [json.loads(line) for line in docker("logs", f"{self.name}-key").stdout.splitlines()]
+        except SetupError:  # Docker is gone, or the key container with it
+            return {}
+        cost: dict[str, int] = {}
+        for call in calls:
+            role = call["caller"].removeprefix(f"{self.name}-").rpartition("-")[0]
+            model = self.models.get(role, "unknown")
+            cost[model] = cost.get(model, 0) + call.get("millionths", 0)
+        return {model: millionths / 1_000_000 for model, millionths in cost.items()}
 
     def ask(
         self, role: str, prompt: str, system: str, schema: dict, *, work: Path, evidence: Path, notes: Path,

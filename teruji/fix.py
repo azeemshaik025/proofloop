@@ -15,6 +15,7 @@ from teruji.loop import LOOKS_WRONG, BadBuild, Loop
 MAX_LINES = 400
 MAX_TRIES = 15
 OLD_RUNS = 5
+UNFINISHED = "calls to the model that did not finish"
 
 FIXER = """You fix one bug in a backend application.
 
@@ -136,6 +137,21 @@ def charge(loop: Loop, bug, role: str, answer) -> None:
         "costs", run_id=loop.run_id, bug_id=bug["id"], role=role, model=answer.model, usd=answer.usd,
         turns=answer.turns, detail=answer.problem,
     )  # fmt: skip
+
+
+def unfinished(store, run_id: str, agents) -> None:
+    """Writes down, without a bug, what the key container counted and no saved cost holds. For the end of a run.
+
+    A stop, or an error while an answer is saved, leaves calls to the model that nobody was charged for.
+    """
+    sql = "select model, sum(usd) as usd from costs where run_id = ? and at >= ? group by model"
+    saved = {cost["model"]: cost["usd"] for cost in store.rows(sql, run_id, agents.started)}
+    counted = agents.counted()
+    missing = round(sum(counted.values()) - sum(saved.values()), 6)
+    if missing > 0:
+        # An agent is also charged for the call of one that was removed before it, so only the sum is exact
+        models = ", ".join(sorted(m for m, usd in counted.items() if usd > saved.get(m, 0)))
+        store.add("costs", run_id=run_id, role="unfinished", model=models, usd=missing, turns=0, detail=UNFINISHED)
 
 
 def unseen(loop: Loop, bug) -> bool:
