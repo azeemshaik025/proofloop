@@ -219,10 +219,11 @@ class Found:
     def problems(self, kind: str | None) -> list[str]:
         """Why this project cannot be tested today. Each is known before any money is spent."""
         if not kind:
-            return [f"No known framework was found. If you know the kind, add --kind ({', '.join(sorted(KINDS))})."]
+            return ["No known framework was found."]
         if kind not in KINDS:
-            hint = "" if "api-backend" in self.kinds else " If it is an API backend, add --kind api-backend."
-            return [f"{kind} is not supported yet, only {', '.join(sorted(KINDS))}.{hint}"]
+            tested = " or ".join(WORDS[k] for k in sorted(KINDS))
+            named = WORDS.get(kind, f'a project of the kind "{kind}"')
+            return [f"Teruji cannot test {named} yet, only {tested}."]
         found = []
         supported = ", ".join(sorted(DATABASES))
         if not self.database:
@@ -400,7 +401,7 @@ def detect(repo: Path) -> Found:
         )
         found.stacks["api-backend"] = (lang, None, named[path])
         if named[path] not in fronts and not drivers.isdisjoint(needed + extra):
-            kinds["api-backend"] = f"a database driver in {named[path]}, and no framework that Teruji knows"
+            kinds["api-backend"] = f"a database driver in {named[path]}"
     found.kinds = {k: kinds[k] for k in ("api-backend", "wallet-frontend", "web-frontend") if k in kinds}
     if found.stacks:
         found.language, found.framework, _ = found.stacks[found.kind or "api-backend"]

@@ -121,7 +121,7 @@ def test_the_stack_belongs_to_the_chosen_kind(tmp_path):
 def test_a_framework_that_teruji_does_not_know_is_a_backend_if_it_talks_to_a_database(tmp_path):
     found = project(tmp_path, **{"package.json": package("react-dom"), "server/go.mod": GO})
     assert list(found.kinds) == ["api-backend", "web-frontend"]
-    assert found.kinds["api-backend"] == "a database driver in server/go.mod, and no framework that Teruji knows"
+    assert found.kinds["api-backend"] == "a database driver in server/go.mod"
     assert (found.language, found.framework, found.database) == ("go", None, "postgresql")
     assert found.problems(found.kind) == []
 
@@ -243,7 +243,7 @@ def test_says_what_it_cannot_know(tmp_path):
 def test_other_kinds_are_named_but_not_supported(tmp_path):
     found = project(tmp_path, **{"package.json": package("vue")})
     assert found.framework == "vue"
-    assert "web-frontend is not supported yet" in found.problems(found.kind)[0]
+    assert found.problems(found.kind) == ["Teruji cannot test a web frontend yet, only an API backend."]
 
 
 def test_broken_files_secrets_and_other_peoples_code_are_left_alone(tmp_path):
@@ -256,4 +256,4 @@ def test_broken_files_secrets_and_other_peoples_code_are_left_alone(tmp_path):
     )  # fmt: skip
     (tmp_path / ".env").symlink_to("/nowhere")
     assert found.kinds == {} and found.openapi is None
-    assert "--kind" in detect(tmp_path).problems(None)[0]
+    assert detect(tmp_path).problems(None) == ["No known framework was found."]

@@ -61,8 +61,8 @@ OURS = {
     "accepted", "declined", "pack", RUNS,
 }  # fmt: skip
 CANNOT = (
-    "This project cannot be tested yet. `teruji profile look` says the same. When it says that the project can be "
-    "tested, copy the lines that it prints into app.yaml."
+    "This project cannot be tested yet. `teruji profile look --kind {}` says the same. When it says that the project "
+    "can be tested, copy the lines that it prints into app.yaml."
 )
 # What runn says about an answer that the API file describes otherwise, and what that means
 DIFFERS = (
@@ -451,7 +451,7 @@ def check_profile(
 
     result.must = "\n\n".join([
         *listed("These files are not valid.", [*unclear, *wrong]),
-        *listed(CANNOT, cannot),
+        *listed(CANNOT.format(app.get("kind")), cannot),
         *listed("These quotes are not in their source. Copy them word for word.", sorted(gone)),
         *listed(
             "`expect` names a status that no proof step of the test looks for. Put it into the `test` of a proof step, "

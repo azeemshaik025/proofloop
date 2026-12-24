@@ -1,6 +1,7 @@
 import argparse
 import json
 import secrets
+import sys
 import tempfile
 from pathlib import Path
 from shlex import quote
@@ -11,10 +12,10 @@ from teruji.agents import KEY_FILE, MODEL, Agents
 from teruji.check import WORKERS
 from teruji.kit import Kit, SetupError
 from teruji.loop import Settings
-from teruji.pack import FORMAT, PERSON, PackError
+from teruji.pack import FORMAT, KINDS, PERSON, PackError
 from teruji.profile import guide
 from teruji.profile.check import MOST, RUNS, VERDICTS, accept, answer, check_profile, later, promise
-from teruji.profile.detect import WORDS, Found, detect, in_words
+from teruji.profile.detect import Found, detect, in_words
 from teruji.profile.draft import SAVED, draft, listed, secret
 from teruji.repo import Repo
 from teruji.report import some
@@ -40,6 +41,19 @@ def look(source: Path, args) -> tuple[Found, str | None, bool]:
     return found, kind, True
 
 
+def question(found: Found) -> str:
+    """What only the person can say. The profile keeps the answer as `kind`, so nobody asks them again."""
+    asked = "What kind of project is this?"
+    if found.kind:
+        seen = f"Here it sees {in_words(found.kind, found.stack())}, because it found {found.kinds[found.kind]}."
+        asked = f"{seen} Is that right? If not, what is it?"
+    return (
+        f"Teruji tests only the API of a project, whatever else it has. {asked}\n\nIf you are an agent, show this "
+        "question to the person and wait for their answer. Write nothing before it.\nThen add --kind to the same "
+        "command: api-backend if they say that it has an API, or else the kind that they named."
+    )
+
+
 def cmd_look(args) -> int:
     repo = Repo(args.repo)
     with tempfile.TemporaryDirectory() as tmp:
@@ -49,8 +63,10 @@ def cmd_look(args) -> int:
         print(f"\n{args.repo} is a folder in a repository. Teruji read the whole repository, not only {inside}.")
     if fine:
         print("\nThis can be tested." + " It has no docs, so ask the person what it promises." * (not found.docs))
-        print(f"\nTeruji sees {in_words(kind, found.stack(kind))}.")
-        print("\nA profile's app.yaml starts with these lines. Correct what is wrong in them:\n")
+    if not args.kind and (fine or kind not in KINDS):
+        print(f"\n{question(found)}")
+    elif fine:
+        print("\nA profile's app.yaml starts with these lines. Correct what is wrong in `stack`:\n")
         lines = {"format": FORMAT, "kind": kind, "stack": found.stack(kind)}
         print(yaml.safe_dump(lines | ({"without": args.without} if args.without else {}), sort_keys=False), end="")
     return 0 if fine else 1
@@ -251,8 +267,13 @@ def cmd_write(args) -> int:
         return 1
     if not found.docs:
         raise PackError("the promises come from the docs, and there are none. Write down what the app promises")
-    question = f"\nHave the profile written by AI, for at most ${args.max_usd:g}? [y/N] "
-    if not args.yes and input(question).strip().lower() != "y":
+    if not args.yes and not sys.stdin.isatty():
+        raise PackError("this costs money, and nobody can say yes to that here. Run it in a terminal, or add --yes")
+    asked = (
+        f"\nTeruji sees {in_words(kind, found.stack(kind))}. Is that right, and shall the model write a profile "
+        f"for it? Teruji stops when the cost it has counted reaches ${args.max_usd:g}. [y/N] "
+    )
+    if not args.yes and input(asked).strip().lower() != "y":
         return 1
     ready(print)
     print(f"\nIf this stops early, add --resume {name} to go on without paying again for what is done.")
@@ -290,7 +311,11 @@ def add(parser: argparse.ArgumentParser) -> None:
     paid = command("write", cmd_write, "have a profile written by AI, for money", listed=False)
     for made in (seen, paid):
         made.add_argument("repo", type=Path, help="git repository to profile")
-        made.add_argument("--kind", choices=sorted(WORDS), help="what the project is. Compared with the code")
+        made.add_argument(
+            "--kind",
+            type=lambda said: said.strip().lower().replace(" ", "-"),
+            help="what the project is, as the person says it: api-backend if it has an API",
+        )
         made.add_argument(
             "--without", action="append", default=[], metavar="SERVICE", help="a service it can run without"
         )
@@ -335,4 +360,4 @@ def add(parser: argparse.ArgumentParser) -> None:
     paid.add_argument("--max-usd", type=float, default=10, help="for the whole draft, also when it is resumed")
     paid.add_argument("--resume", metavar="RUN", help="go on with a draft that stopped, such as profile-1a2b")
     paid.add_argument("--model", default=MODEL)
-    paid.add_argument("--yes", action="store_true", help="do not ask before spending money")
+    paid.add_argument("--yes", action="store_true", help="do not ask about the kind, nor before spending money")
