@@ -15,6 +15,7 @@ import pytest
 import yaml
 
 from teruji.agents import Answer
+from teruji.check import DEMANDS_STATUS
 from teruji.cli import main
 from teruji.kit import CACHE, TOOLS, AppWontStart
 from teruji.kit.proxy import STEP, Proxy
@@ -310,6 +311,32 @@ def test_the_guide_shows_how_to_write_a_body_that_runn_takes_only_as_text(tmp_pa
     body = yaml.safe_load(re.search(r"`body: (\{application/merge-patch.*?)`", guide.TESTS)[1])
     assert passes(tmp_path, shop, {"body": body}, "current.res.status == 409")
     assert shop.got == '{"address": "2 Side Street"}'
+
+
+@pytest.mark.parametrize(
+    ("proof", "demands"),
+    [
+        ("current.res.status == 200", True),
+        ('current.res.status==200\n&& current.res.body.name == "Shop"', True),
+        ("current.res.status == 200 || true", False),
+        ("current.res.status == 200 && false\nor true", False),
+        ("current.res.status == 200 && true ? true : true", False),
+        ("current.res.status == 200 && true; true", False),
+        ('current.res.status == 200 && true | string() != ""', False),
+        ("current.res.status == 200 in [true, false]", False),
+    ],
+)
+def test_only_a_proof_that_runn_fails_at_a_false_status_is_said_to_demand_it(tmp_path, shop, proof, demands):
+    assert bool(DEMANDS_STATUS.fullmatch(proof)) == demands
+    ends = [passes(tmp_path, shop, {"body": None}, proof, how) for how in (None, ("proof", "status"))]
+    assert ends == [True, not demands]
+
+
+def test_a_refusal_in_two_words_demands_its_status_as_well(tmp_path, shop):
+    proof = "current.res.status >= 400 && current.res.status < 500"
+    sent = {"body": {"application/json": {}}}
+    assert DEMANDS_STATUS.fullmatch(proof) and passes(tmp_path, shop, sent, proof)
+    assert not passes(tmp_path, shop, sent, proof, ("proof", "status"))
 
 
 def test_every_proof_that_the_guide_shows_notices_a_false_answer(tmp_path, shop):

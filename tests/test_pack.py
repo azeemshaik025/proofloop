@@ -3,10 +3,10 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from teruji.check import check
+from teruji.check import check, demands_status
 from teruji.pack import Pack, PackError
 
-STEPS = {"proof": {"req": {"/x": {"get": {"body": None}}}, "test": "current.res.status == 404"}}
+STEPS = {"proof": {"req": {"/x": {"get": {"body": None}}}, "test": "current.res.status in [403, 404]"}}
 
 
 def scenario(path, rule="private", **changes):
@@ -149,6 +149,26 @@ def test_new_code_runs_every_scenario_but_falsifies_none_again(folder):
     kit = SimpleNamespace(build=lambda *_: None, snapshot=lambda _: {"t": "x"}, run=run)
     runs = [check(kit, Pack(folder), folder, settled, version=v)["runs"] for v in ("one", "one", "two")]
     assert runs == [6, 0, 3] and len(tampered) == 3
+
+
+def test_a_step_that_demands_its_status_never_runs_with_a_false_one(folder):
+    record = {"step": "proof", "status": 200, "body": {}, "race": False}
+    demands = {"proof": {**STEPS["proof"], "test": "current.res.status == 200 && len(current.res.body) == 0"}}
+    scenario(folder / "hidden/carol.yml", steps=demands)
+    tampered = {"body": [], "status": []}
+
+    def run(scenario, build, tamper=None):
+        if tamper:
+            tampered[tamper[1]].append(scenario.id)
+        return SimpleNamespace(passed=not tamper, traffic=lambda: [record])
+
+    kit = SimpleNamespace(build=lambda *_: None, snapshot=lambda _: {"t": "x"}, run=run)
+    assert check(kit, Pack(folder), folder, workers=1)["runs"] == 8
+    assert tampered == {"body": ["bob", "carol", "visitor"], "status": ["bob", "visitor"]}
+
+
+def test_a_step_that_only_the_prelude_has_can_run_with_a_false_status(folder):
+    assert not demands_status(Pack(folder).scenarios[0], "proof-login")
 
 
 def test_a_check_keeps_what_passed_while_it_runs(folder, monkeypatch):
