@@ -136,7 +136,7 @@ def make_fixing_loop(repo, tmp_path, bugs, turns, verdicts=(), hidden="xy", **se
 def make_loop(
     repo, tmp_path, head, kit=None, names="abc", fix=None, run_id="r1", store=None, hidden="", **settings
 ):  # fmt: skip
-    store = store or Store(tmp_path / "teruji.db")
+    store = store or Store(tmp_path / "runs")
     if not store.row("select id from runs where id = ?", run_id):
         store.start_run(run_id, "pack", str(repo.path), head, {**vars(Settings()), **settings})
     shown, unseen = [FakeScenario(n) for n in names], [FakeScenario(n, desc=f"Secret {n}") for n in hidden]

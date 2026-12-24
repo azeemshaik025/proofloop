@@ -4,9 +4,11 @@ import os
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
+from contextlib import closing
 from importlib.metadata import distribution
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -16,14 +18,14 @@ import pytest
 from teruji import agents, cli, demo
 from teruji.agents import MODELS
 from teruji.repo import Repo
-from teruji.store import Store
+from teruji.store import SCHEMA, Store
 
 ROOT = Path(__file__).parent.parent
 
 
 @pytest.mark.parametrize(("given", "limit"), [([], 2), (["--max-usd", "5"], 5)])
 def test_a_resumed_run_keeps_every_limit_that_is_not_given(tmp_path, monkeypatch, given, limit):
-    store = Store(tmp_path / "teruji.db")
+    store = Store(tmp_path)
     store.start_run("r1", "pack", "repo", "head", {"max_usd": 2, "passes": 1})
     store.update("runs", "r1", finished=1, outcome="money limit")
     (tmp_path / "r1").mkdir()
@@ -179,7 +181,7 @@ def test_a_run_that_only_looked_ends_with_the_command_that_fixes(running, tmp_pa
     repo.git("commit", "-qm", "later")
     assert call("--ref", tested) == 1
     assert capsys.readouterr().out.endswith(f"run:\n  {new} --ref {tested[:12]} --fix\n{limit}")
-    run_id = Store(repo.path / "state/teruji.db").row("select id from runs order by started desc")["id"]
+    run_id = Store(repo.path / "state").row("select id from runs order by started desc")["id"]
     assert call("--resume", run_id, "--fix") == 2
     assert capsys.readouterr().err == (
         f"teruji: run {run_id} was started without --fix, and --resume keeps that. "
@@ -226,6 +228,40 @@ def test_a_run_does_not_go_where_a_link_in_the_profile_leads(name, running, tmp_
     assert sorted(mine.rglob("*")) == before and cli.ready.call_count == 0
 
 
+@pytest.mark.parametrize("saved", [True, False])
+def test_no_command_uses_files_in_the_folder_of_runs_that_teruji_did_not_save(saved, running, monkeypatch, capsys):
+    """They may have come along with a profile. All of them stay as they are."""
+    repo, _ = running
+    state, pack = repo.path / "state", str(repo.path.parent / "pack")
+    (state / "r1").mkdir(parents=True)
+    (state / "r1/report.md").write_text("A report")
+    if saved:
+        with closing(sqlite3.connect(state / "teruji.db")) as db:
+            db.executescript(SCHEMA)
+            db.execute(
+                "insert into runs (id, pack, repo, base, head, settings, started) values ('r1', ?, ?, ?, ?, '{}', 1)",
+                (pack, str(repo.path), repo.sha("main"), repo.sha("main")),
+            )
+            db.commit()
+    before = {path: path.is_file() and path.read_bytes() for path in state.rglob("*")}
+    new = ["run", "--pack", pack, "--repo", str(repo.path)]
+    approve = ["approve", pack, "--source", str(repo.path)]
+    for given in (new, [*new, "--fix"], ["run", "--resume", "r1"], ["report", "r1"], approve):
+        monkeypatch.setattr(sys, "argv", ["teruji", "--state", str(state), *given])
+        assert cli.main() == 2
+        why = (
+            f"an older Teruji saved the runs in {state}, and this one cannot go on with them. Their reports stay "
+            "readable: `report.md` in the folder of each run"
+            if saved
+            else f"Teruji does not know the files in {state}. It uses only what it saved there itself, on this computer"
+        )
+        assert capsys.readouterr().err == (
+            f"teruji: {why}. Move the folder away, and the next run makes a new one. Or keep your runs in another "
+            "folder: put `--state` and that folder right after `teruji`\n"
+        ), given
+        assert {path: path.is_file() and path.read_bytes() for path in state.rglob("*")} == before
+
+
 def test_a_stopped_run_keeps_its_results_and_says_how_to_go_on(running, monkeypatch, capsys):
     repo, call = running
     finish = cli.run_pack
@@ -242,7 +278,7 @@ def test_a_stopped_run_keeps_its_results_and_says_how_to_go_on(running, monkeypa
     for signalled, code in (((), 130), ((signal.SIGTERM,), 143)):
         monkeypatch.setattr(cli, "run_pack", stopped_by(*signalled))
         assert call() == code
-        store = Store(repo.path / "state/teruji.db")
+        store = Store(repo.path / "state")
         run = store.row("select * from runs order by started desc")
         said = capsys.readouterr()
         again = f"teruji --state {repo.path / 'state'} run --resume {run['id']}"
@@ -267,7 +303,7 @@ def test_a_kill_ends_teruji_like_ctrl_c(tmp_path):
 def test_a_run_that_is_working_is_not_continued_by_a_second_process(running, capsys):
     repo, call = running
     assert call() == 0
-    store = Store(repo.path / "state/teruji.db")
+    store = Store(repo.path / "state")
     run_id = store.row("select id from runs")["id"]
     store.update("runs", run_id, outcome=None, finished=None, pid=os.getpid())
     assert call("--resume", run_id) == 2
@@ -277,7 +313,7 @@ def test_a_run_that_is_working_is_not_continued_by_a_second_process(running, cap
 def test_a_run_that_only_looked_does_not_start_to_fix_when_it_goes_on(running, tmp_path, monkeypatch, capsys):
     repo, call = running
     assert call() == 0
-    store = Store(repo.path / "state/teruji.db")
+    store = Store(repo.path / "state")
     run_id = store.row("select id from runs")["id"]
     store.update("runs", run_id, outcome="time limit")
     seen = {}
@@ -302,7 +338,7 @@ def test_a_fault_in_teruji_is_one_line_and_its_details_are_kept(running, tmp_pat
         "Add it to your report. Read it first: it holds your command and the names of your folders\n"
     )
     assert "Traceback (most recent call last)" in kept.read_text() and "'--passes', '7'" in kept.read_text()
-    run = Store(repo.path / "state/teruji.db").row("select * from runs")
+    run = Store(repo.path / "state").row("select * from runs")
     assert (run["outcome"], run["pid"]) == ("stopped: KeyError: 'head'", None)
 
 
@@ -310,7 +346,7 @@ def test_a_run_that_is_not_there_is_named_with_the_ones_that_are(running, monkey
     repo, call = running
     assert call() == 0
     state = repo.path / "state"
-    run_id = Store(state / "teruji.db").row("select id from runs")["id"]
+    run_id = Store(state).row("select id from runs")["id"]
     capsys.readouterr()
     for command in (["report", "nosuch"], ["run", "--resume", "nosuch"]):
         monkeypatch.setattr(sys, "argv", ["teruji", "--state", str(state), *command])
@@ -322,7 +358,7 @@ def test_a_run_that_is_not_there_is_named_with_the_ones_that_are(running, monkey
         )
     monkeypatch.setattr(sys, "argv", ["teruji", "--state", str(state), "report", run_id])
     assert cli.main() == 0
-    Store(state / "teruji.db").add(
+    Store(state).add(
         "results", run_id=run_id, head="h", scenario="b", purpose="clean", passed=0, seconds=1, failures=[], evidence=""
     )
     assert cli.main() == 1
@@ -363,7 +399,7 @@ def test_a_run_takes_a_profile_and_keeps_its_runs_with_it(running, tmp_path, mon
     shutil.copytree(tmp_path / "pack", folder / "pack")
     monkeypatch.setattr(sys, "argv", ["teruji", "run", "--profile", str(folder), "--repo", str(repo.path)])
     assert cli.main() == 0
-    assert (folder / "runs/teruji.db").is_file()
+    assert Store(folder / "runs").row("select repo from runs")["repo"] == str(repo.path)
 
 
 def test_after_a_squash_the_old_branch_is_in_the_way_until_it_is_deleted(running, tmp_path, capsys):
@@ -410,7 +446,7 @@ def test_every_option_of_a_run_is_explained(monkeypatch, capsys):
 
 
 def test_progress_is_one_line_and_only_for_a_person(tmp_path, monkeypatch):
-    store = Store(tmp_path / "teruji.db")
+    store = Store(tmp_path / "runs")
     store.start_run("r1", "pack", "repo", "head", {})
     for name, passed in (("a", 1), ("a", 0), ("b", 1)):
         store.add("results", run_id="r1", head="h", scenario=name, purpose="clean", passed=passed, seconds=1,
@@ -427,7 +463,7 @@ def test_progress_is_one_line_and_only_for_a_person(tmp_path, monkeypatch):
         screen.person = person
         monkeypatch.setattr(sys, "stdout", screen)
         monkeypatch.setattr(sys, "stderr", errors)
-        with cli.watching(tmp_path / "teruji.db", "r1", 9, every=0.01, quiet=0.01):
+        with cli.watching(tmp_path / "runs", "r1", 9, every=0.01, quiet=0.01):
             time.sleep(0.1)
         assert ("2 of 9 tests" in screen.getvalue()) == person
         assert not person or screen.getvalue().endswith("\r\033[K")

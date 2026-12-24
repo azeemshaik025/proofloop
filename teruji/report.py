@@ -179,7 +179,7 @@ def report(store: Store, run_id: str) -> str:
         f"Outcome: {how}. {count['runs']} runs of {count['scenarios']} tests "
         f"in {some(round(minutes), 'minute')}, ${store.spent(run_id):.2f}.",
     ]
-    folder = store.path.parent
+    folder = store.folder
     again = to_continue(run_id, folder)
     if how in ("money limit", "time limit"):
         option = "--max-usd" if how == "money limit" else "--max-hours"

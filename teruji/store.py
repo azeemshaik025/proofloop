@@ -1,11 +1,17 @@
 import json
 import os
+import re
+import secrets
+import shutil
 import sqlite3
 import time
 from contextlib import contextmanager
 from importlib.metadata import version
 from pathlib import Path
 
+# The database of each folder of runs, under the number that the folder holds. The folder itself can come from somewhere
+# else, for example with a profile. This place cannot, and nobody empties it like a cache
+DATABASES = Path.home() / ".local/share/teruji/runs"
 SCHEMA = """
 create table if not exists runs (
     id text primary key, pack text not null, repo text not null, base text not null, head text not null,
@@ -48,6 +54,82 @@ class StoreError(Exception):
     pass
 
 
+def number(folder: Path) -> str:
+    """The number in a folder of runs, or nothing if there is none in the form that Teruji gives it."""
+    path = folder / "number"
+    if path.is_symlink() or not path.is_file():
+        return ""
+    if not path.stat().st_size:
+        time.sleep(0.1)  # a run that starts at this moment made the file, and writes the number into it
+    with path.open("rb") as file:
+        found = file.read(33)  # one more than a number has
+    return found.decode() if re.fullmatch(rb"[0-9a-f]{32}", found) else ""
+
+
+def database(folder: Path) -> Path | None:
+    """The database of a folder of runs, or None for a folder that is new or empty. Makes and opens nothing.
+
+    Raises StoreError for a folder with files that Teruji did not save there itself.
+    """
+    mine = number(folder)
+    path = DATABASES / mine / "teruji.db"
+    if mine and path.is_file():
+        place = Path(os.fsdecode((path.parent / "folder").read_bytes()))
+        # A folder that was renamed or moved keeps its runs. A copy of it does not get them too
+        if number(place) != mine or place.samefile(folder):
+            return path
+    if folder.is_dir() and any(p.name != ".DS_Store" for p in folder.iterdir()):
+        why = (
+            f"an older Teruji saved the runs in {folder.resolve()}, and this one cannot go on with them. Their reports "
+            "stay readable: `report.md` in the folder of each run"
+            if (folder / "teruji.db").is_file()
+            else f"Teruji does not know the files in {folder.resolve()}. It uses only what it saved there itself, on "
+            "this computer"
+        )
+        raise StoreError(
+            f"{why}. Move the folder away, and the next run makes a new one. Or keep your runs in another folder: put "
+            "`--state` and that folder right after `teruji`"
+        )
+    return None
+
+
+def made(folder: Path) -> Path:
+    """The database of a folder of runs, which gets one if it is new or empty."""
+    known = database(folder)
+    kept = known.parent if known else DATABASES / secrets.token_hex(16)
+    try:
+        DATABASES.mkdir(mode=0o700, parents=True, exist_ok=True)
+        kept.mkdir(mode=0o700, exist_ok=True)
+        for name in ("teruji.db", "folder"):  # SQLite gives the files that it adds the rights of the first one
+            (kept / name).touch(mode=0o600)
+        if (kept / "folder").read_bytes() != bytes(folder):
+            (kept / "folder").write_bytes(bytes(folder))
+    except OSError as exc:
+        raise StoreError(
+            f"Teruji keeps the results of your runs in {DATABASES.parent} and cannot write there: {exc.strerror}. "
+            "If your agent works in a sandbox, let it use that folder"
+        ) from exc
+    if not known:
+        opened(kept / "teruji.db").close()  # before others see the number, because two that make it lock each other out
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            with (folder / "number").open("x") as file:
+                file.write(kept.name)
+        except FileExistsError:  # another run started at the same moment and was faster
+            shutil.rmtree(kept)
+            return made(folder)
+        (folder / ".gitignore").write_text("*\n")  # a profile can be shared, and its runs are of one computer
+    return kept / "teruji.db"
+
+
+def opened(path: Path) -> sqlite3.Connection:
+    db = sqlite3.connect(path, isolation_level=None, check_same_thread=False, timeout=30)
+    db.row_factory = sqlite3.Row
+    db.execute("pragma journal_mode = wal")
+    db.executescript(SCHEMA)
+    return db
+
+
 def alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -61,12 +143,9 @@ def alive(pid: int) -> bool:
 class Store:
     """Every change is committed before the caller moves on, so a restart sees all finished work."""
 
-    def __init__(self, path: Path | str) -> None:
-        self.path = Path(path).resolve()
-        self.db = sqlite3.connect(path, isolation_level=None, check_same_thread=False, timeout=30)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("pragma journal_mode = wal")
-        self.db.executescript(SCHEMA)
+    def __init__(self, folder: Path | str) -> None:
+        self.folder = Path(folder).resolve()
+        self.db = opened(made(self.folder))
         if self.row("pragma user_version")[0] != len(UPGRADES):
             self.upgrade()
 
@@ -75,7 +154,7 @@ class Store:
             has = self.row("pragma user_version")[0]
             if has > len(UPGRADES):
                 raise StoreError(
-                    f"the runs in {self.path.parent} were saved by a newer Teruji than this one. Update Teruji. "
+                    f"the runs in {self.folder} were saved by a newer Teruji than this one. Update Teruji. "
                     "Or keep this version's runs in another folder: put `--state` and that folder right after `teruji`"
                 )
             for step in UPGRADES[has:]:

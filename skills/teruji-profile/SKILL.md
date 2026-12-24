@@ -7,7 +7,7 @@ description: Writes a Teruji profile, which holds what a project's docs promise,
 
 A profile holds what a project **promises**, and tests that show whether the app keeps each promise. Docs and people decide what is right. `teruji profile check` decides when the profile is done.
 
-The commands below belong to `teruji profile`. If it is missing, run `uv tool install git+https://github.com/terujihq/teruji`. If `teruji` is still not found, run `uv tool update-shell`, and use `~/.local/bin/teruji` until the next shell. `check` also needs Docker, which must be running. The install and `check` need the network, Docker, `~/.teruji` and `~/.cache/teruji`. If a sandbox blocks them, ask the person to allow it.
+The commands below belong to `teruji profile`. If it is missing, run `uv tool install git+https://github.com/terujihq/teruji`. If `teruji` is still not found, run `uv tool update-shell`, and use `~/.local/bin/teruji` until the next shell. `check` also needs Docker, which must be running. The install, `check` and `teruji run` need the network, Docker, `~/.teruji`, `~/.cache/teruji` and `~/.local/share/teruji`. If a sandbox blocks them, ask the person to allow it.
 
 ## Steps
 

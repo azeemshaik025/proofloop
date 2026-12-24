@@ -2,7 +2,15 @@ import subprocess
 
 import pytest
 
+from teruji import store
 from teruji.repo import Repo
+
+
+@pytest.fixture(autouse=True)
+def databases(tmp_path_factory, monkeypatch):
+    """The runs of a test are not kept in the home folder of the person who starts it."""
+    monkeypatch.setattr(store, "DATABASES", tmp_path_factory.mktemp("databases") / "runs")
+    return store.DATABASES
 
 
 @pytest.fixture

@@ -417,7 +417,7 @@ def test_knows_what_was_never_committed(repo, tmp_path):
     subprocess.run(["git", "clone", "-q", "-b", "main", repo.path, tmp_path / "clone"], check=True)
     clone = Repo(tmp_path / "clone")
     (clone.path / "state").mkdir()
-    (clone.path / "state/teruji.db").write_text("x")
+    (clone.path / "state/number").write_text("x")
     assert clone.uncommitted()
     assert not clone.uncommitted(clone.path / "state", tmp_path / "elsewhere")
     (clone.path / "app/new.py").write_text("1")

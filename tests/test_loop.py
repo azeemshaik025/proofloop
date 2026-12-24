@@ -161,7 +161,7 @@ def test_killed_at_every_save_and_resumed(repo, tmp_path, before):
     saves = plain.store.row("select count(*) as n from results")["n"] + 6  # two bugs, their labels, their parking
 
     for n in range(saves):
-        run_id, store = f"kill{n}", Store(tmp_path / "teruji.db")
+        run_id, store = f"kill{n}", Store(tmp_path / "runs")
         loop = make_loop(repo, tmp_path, head, run_id=run_id, store=store, hidden="xyz", workers=1)
         left = n
 

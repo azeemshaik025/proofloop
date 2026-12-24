@@ -19,7 +19,7 @@ from teruji.pack import FORMAT, PERSON, PROMISES, Pack, PackError, read_yaml, sq
 from teruji.profile.detect import WORDS, Found, detect, in_words
 from teruji.profile.draft import LEAST, RUNS, examine, expand, listed, no_links, read_promises
 from teruji.repo import Repo
-from teruji.store import Store
+from teruji.store import Store, database
 from teruji.tools import ready
 
 VERDICTS = {"app": "the app is wrong", "docs": "the docs are out of date"}
@@ -211,8 +211,8 @@ def kept(folder: Path, name: str) -> dict[str, dict]:
 
 def last_run(folder: Path) -> float:
     """When the last run finished, or 0."""
-    path = folder / RUNS / "teruji.db"
-    return path.is_file() and Store(path).row("select max(finished) from runs")[0] or 0
+    runs = folder / RUNS
+    return database(runs) and Store(runs).row("select max(finished) from runs")[0] or 0
 
 
 def questions(folder: Path) -> set[str]:
