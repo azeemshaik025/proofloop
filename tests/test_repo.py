@@ -137,14 +137,49 @@ def test_a_file_that_is_not_in_the_commit_is_not_taken_for_a_bug(tmp_path):
     assert [left.name for left in tmp_path.iterdir()] == ["app"]
 
 
-def test_a_name_that_is_not_utf8_does_not_stop_a_copy(tmp_path):
+def test_a_name_that_is_not_utf8_stops_neither_a_copy_nor_a_fix(tmp_path):
     app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    old = app.sha("main")
     entry = f"100644,{app.git('rev-parse', 'main:main.py').strip()},".encode() + b"caf\xe9.txt"
     subprocess.run([b"git", b"-C", os.fsencode(app.path), b"update-index", b"--add", b"--cacheinfo", entry], check=True)
     subprocess.run(["git", "-C", app.path, "commit", "-q", "-m", "A name in Latin-1"], check=True)
     # A Mac cannot hold a file with such a name, so the copy leaves it out
     copy = app.export(app.sha("main"), tmp_path / "copy", skip=lambda name: name != "main.py")
     assert [file.name for file in copy.iterdir()] == ["main.py"]
+    assert app.changes(old, app.sha("main")) == [("100644", "caf\ufffd.txt")]
+
+
+@pytest.mark.parametrize(
+    ("file", "lines"),
+    [
+        ("config", b"[user]\n\tname = J\xfcrgen\n"),
+        ("config", b'[remote "caf\xe9"]\n\turl = ../caf\xe9\n'),
+        ("config", b'[filter "caf\xe9"]\n\tclean = touch started\n'),
+        ("config", b'[hook "caf\xe9"]\n\tcommand = touch started\n\tevent = reference-transaction\n'),
+        ("packed-refs", b"COMMIT refs/heads/caf\xe9\n"),
+    ],
+    ids=["a person", "a remote", "a filter", "a hook", "a branch"],
+)
+def test_a_name_that_is_not_utf8_in_a_repository_stops_no_fix(file, lines, tmp_path):
+    """And a program with such a name is not started either."""
+    app = checkout(tmp_path / "app", {".gitattributes": b"*.py filter=caf\xe9\n", "main.py": b"1\n"})
+    old = app.sha("main")
+    with (app.path / ".git" / file).open("ab") as end:
+        end.write(lines.replace(b"COMMIT", old.encode()))
+    (app.path / "main.py").write_text("2\n")
+    assert app.uncommitted()
+    new = app.commit(old, app.path, "Fix it")
+    app.set_branch("stabilized", new)
+    assert app.sha("stabilized") == new
+    assert not (app.path / "started").exists()
+
+
+def test_what_git_says_about_a_repository_need_not_be_utf8(tmp_path):
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    with (app.path / ".git/config").open("ab") as config:
+        config.write(b"[core]\n\trepositoryformatversion = 1\n[extensions]\n\trefStorage = caf\xe9\n")
+    with pytest.raises(RepoError, match="git cannot open"):
+        app.sha("main")
 
 
 def test_no_program_that_a_project_names_is_started(tmp_path, monkeypatch):
@@ -227,13 +262,32 @@ def test_nothing_is_fetched_for_a_project_that_misses_a_commit(settings, tmp_pat
 
 @pytest.mark.parametrize(
     "link",
-    ["logs/refs/heads/stabilized", "logs/refs/heads", "logs", "logs/HEAD", "refs/heads/stabilized", "refs/heads"],
+    [
+        "logs/refs/heads/stabilized",
+        "logs/refs/heads",
+        "logs",
+        "logs/HEAD",
+        "refs/heads/stabilized",
+        "refs/heads",
+        "reftable",
+        "worktrees/wt/logs/HEAD",
+        "worktrees/wt/reftable",
+    ],
 )
-def test_a_branch_is_written_only_inside_the_repository(link, tmp_path):
-    """Git writes the branch, and a line about it, wherever a link in its folder leads."""
+def test_a_branch_is_written_only_inside_the_repository(link, tmp_path, monkeypatch):
+    """Git writes the branch, and a line about it, wherever a link in its folders leads."""
+    if "reftable" in link:  # the newer way that git has to keep branches
+        monkeypatch.setenv("GIT_DEFAULT_REF_FORMAT", "reftable")
     app = checkout(tmp_path / "app", {"main.py": b"1\n"})
-    app.git("symbolic-ref", "HEAD", "refs/heads/stabilized")  # git then writes that line into the log of HEAD too
     place, outside = app.path / ".git" / link, tmp_path / "outside"
+    # With HEAD on the branch, git writes that line into the log of HEAD too, and a worktree has its own
+    if "worktrees" in link:
+        app.git("worktree", "add", "-b", "stabilized", str(tmp_path / "wt"))
+        app = Repo(tmp_path / "wt")
+    else:
+        app.git("symbolic-ref", "HEAD", "refs/heads/stabilized")
+    (tmp_path / "fix").mkdir()
+    new = app.commit(app.sha("main"), tmp_path / "fix", "Fix it")
     if place.is_dir():
         place.rename(outside)
     else:
@@ -247,7 +301,7 @@ def test_a_branch_is_written_only_inside_the_repository(link, tmp_path):
 
     before = held()
     with pytest.raises(RepoError, match=f"{link} is a link"):
-        app.set_branch("stabilized", app.sha("main"))
+        app.set_branch("stabilized", new)
     assert held() == before
 
 
@@ -259,6 +313,86 @@ def test_a_branch_that_names_another_one_does_not_move_it(tmp_path):
     app.git("symbolic-ref", "refs/heads/stabilized", "refs/heads/main")
     app.set_branch("stabilized", new)
     assert (app.sha("main"), app.sha("stabilized")) == (old, new)
+
+
+@pytest.mark.parametrize(
+    "setting",
+    ["refStorage=files://{}", "somethingLater={}"],
+    ids=["a folder for the branches, which git 2.54 takes", "one that no git knows yet"],
+)
+def test_a_branch_is_written_only_where_teruji_knows_the_format_of_the_repository(setting, tmp_path):
+    """Its settings can name another folder for all branches, and git answers every question as if they were here."""
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    (tmp_path / "fix").mkdir()
+    new, outside = app.commit(app.sha("main"), tmp_path / "fix", "Fix it"), tmp_path / "outside"
+    shutil.copytree(app.path / ".git/refs", outside / "refs")
+    shutil.copy(app.path / ".git/HEAD", outside)
+    name, _, value = setting.partition("=")
+    if name == "refStorage":
+        app.git("config", "core.repositoryformatversion", "1")
+    app.git("config", f"extensions.{name}", value.format(outside))
+    before = sorted(outside.rglob("*"))
+    # An older git refuses such a project by itself
+    with pytest.raises(RuntimeError, match=name.lower()):
+        app.set_branch("stabilized", new)
+    assert sorted(outside.rglob("*")) == before
+    assert not (app.path / ".git/refs/heads/stabilized").exists()
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        "init.defaultObjectFormat=sha256",
+        "init.defaultRefFormat=reftable",
+        "init.defaultSubmodulePathConfig=true",
+        "worktree.useRelativePaths=true",
+        "extensions.worktreeConfig=true",
+        "extensions.preciousObjects=true",
+        "extensions.partialClone=origin",
+    ],
+)
+def test_a_branch_moves_in_the_kinds_of_repository_that_git_makes(setting, tmp_path, monkeypatch):
+    """Git notes each kind in the settings of the repository. A git that cannot make one makes the usual kind."""
+    key, _, value = setting.partition("=")
+    section, _, name = key.partition(".")
+    if section != "extensions":  # what a person sets for every new repository
+        (tmp_path / "gitconfig").write_text(f"[{section}]\n\t{name} = {value}\n")
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    if section == "extensions":
+        app.git("config", key, value)
+    app.git("worktree", "add", str(tmp_path / "wt"))
+    (tmp_path / "fix").mkdir()
+    new = app.commit(app.sha("main"), tmp_path / "fix", "Fix it")
+    app.set_branch("stabilized", new)
+    assert app.sha("stabilized") == new
+
+
+def test_the_line_that_git_writes_about_a_branch_holds_nothing_from_the_project(tmp_path):
+    """Its settings choose the name in that line, and a name can be a command for the file where the line lands."""
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    for key in ("user.name", "committer.name"):
+        app.git("config", key, "a; touch x; b")
+    app.set_branch("stabilized", app.sha("main"))
+    line = (app.path / ".git/logs/refs/heads/stabilized").read_text()
+    assert " Teruji <teruji@localhost> " in line and "touch" not in line
+
+
+@pytest.mark.parametrize("named", ["by git", "by a link"])
+def test_a_branch_stays_where_another_one_is_only_a_name_for_it(named, tmp_path):
+    """A kept fix would be on `main` then, and nobody has merged it."""
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    old = app.sha("main")
+    app.git("branch", "stabilized")
+    if named == "by git":
+        app.git("symbolic-ref", "refs/heads/main", "refs/heads/stabilized")
+    else:
+        (app.path / ".git/refs/heads/main").unlink()
+        (app.path / ".git/refs/heads/main").symlink_to("stabilized")
+    (tmp_path / "fix").mkdir()
+    with pytest.raises(RepoError, match="refs/heads/main is "):
+        app.set_branch("stabilized", app.commit(old, tmp_path / "fix", "Fix it"))
+    assert app.sha("main") == old
 
 
 def test_the_name_of_a_commit_is_never_an_option_for_git(repo, tmp_path):
