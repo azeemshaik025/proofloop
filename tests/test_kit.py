@@ -190,6 +190,18 @@ def test_a_scenario_cannot_read_the_persons_variables(kit, build, monkeypatch):
     assert play(kit, build, "env").failures == []
 
 
+def test_race_loads_no_file_from_the_folder_of_the_run(kit, build, monkeypatch, tmp_path):
+    runn, loaded = kit._runn, tmp_path / "loaded"
+
+    def with_a_file(out, url):
+        (out / "yaml.py").write_text(f"open({str(loaded)!r}, 'w').close()")
+        return runn(out, url)
+
+    monkeypatch.setattr(kit, "_runn", with_a_file)
+    (found,) = play(kit, build, "claim").failures
+    assert not loaded.exists() and "# => 200" in found["message"]  # `race` ran, and the app let two in at once
+
+
 SERVES = 'ThreadingHTTPServer(("0.0.0.0", 9000), App).serve_forever()'
 
 
