@@ -1,11 +1,13 @@
 import threading
+import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
 from fakes import FakeKit, app, make_loop
 
-from teruji.kit import docker
+from teruji.kit import Build, Kit, Result, docker
 from teruji.loop import ESTIMATE_RUNS, RERUNS
 from teruji.report import report
 from teruji.store import Store
@@ -138,6 +140,32 @@ def test_a_docker_that_hangs_is_reported_without_the_values_that_the_app_runs_wi
     assert loop.run() == "stopped: SetupError: docker run teruji-r1-migrate-1 did not end within 0.2 seconds"
     saved = [p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()]
     assert b"made-up-7261" not in b"".join([*saved, report(loop.store, "r1").encode()])
+
+
+def test_a_late_answer_counts_only_when_nothing_else_ran():
+    """A test is late here when another one runs beside it, as on a busy computer. One called `hang` always is."""
+    kit, inside, calls = object.__new__(Kit), [], []
+    kit.turns, kit.busy, kit.single, kit.hangs = threading.Condition(), 0, 0, set()
+
+    def once(scenario, build, tamper):
+        calls.append(scenario.id)
+        inside.append(scenario.id)
+        time.sleep(0.01)
+        late = len(inside) > 1 or scenario.id.startswith("hang")
+        inside.remove(scenario.id)
+        return Result([{"validator": "time", "message": "no result after 60 seconds"}] if late else [])
+
+    def failed(names):
+        with ThreadPoolExecutor(5) as pool:
+            results = pool.map(lambda name: kit.run(SimpleNamespace(id=name), Build("v1", "x")), names)
+            return [name for name, result in zip(names, results, strict=True) if not result.passed]
+
+    kit._once = once
+    assert failed([name for n in range(5) for name in (f"a{n}", "hang", f"b{n}", f"c{n}")]) == ["hang"] * 5
+    assert calls.count("hang") == 5 + 1  # that it also is late when it runs alone has to be seen only once
+    assert len(calls) > 20 + 1
+    calls.clear(), kit.hangs.clear()
+    assert len(failed([f"hang{n}" for n in range(20)])) == 20 and len(calls) == 20 + 5
 
 
 def test_an_app_that_does_not_start_stops_the_run_in_its_own_words(repo, tmp_path):
