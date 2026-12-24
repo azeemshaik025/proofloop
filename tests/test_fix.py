@@ -249,6 +249,32 @@ def test_bad_answers_end_the_attempt(repo, tmp_path, turn, expected, reason):
     assert bugs[0][2].startswith(LOOKS_WRONG) == (expected == "rule looks wrong")
 
 
+ENDS = "\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"  # to git the line goes on after these
+
+
+@pytest.mark.parametrize("code", [f"x = 1{c}y = 2\n" for c in ENDS] + ["x = 1\r\ny = 2\r\n", "++ x\n-- y\n"], ids=ascii)
+def test_a_fix_is_as_long_as_the_code_in_it(repo, tmp_path, code):
+    turn = lambda work: (work / "app/big.py").write_bytes((code * MAX_LINES).encode()) and None  # noqa: E731
+    loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1}, [turn])
+    loop.run()
+    assert state(loop)[1] == [(1, 1, "failed", f"the patch changes {2 * MAX_LINES} lines")]
+
+
+def test_the_reviewer_sees_every_line_of_a_fix(repo, tmp_path):
+    def turn(work):
+        (work / "app/main.py").write_text("BUGS = {}")
+        (work / "app/more.py").write_bytes("".join(f"x = 1{c}y = 2\n" for c in (*ENDS, "\u202e", "\r\n")).encode())
+
+    loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1}, [turn])
+    loop.run()
+    (prompt,) = (prompt for role, prompt, _ in agents.asked if role == "reviewer")
+    (file,) = tmp_path.rglob("review1/evidence/change.diff")
+    for text in (prompt, file.read_bytes().decode()):
+        for c in (*ENDS, "\u202e"):
+            assert f"\n+x = 1<U+{ord(c):04X}>y = 2\n" in text
+        assert "\n+x = 1\n+y = 2\n" in text  # a file from Windows looks like any other
+
+
 def test_an_older_failure_does_not_count_against_a_fix(repo, tmp_path):
     loop, _ = fixing_one_at_a_time(repo, tmp_path, "b", "c")
     loop.run()

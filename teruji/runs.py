@@ -1,11 +1,11 @@
 """What is known about a run, as plain data. The page, the terminal and the dashboard all show these facts."""
 
 import json
-import re
 import time
 from functools import lru_cache
 from pathlib import Path
 
+from teruji.fix import marked
 from teruji.github import origin
 from teruji.kit import CACHE
 from teruji.loop import NO_FIXER, Settings
@@ -18,8 +18,6 @@ from teruji.suggest import standing
 STEPS = ("test", "fix", "revalidate", "discover")
 CHECKS = ("old", "new", "others", "hidden")
 PROVING = ("proposed", "approved", "proven")  # a fix that is written and not merged, as the run takes them up
-# Python calls these printable, but they show nothing
-BLANK = re.compile(r"[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]")
 
 
 @lru_cache(maxsize=8)
@@ -34,17 +32,6 @@ def profile(pack: str, approved: int) -> tuple[dict, dict]:
         for s in (*found.scenarios, *found.hidden)
     }
     return found.rules, tests
-
-
-def marked(change: bytes) -> str:
-    """A change with a mark for each character that a reader can't see.
-
-    Some of them end a line, so that the rest of a changed line would look like code that was there before.
-    """
-    return "".join(
-        c if c in "\n\t" or (c.isprintable() and not BLANK.match(c)) else f"<U+{ord(c):04X}>"
-        for c in change.decode(errors="replace")
-    )
 
 
 def attempts_of(store: Store, run_id: str) -> dict[int, list]:

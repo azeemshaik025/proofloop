@@ -16,6 +16,8 @@ MAX_LINES = 400
 MAX_TRIES = 15
 OLD_RUNS = 5
 UNFINISHED = "calls to the model that did not finish"
+# Python calls these printable, but they show nothing
+BLANK = re.compile(r"[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]")
 
 FIXER = """You fix one bug in a backend application.
 
@@ -107,6 +109,24 @@ def subject(text: str, rule: str) -> str:
     line = one_line(text)
     acts = not line.isprintable() or re.search(r"[@#\[]|://|\bGH-\d", line, re.IGNORECASE)
     return f"Fix {rule}" if acts or not line else line
+
+
+def marked(change: bytes) -> str:
+    """A change with a mark for each character that a reader can't see.
+
+    Some of them end a line, so that the rest of a changed line would look like code that was there before.
+    """
+    return "".join(
+        c if c in "\n\t" or (c.isprintable() and not BLANK.match(c)) else f"<U+{ord(c):04X}>"
+        for c in change.decode(errors="replace")
+    )
+
+
+def line_count(change: str) -> int:
+    """How many lines of code a change adds and removes. Some languages end a line where git does not."""
+    files = (file.partition("\n@@")[2] for file in change.split("\ndiff "))  # above the first @@ are only names
+    lines = (line for code in files for line in code.split("\n") if line.startswith(("+", "-")))
+    return sum(len(line.splitlines()) for line in lines)
 
 
 def asked(loop: Loop, bug, role: str, call: Callable):
@@ -346,7 +366,7 @@ class Fixer:
         head = loop.repo.commit(bug["head"], folder / "src", message)
         diff = loop.repo.diff(bug["head"], head)
         (folder / "change.diff").write_text(diff)
-        lines = sum(bool(re.match(r"[+-](?![+-]{2} )", line)) for line in diff.splitlines())
+        lines = line_count(diff)
         if not lines or lines > MAX_LINES:
             reason = f"the patch changes {lines} lines" if lines else "the agent changed nothing"
             return {"state": "failed", "reason": reason, "session": session}
@@ -486,19 +506,20 @@ class Fixer:
     def review(self, loop: Loop, bug, attempt) -> None:
         folder = self.folder(loop, attempt)
         rule = self.rules[bug["rule"]]
+        change = marked((folder / "change.diff").read_bytes().replace(b"\r\n", b"\n"))
         prompt = (
             f"The rule, from {rule['source']}:\n\n> {rule['quote']}\n\n"
             f"The scenario that failed: {loop.everything[bug['scenario']].desc}.\n\n"
             f"The author's explanation: {attempt['summary']}\n\n"
-            f"The change:\n\n```diff\n{(folder / 'change.diff').read_text()}```"
+            f"The change, with a mark like <U+000D> in place of each invisible character:\n\n```diff\n{change}```"
         )
 
         def ask(notes: Path):
             shutil.rmtree(notes, ignore_errors=True)
             failure = loop.store.row("select evidence from results where id = ?", bug["result_id"])
             loop.kit.copy_evidence(failure["evidence"], notes / "evidence")
-            for name in ("change.diff", "differences.txt"):
-                shutil.copy(folder / name, notes / "evidence" / name)
+            shutil.copy(folder / "differences.txt", notes / "evidence")
+            (notes / "evidence/change.diff").write_text(change)
             return self.agents.ask(
                 "reviewer", prompt, REVIEWER, REVIEW_SCHEMA, work=loop.source(attempt["head"]),
                 evidence=notes / "evidence", notes=notes, max_turns=loop.settings.turns,
