@@ -3,6 +3,7 @@
 import json
 import os
 import queue
+import secrets
 import subprocess
 import threading
 import time
@@ -61,6 +62,7 @@ class Agents:
         check_key()
         self.name = f"teruji-{run_id}-agents"
         self.models = {**MODELS, **(models or {})}
+        self.secret = secrets.token_hex(16)
         self.close()
         label = ["--label", f"teruji={self.name}"]
         # On Linux a container sees who owns a file, so an agent has the user number of the person who runs Teruji
@@ -69,10 +71,14 @@ class Agents:
         folder = str(Path(__file__).parent / "agent")
         docker("build", "-q", "-t", self.image, "--build-arg", f"USER_ID={self.user}", folder)
         docker("network", "create", "--internal", *label, self.name)
+        # The key container's way to the model. On Docker's own network, every container and every build of
+        # this computer could call it
+        docker("network", "create", *label, f"{self.name}-out")
         mount = f"type=bind,src={KEY_FILE},dst=/key,readonly"
         docker(
-            "run", "-d", "--name", f"{self.name}-key", *label, *contained(), "--mount", mount,
-            self.image, "python", "/opt/keyproxy.py",
+            "run", "-d", "--name", f"{self.name}-key", *label, *contained(), "--network", f"{self.name}-out",
+            "--mount", mount, "-e", "TERUJI_SECRET", self.image, "python", "/opt/keyproxy.py",
+            env={"TERUJI_SECRET": self.secret},  # not in the command, which every user of this computer can read
         )  # fmt: skip
         docker("network", "connect", "--alias", "models", self.name, f"{self.name}-key")
 
@@ -99,7 +105,6 @@ class Agents:
         ]
         env = {
             "ANTHROPIC_BASE_URL": "http://models:8080",
-            "ANTHROPIC_API_KEY": "added-by-the-proxy",
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "DISABLE_AUTOUPDATER": "1",
         }
@@ -130,6 +135,7 @@ class Agents:
         job = {
             "model": model, "prompt": prompt, "system": system, "schema": schema, "session": session,
             "tools": WRITE if writable else READ, "can_try": bool(on_try), "try_text": try_text,
+            "writable": [f"/work/{p}" for p in writable or []],
             "max_turns": max_turns, "max_usd": left,  # the SDK does not count what a resumed session spent before
         }  # fmt: skip
         container = f"{self.name}-{role}-{os.urandom(4).hex()}"
@@ -149,7 +155,7 @@ class Agents:
         try:
             with (notes / "transcript.jsonl").open("a") as transcript:
                 transcript.write(json.dumps({"event": "job", **job}) + "\n")
-                process.stdin.write(json.dumps(job) + "\n")
+                process.stdin.write(json.dumps({**job, "secret": self.secret}) + "\n")
                 process.stdin.flush()
                 while (line := lines.get(timeout=max(1, deadline - time.monotonic()))) is not None:
                     transcript.write(line)

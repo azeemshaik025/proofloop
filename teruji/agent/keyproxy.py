@@ -1,10 +1,13 @@
 """Runs in its own container. The only thing an agent can reach: it adds the key and passes on model calls."""
 
+import hmac
+import os
 from http.client import HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HOST = "api.anthropic.com"
+KEY = Path("/key")
 ALLOWED = {"/v1/messages", "/v1/messages/count_tokens"}
 DROP = {"host", "x-api-key", "authorization", "connection", "transfer-encoding", "content-length", "accept-encoding"}
 
@@ -14,10 +17,12 @@ class KeyProxy(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        if self.path.split("?")[0] not in ALLOWED:
+        # Only the agents of this run have the secret. They send it where the key goes
+        secret, sent = os.environ["TERUJI_SECRET"].encode(), self.headers.get("x-api-key", "").encode()
+        if not (secret and hmac.compare_digest(sent, secret)) or self.path.split("?")[0] not in ALLOWED:
             return self.refuse()
         headers = {k: v for k, v in self.headers.items() if k.lower() not in DROP}
-        headers["x-api-key"] = Path("/key").read_text().strip()
+        headers["x-api-key"] = KEY.read_text().strip()
         far = HTTPSConnection(HOST, timeout=600)
         try:
             far.request("POST", self.path, body, headers)

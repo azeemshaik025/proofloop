@@ -1,3 +1,4 @@
+import contextlib
 import json
 import shutil
 import subprocess
@@ -5,13 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from teruji.agents import KEY_FILE, Agents
-from teruji.kit import docker
+from teruji.agents import KEY_FILE, SUMMARY, Agents
+from teruji.kit import SetupError, docker
 
 pytestmark = pytest.mark.docker
 
 PROBE = r"""
-import json, os, pathlib, socket, urllib.error, urllib.request
+import json, os, pathlib, socket, sys, urllib.error, urllib.request
 
 def reach(host, port):
     try:
@@ -20,11 +21,11 @@ def reach(host, port):
     except OSError:
         return False
 
-def status(method, path):
+def status(method, path, secret=sys.argv[1]):
     try:
         body = b"{}" if method == "POST" else None
-        url = "http://models:8080" + path
-        return urllib.request.urlopen(urllib.request.Request(url, body, method=method), timeout=20).status
+        request = urllib.request.Request("http://models:8080" + path, body, {"x-api-key": secret}, method=method)
+        return urllib.request.urlopen(request, timeout=20).status
     except urllib.error.HTTPError as error:
         return error.code
 
@@ -43,6 +44,7 @@ print(json.dumps({
     "models": reach("models", 8080),
     "other api paths": [status("GET", "/v1/models"), status("POST", "/v1/files"), status("POST", "/v1/messages/b")],
     "bad model call": status("POST", "/v1/messages"),
+    "model call without the secret": status("POST", "/v1/messages", ""),
     "write source": write("/work/app/new.py"),
     "write docs": write("/work/README.md"),
     "write new top-level file": write("/work/hack.py"),
@@ -55,6 +57,47 @@ print(json.dumps({
 }))
 """
 
+
+OUTSIDE = r"""
+import socket, sys
+
+for address in sys.argv[1:]:
+    try:
+        socket.create_connection((address, 8080), timeout=3).close()
+    except OSError:
+        continue
+    sys.exit(f"reached the key container at {address}")
+"""
+
+CALL = r"""
+import sys, urllib.error, urllib.request
+
+try:
+    request = urllib.request.Request("http://models:8080/v1/messages", b"{}", {"x-api-key": sys.argv[1]})
+    print(urllib.request.urlopen(request, timeout=20).status)
+except urllib.error.HTTPError as error:
+    print(error.code)
+"""
+
+MODEL = r"""
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Model(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        print(self.headers.get("x-api-key"), flush=True)
+        body = b'{"type": "error", "error": {"type": "invalid_request_error", "message": "a stand-in"}}'
+        self.send_response(400)  # the agent's program does not try again after this one
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+HTTPServer(("0.0.0.0", 8080), Model).serve_forever()
+"""
 
 WRITES = r"""
 import json, pathlib
@@ -91,9 +134,19 @@ def folders(request):
     return base
 
 
+@pytest.fixture
+def made_up_key(folders, monkeypatch):
+    """Enough where no model is called. Only its owner can read it, as with a person's own key file."""
+    key = folders / "key"
+    key.write_text("sk-ant-made-up")
+    key.chmod(0o600)
+    monkeypatch.setattr("teruji.agents.KEY_FILE", key)
+
+
 def test_what_an_agent_can_reach(agents, folders):
     command = agents.command("teruji-probe", folders / "work", ["app"], folders / "evidence", folders / "notes/home")
-    done = subprocess.run([*command[:-3], "python", "-c", PROBE], capture_output=True, text=True, timeout=90)
+    probe = [*command[:-3], "python", "-c", PROBE, agents.secret]
+    done = subprocess.run(probe, capture_output=True, text=True, timeout=90)
     assert json.loads(done.stdout or done.stderr) == {
         "internet": False,
         "model api without the proxy": False,
@@ -101,6 +154,7 @@ def test_what_an_agent_can_reach(agents, folders):
         "models": True,
         "other api paths": [403, 403, 403],
         "bad model call": 400,
+        "model call without the secret": 403,
         "write source": True,
         "write docs": False,
         "write new top-level file": False,
@@ -115,12 +169,8 @@ def test_what_an_agent_can_reach(agents, folders):
     assert (folders / "work/README.md").read_text() == "An app\n"
 
 
-def test_an_agent_reads_and_writes_as_the_person_who_runs_teruji(folders, monkeypatch):
-    """On Linux a container sees who owns a file. No model is called, so the key is made up."""
-    key = folders / "key"
-    key.write_text("sk-ant-made-up")
-    key.chmod(0o600)
-    monkeypatch.setattr("teruji.agents.KEY_FILE", key)
+def test_an_agent_reads_and_writes_as_the_person_who_runs_teruji(folders, made_up_key):
+    """On Linux a container sees who owns a file."""
     with Agents("agent-person") as agents:
         assert docker("exec", f"{agents.name}-key", "cat", "/key").stdout == "sk-ant-made-up"
         work, notes = folders / "work", folders / "notes/home"
@@ -128,3 +178,64 @@ def test_an_agent_reads_and_writes_as_the_person_who_runs_teruji(folders, monkey
         done = subprocess.run([*command[:-3], "python", "-c", WRITES], capture_output=True, text=True, timeout=90)
     assert json.loads(done.stdout or done.stderr) == {"source": True, "home": True, "notes": True}
     shutil.rmtree(folders)  # without sudo: what the agent wrote belongs to the person
+
+
+def test_only_the_agents_of_a_run_can_call_its_key_container(folders, made_up_key):
+    with Agents("agent-outside") as agents:
+        addresses = "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}"
+        ips = docker("inspect", "-f", addresses, f"{agents.name}-key").stdout.split()
+        assert len(ips) == 2
+        # Its own way to the model works: a connection, no call
+        way_out = "import socket; socket.create_connection(('api.anthropic.com', 443), timeout=10)"
+        docker("exec", f"{agents.name}-key", "python", "-c", way_out)
+        # Another container of this computer, then a step of a build: both are on Docker's own network
+        docker("run", "--rm", agents.image, "python", "-c", OUTSIDE, *ips)
+        build = folders / "build"
+        build.mkdir()
+        (build / "probe.py").write_text(OUTSIDE)
+        steps = f"FROM {agents.image}\nCOPY probe.py /\nRUN python /probe.py {' '.join(ips)}\n"
+        (build / "Dockerfile").write_text(steps)
+        docker("rmi", docker("build", "-q", "--no-cache", str(build)).stdout.strip())
+        # A container on the run's network that does not have its secret
+        command = agents.command("teruji-outside", folders / "work", [], folders / "evidence", folders / "notes/home")
+        call = [*command[:-3], "python", "-c", CALL, "of-another-run"]
+        done = subprocess.run(call, capture_output=True, text=True, timeout=90)
+    assert done.stdout.strip() == "403", done.stderr
+
+
+def stand_in_for_the_model(agents) -> str:
+    """Takes the place of the key container. It refuses every call and prints what came where the key goes."""
+    name = f"{agents.name}-key"
+    docker("rm", "-f", name)
+    docker(
+        "run", "-d", "--name", name, "--label", f"teruji={agents.name}", "--network", agents.name,
+        "--network-alias", "models", agents.image, "python", "-u", "-c", MODEL,
+    )  # fmt: skip
+    return name
+
+
+def say_hello(agents, folders, **more):
+    places = {"work": folders / "work", "evidence": folders / "evidence", "notes": folders / "notes"}
+    return agents.ask("fixer", "Say hello", "", SUMMARY, **places, max_turns=1, max_usd=1, **more)
+
+
+def test_the_agents_program_sends_the_secret_where_the_key_goes(folders, made_up_key):
+    with Agents("agent-program") as agents:
+        model = stand_in_for_the_model(agents)
+        with contextlib.suppress(SetupError):
+            say_hello(agents, folders)
+        sent = docker("logs", model).stdout.split()
+    assert sent and set(sent) == {agents.secret}
+
+
+def test_an_agent_that_cannot_write_its_folder_calls_no_model(folders, made_up_key):
+    """What rootless Docker and Podman do to every folder, done here to one."""
+    (folders / "work/app").chmod(0o555)
+    try:
+        with Agents("agent-closed") as agents:
+            model = stand_in_for_the_model(agents)
+            with pytest.raises(SetupError, match="cannot write to /work/app"):
+                say_hello(agents, folders, writable=["app"])
+            assert not docker("logs", model).stdout
+    finally:
+        (folders / "work/app").chmod(0o755)  # or the next run cannot clear it away
