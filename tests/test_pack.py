@@ -44,11 +44,49 @@ def test_a_good_pack_has_no_problems(folder):
             "may only run `race`",
         ),
         ({"steps": {**STEPS, "x": {"include": "/etc/x.yml"}}}, "unknown key `include`"),
+        ({"steps": {**STEPS, "x; id": STEPS["proof"]}}, "a name has only letters"),
+        ({"steps": {**STEPS, 1: STEPS["proof"]}}, "mapping of named steps"),
         ({"steps": [STEPS["proof"]]}, "mapping of named steps"),
     ],
 )
 def test_reports_a_bad_scenario(folder, changes, expected):
     scenario(folder / "scenarios/bob.yml", **changes)
+    assert any(expected in p for p in Pack(folder).problems())
+
+
+@pytest.mark.parametrize(
+    ("prelude", "expected"),
+    [
+        ({"x; id": STEPS["proof"]}, "a name has only letters"),
+        ({"alice": {"dump": {"expr": "1", "out": "/etc/x"}}}, "unknown key `dump`"),
+        ({"alice": {"exec": {"command": "id"}}}, "may only run `race`"),
+        (["alice"], "mapping of named steps"),
+    ],
+)
+def test_a_login_step_is_checked_like_the_step_of_a_scenario(folder, prelude, expected):
+    app = yaml.safe_load((folder / "app.yaml").read_text())
+    (folder / "app.yaml").write_text(yaml.safe_dump({**app, "prelude": prelude}))
+    assert any(expected in p for p in Pack(folder).problems())
+
+
+@pytest.mark.parametrize("ref", ["http://example.com/x.yml#/a", "other.yml#/a", "/etc/hosts"])
+def test_an_api_file_points_only_into_itself(folder, ref):
+    spec = "openapi: 3.1.0\nitself: &itself [*itself]\npaths: {/x: {get: {responses: {'404': {$ref: '%s'}}}}}"
+    (folder / "openapi.yml").write_text(spec % "#/components/responses/Gone")
+    assert Pack(folder).problems() == []
+    (folder / "openapi.yml").write_text(spec % ref)
+    assert Pack(folder).problems() == [f"openapi.yml: a `$ref` must start with `#`. These leave the file: {ref}"]
+
+
+@pytest.mark.parametrize(
+    ("spec", "expected"),
+    [
+        ('{"paths": {"$ref": "http://example.com/x.yml", "$ref": "#/a"}}', "the key `$ref` is there twice"),
+        ("paths: !!omap [{$ref: 'http://example.com/x.yml'}]", "`!!omap` is not plain data"),
+    ],
+)
+def test_an_api_file_that_runn_could_read_in_another_way_is_refused(folder, spec, expected):
+    (folder / "openapi.yml").write_text(spec)
     assert any(expected in p for p in Pack(folder).problems())
 
 

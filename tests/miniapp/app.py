@@ -45,6 +45,8 @@ class App(BaseHTTPRequestHandler):
                 return 200, {"ok": True}
             case "/exit":
                 os._exit(3)
+            case "/away":
+                return 302, {"to": "/health"}
             case "/outside":
                 try:
                     socket.create_connection(("1.1.1.1", 443), timeout=2)
@@ -59,6 +61,8 @@ class App(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(out)))
+        if status == 302:
+            self.send_header("Location", body["to"])
         self.end_headers()
         self.wfile.write(out)
 
