@@ -634,7 +634,7 @@ def test_a_branch_that_somebody_moves_at_the_same_moment_stays_there(fixed, monk
         return found
 
     monkeypatch.setattr(repo, "contains", slow)
-    with pytest.raises(RuntimeError, match="update-ref failed"):
+    with pytest.raises(RuntimeError, match="cannot lock ref"):
         repo.set_branch("stabilized", commit(fix, "Ours"))
     assert repo.sha("stabilized") == theirs
 
