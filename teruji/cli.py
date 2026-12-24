@@ -93,6 +93,7 @@ def cmd_run(args) -> int:
             )
     pack.require_lock()
     if fix:
+        repo.require_own_branch("stabilized")
         check_key(" To only find bugs, leave out --fix: that needs no key.")
     ready(say)
     settings = {f.name: getattr(args, f.name) for f in fields(Settings) if getattr(args, f.name) is not None}
