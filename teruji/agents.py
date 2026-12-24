@@ -249,8 +249,10 @@ class Agents:
                         last = line.strip()
                         continue
                     if event["event"] == "try":
+                        asked = time.monotonic()
                         process.stdin.write(json.dumps({"text": on_try()}) + "\n")
                         process.stdin.flush()
+                        deadline += time.monotonic() - asked  # building the app again is not the agent's time
                     elif event["event"] == "result":
                         result = event
                     elif event["event"] in ("broken", "stderr"):

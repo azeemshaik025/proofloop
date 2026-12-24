@@ -27,6 +27,7 @@ POSTGRES = "postgres:17-alpine"
 PYTHON = "python:3.13-slim"
 TOOLS = Path(__file__).parents[2] / ".cache/bin"
 CACHE = Path.home() / ".cache/teruji"  # in the home folder, because Colima shares no other with containers
+FIRST_BUILD_SECONDS = 1800  # it loads all that the app needs from the internet
 START_SECONDS = 60
 SCENARIO_SECONDS = 60
 ANSWER_SECONDS = 30  # for one request
@@ -273,7 +274,8 @@ class Kit:
         own = self.pack.dir / "Dockerfile"  # written for a project that has none
         file = ["-f", str(own)] if own.is_file() else []
         label = ["--label", f"teruji={self.name}"]
-        done = self._step("build", "build", "-q", *file, *label, "-t", build.image, str(src))
+        limit = {} if self.started else {"timeout": FIRST_BUILD_SECONDS}
+        done = self._step("build", "build", "-q", *file, *label, "-t", build.image, str(src), **limit)
         if done.returncode:
             raise AppWontStart("build", done.stderr, "Docker could not build the image of the app")
         self.sql(f'drop database if exists "{build.template}" with (force)')
@@ -290,10 +292,10 @@ class Kit:
                 self.started = True
         return build
 
-    def _step(self, stage: str, *command: str) -> subprocess.CompletedProcess:
+    def _step(self, stage: str, *command: str, **limit: float) -> subprocess.CompletedProcess:
         """Runs code of the project. That it never ends is the fault of the project, and a fix can bring it."""
         try:
-            return docker(*command, check=False)
+            return docker(*command, check=False, **limit)
         except TooSlow as exc:
             if name := dict(pairwise(command)).get("--name"):
                 docker("rm", "-f", name, check=False)  # the container goes on after the command that started it
