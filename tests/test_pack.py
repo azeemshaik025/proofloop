@@ -1,3 +1,4 @@
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -136,6 +137,18 @@ LINES += [f"a{n}: &a{n} [{', '.join([f'*a{n - 1}'] * 10)}]" for n in range(1, 9)
 def test_a_file_that_its_aliases_make_far_larger_is_refused(folder, text):
     (folder / "scenarios/bob.yml").write_text(f"{text}\ndesc: Bob\n")
     with pytest.raises(PackError, match="bob.yml: its aliases stand for more than 1,000,000 characters"):
+        Pack(folder)
+
+
+def test_a_named_pipe_is_not_waited_for(folder, two_seconds):
+    os.mkfifo(folder / "scenarios/z.yml")
+    with pytest.raises(PackError, match="^z.yml: not a file$"):
+        Pack(folder)
+
+
+def test_a_missing_file_is_named(folder):
+    (folder / "rules.yaml").unlink()
+    with pytest.raises(PackError, match="^rules.yaml: .*No such file"):
         Pack(folder)
 
 

@@ -61,6 +61,8 @@ def load_yaml(text: str):
 
 
 def read_yaml(path: Path) -> dict:
+    if path.exists() and not path.is_file():  # reading a named pipe never ends
+        raise PackError(f"{path.name}: not a file")
     try:
         data = load_yaml(path.read_text())
     except (OSError, yaml.YAMLError) as exc:

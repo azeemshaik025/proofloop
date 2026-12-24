@@ -1,5 +1,4 @@
 import json
-import signal
 
 import pytest
 
@@ -267,18 +266,6 @@ def test_a_file_that_its_aliases_make_far_larger_is_not_read(tmp_path, times, ex
     compose = "services: {db: {image: 'mysql:8'}}\n"
     found = project(tmp_path, **{"openapi.yml": SPEC + more, "compose.yml": compose + more})
     assert (found.openapi, found.database) == expected
-
-
-@pytest.fixture
-def two_seconds():
-    def late(*_):
-        pytest.fail("still busy after 2 seconds")  # not an error that the code itself catches
-
-    before = signal.signal(signal.SIGALRM, late)
-    signal.alarm(2)
-    yield
-    signal.alarm(0)
-    signal.signal(signal.SIGALRM, before)
 
 
 @pytest.mark.parametrize(

@@ -1,3 +1,4 @@
+import signal
 import subprocess
 
 import pytest
@@ -23,3 +24,15 @@ def repo(tmp_path):
     (src / "README.md").write_text("An app\n")
     repo.set_branch("main", repo.commit(None, src, "First version"))
     return repo
+
+
+@pytest.fixture
+def two_seconds():
+    def late(*_):
+        pytest.fail("still busy after 2 seconds")  # not an error that the code itself catches
+
+    before = signal.signal(signal.SIGALRM, late)
+    signal.alarm(2)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, before)
