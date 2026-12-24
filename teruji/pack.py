@@ -198,6 +198,7 @@ class Pack:
 
     def lock(self) -> None:
         """Same layout as `sha256sum`."""
+        (self.dir / "pack.lock").unlink(missing_ok=True)  # if it is a link, what it leads to stays as it is
         (self.dir / "pack.lock").write_text("".join(f"{d}  {name}\n" for name, d in self.digests().items()))
 
     def changed_since_lock(self) -> list[str]:

@@ -94,11 +94,14 @@ def described(app: dict, profile: dict) -> dict:
     return {**profile, "stack": stack, **{k: v for k, v in app.items() if k not in profile or k in own}}
 
 
-def no_links(folder: Path) -> None:
-    """Refuses a profile with a link in it, before Teruji reads, writes or deletes where that leads."""
+def no_links(folder: Path, but: Collection[str] = (".state/src/*", f"{RUNS}/*")) -> None:
+    """Refuses a folder with a link in it, before Teruji reads, writes or deletes where that leads.
+
+    Not inside the folders that `but` names, such as a copy of the project, which may have links of its own."""
 
     def unreadable(exc: OSError) -> None:
-        raise PackError(f"cannot look for links in {exc.filename}: {exc.strerror}")
+        if not isinstance(exc, FileNotFoundError):  # not made yet, or gone since: another command works there
+            raise PackError(f"cannot look for links in {exc.filename}: {exc.strerror}")
 
     # ponytail: a link that is made while a command runs is not seen
     for where, folders, files in folder.walk(on_error=unreadable):
@@ -106,11 +109,11 @@ def no_links(folder: Path) -> None:
             if path.is_symlink():
                 name = path if path == folder else path.relative_to(folder)
                 raise PackError(
-                    f"{name} is a link. A profile has none, because Teruji writes and deletes in it. "
+                    f"{name} is a link. A profile and its runs have none, because Teruji writes and deletes in them. "
                     "Put the file or folder itself there, or take the link out"
                 )
-        if where in (folder / ".state/src", folder / RUNS):
-            folders.clear()  # copies of the project, which may have links of its own
+        inside = where.relative_to(folder)
+        folders[:] = [name for name in folders if not any((inside / name).full_match(other) for other in but)]
 
 
 def read_promises(folder: Path) -> tuple[dict[str, dict], list[str], list[str]]:
