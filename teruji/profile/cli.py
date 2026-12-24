@@ -3,6 +3,7 @@ import json
 import secrets
 import sys
 import tempfile
+from functools import partial
 from pathlib import Path
 from shlex import quote
 
@@ -20,6 +21,8 @@ from teruji.profile.draft import SAVED, draft, listed, secret
 from teruji.repo import Repo
 from teruji.report import some
 from teruji.tools import ready
+
+say = partial(print, flush=True)  # what reads the output of a long command must see each line at once
 
 
 def look(source: Path, args) -> tuple[Found, str | None, bool]:
@@ -88,7 +91,7 @@ def series(names: list[str]) -> str:
 
 def cmd_check(args) -> int:
     folder, repo = args.profile.absolute(), Repo(args.repo)  # `resolve` would follow a link that must be refused
-    done = check_profile(folder, repo, args.ref, args.workers, args.moved, print)
+    done = check_profile(folder, repo, args.ref, args.workers, args.moved, say)
     print(f"Commit {done.commit[:12]}: {done.promises} promises, {done.tests} tests.")
     if repo.uncommitted(folder):
         print("Some changes are not committed, so they are not tested.")
@@ -285,7 +288,7 @@ def cmd_write(args) -> int:
     with Agents(name, {"profiler": args.model}, max_usd=args.max_usd - spent) as agents:
         done, answers = draft(
             agents, source, args.out, work, lambda pack: Kit(pack, name, work / "runs"), args.max_usd, found, kind,
-            print, workers=args.workers,
+            say, workers=args.workers,
         )  # fmt: skip
     if answers:
         print(f"{answers[-1].data['summary'] if answers[-1].data else answers[-1].problem}\n")
