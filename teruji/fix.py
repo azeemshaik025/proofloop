@@ -11,7 +11,7 @@ from pathlib import Path
 from teruji.agents import ModelError
 from teruji.check import falsifiable, unnoticed
 from teruji.kit import Result
-from teruji.loop import BadBuild, Loop
+from teruji.loop import LOOKS_WRONG, BadBuild, Loop
 
 MAX_LINES = 400
 MAX_TRIES = 15
@@ -33,7 +33,10 @@ behaviour that the rule does not cover.
 
 Never special-case the values in the evidence. If the code cannot be fixed within the folders you may change, answer \
 `cannot_fix`. If the rule contradicts the app's documentation or itself, answer `rule_looks_wrong`. Both are good \
-answers when they are true."""
+answers when they are true.
+
+Before you change code, look for the project's own tests of this behaviour. If one of them expects what the app does \
+now, answer `rule_looks_wrong` and name that test's file and line."""
 
 SHOWN = {
     "evidence": """The evidence of the failure is in /evidence: failures.json says what was wrong, traffic.json has \
@@ -58,7 +61,11 @@ FIX_SCHEMA = {
     "required": ["outcome", "explanation", "commit_message"],
     "properties": {
         "outcome": {"enum": ["fixed", "cannot_fix", "rule_looks_wrong"]},
-        "explanation": {"type": "string", "description": "The cause and what you did, in at most three sentences"},
+        "explanation": {
+            "type": "string",
+            "description": "The cause and what you did, in at most three sentences, for a reader who does not know "
+            "Teruji. Write test, not scenario",
+        },
         "commit_message": {
             "type": "string",
             "description": "One line under 72 characters, imperative, naming the effect. Empty if not fixed",
@@ -76,6 +83,7 @@ Answer `block` only for a concrete problem you can point to in the code:
 - The change special-cases the failing input, so the rule is still broken for other inputs. Name one.
 - It breaks or weakens other behaviour, such as a permission, a validation or stored data. Name the case.
 - It hides the failure instead of fixing it.
+- One of the project's own tests expects the behaviour that the change removes. Name its file and line.
 Do not block for style, naming, missing tests, or problems that were there before. Otherwise answer \
 `no_objection`."""
 
@@ -156,7 +164,7 @@ class Fixer:
             loop.park(bug, "unproven: it fails too rarely to show that the patch fixes it")
         else:
             wrong = next((a["reason"] for a in attempts if a["state"] == "rule looks wrong"), None)
-            loop.park(bug, f"the promise looks wrong: {wrong}" if wrong else "no fix survived")
+            loop.park(bug, f"{LOOKS_WRONG}: {wrong}" if wrong else "no fix survived")
 
     def parked_with(self, loop: Loop, bug):
         """A parked bug of the same rule. Its fixer knew at least as much as one that is told only the rule."""

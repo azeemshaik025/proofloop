@@ -69,7 +69,7 @@ class Agents:
         self.models = {**MODELS, **(models or {})}
         if strange := sorted({m for m in self.models.values() if not keyproxy.known(m)}):
             raise SetupError(
-                f"Teruji does not know what {' and '.join(strange)} costs, so it cannot hold a money limit with it. "
+                f"Teruji does not know what {' and '.join(strange)} costs, so it cannot hold a cost limit with it. "
                 f"The models it knows: {', '.join(keyproxy.PRICES)}"
             )
         self.secret = secrets.token_hex(16)

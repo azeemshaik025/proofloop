@@ -6,7 +6,7 @@ from fakes import FakeKit, FakeScenario, app, make_fixing_loop, make_loop
 from teruji.agents import Answer, ModelError
 from teruji.fix import MAX_LINES, one_line
 from teruji.kit.compare import differences
-from teruji.loop import BadBuild
+from teruji.loop import LOOKS_WRONG, BadBuild
 from teruji.report import report
 from teruji.store import Store
 
@@ -193,7 +193,7 @@ def test_bad_answers_end_the_attempt(repo, tmp_path, turn, expected, reason):
     bugs, tries = state(loop)
     assert tries == [(1, 1, expected, reason)]
     assert bugs[0][1] == "parked"
-    assert ("the promise looks wrong" in bugs[0][2]) == (expected == "rule looks wrong")
+    assert bugs[0][2].startswith(LOOKS_WRONG) == (expected == "rule looks wrong")
 
 
 def test_an_older_failure_does_not_count_against_a_fix(repo, tmp_path):
