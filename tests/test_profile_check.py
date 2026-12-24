@@ -655,6 +655,37 @@ def test_the_check_says_what_to_ask_what_waits_and_how_to_start(repo, folder, ru
     assert "about 5 of these 7" in said("check", "--repo", repo.path)[1]
 
 
+def test_a_new_run_waits_for_the_check_of_a_changed_profile(repo, commit, folder, app, monkeypatch, capsys):
+    """A run tests what the last check wrote, so without this an edit after it would be left out without a word."""
+    runs = []
+
+    def run_pack(store, run_id, *_):
+        runs.append(run_id)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "run_pack", run_pack)
+    monkeypatch.setattr(cli, "ready", lambda say: None)
+
+    def teruji(*args):
+        monkeypatch.setattr("sys.argv", ["teruji", *map(str, args)])
+        return main(), capsys.readouterr().err
+
+    new = ("run", "--profile", folder, "--repo", repo.path)
+    check_profile(folder, repo)
+    assert teruji(*new)[0] == 130 and len(runs) == 1
+    (folder / "repo.md").write_text("The app sends no mail in its container.")
+    assert teruji(*new) == (
+        2,
+        f"teruji: the profile in {folder} changed after its last check: repo.md. "
+        "Your agent finishes it with `teruji profile check`\n",
+    )
+    assert len(runs) == 1
+    # A run that was started before the edit goes on with what it tests
+    assert teruji("--state", folder / "runs", "run", "--resume", runs[0])[0] == 130 and len(runs) == 2
+    check_profile(folder, repo)
+    assert teruji(*new)[0] == 130 and len(runs) == 3
+
+
 def test_the_check_says_which_promises_nobody_has_read(repo, commit, folder, app, monkeypatch, capsys):
     monkeypatch.setattr("sys.argv", ["teruji", "profile", "check", str(folder), "--repo", str(repo.path)])
     assert main() == 0

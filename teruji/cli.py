@@ -20,6 +20,7 @@ from teruji.kit import CACHE, AppWontStart, Kit, SetupError
 from teruji.loop import STOP, Loop, Settings
 from teruji.pack import Pack, PackError, profile_of
 from teruji.profile import cli as profile
+from teruji.profile.check import changed
 from teruji.repo import Repo, RepoError
 from teruji.report import exit_code, report, state_for, to_fix
 from teruji.store import Store, StoreError
@@ -74,6 +75,11 @@ def cmd_run(args) -> int:
         if not (args.pack and args.repo):
             raise PackError("needs --profile and --repo, or --resume")
         pack, repo, fix = open_pack(args.pack), Repo(args.repo), bool(args.fix)
+        if (folder := profile_of(pack.dir)) and (names := changed(folder)):
+            raise PackError(
+                f"the profile in {folder} changed after its last check: {', '.join(names)}. "
+                "Your agent finishes it with `teruji profile check`"
+            )
         run_id = time.strftime("%m%d-%H%M-") + secrets.token_hex(2)
         base = repo.sha(args.ref)
         if repo.has("stabilized") and not repo.contains(base, "stabilized"):
