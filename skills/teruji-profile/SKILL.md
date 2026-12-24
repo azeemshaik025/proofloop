@@ -38,6 +38,8 @@ A reply that settles nothing is not an answer: ask once more, with a simpler exa
 
 Run `check`. It lists the disagreements that are next, and the tests that the run suggested. Settle both in one message, as in step 6. The suggested tests come last, as one numbered list: what each tries, and whether the app passes it today. The person replies with "all", "none" or numbers. Add those with `accept <profile> <test>...`, which declines the others, and run `check` again.
 
+If the run fixed something, `teruji --state <profile>/runs pull-request <run>` prints everything that would become public. Show the person all of it, and add `--yes` only after they said yes to that.
+
 ## Update a profile
 
 Start with `check`. It names the parts of the docs that changed. Take only those through steps 3 to 7. To cover more of the docs, add parts to `docs` in `app.yaml`, about 20 promises at a time, and take them through the same steps.
