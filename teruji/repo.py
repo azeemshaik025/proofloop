@@ -6,7 +6,6 @@ import tarfile
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from itertools import chain
 from pathlib import Path
 from shlex import quote
 
@@ -101,7 +100,8 @@ class Repo:
         return f"{self.path} has no commit or branch `{ref}`"
 
     def has(self, branch: str) -> bool:
-        return bool(self.git("for-each-ref", f"refs/heads/{branch}"))
+        whole = f"refs/heads/{branch}"  # git gives the branches below it too, such as `stabilized/december`
+        return whole in self.git("for-each-ref", "--format=%(refname)", whole).split("\n")
 
     def uncommitted(self, *but: Path) -> bool:
         """Whether the checkout has changes that no commit has, outside the folders in `but`."""
@@ -219,37 +219,60 @@ class Repo:
 
     def require_own_branch(self, name: str) -> None:
         """Raises RepoError unless git keeps the branch `name` in this repository, and under that name alone."""
+        own, shared = self.folders()
         for entry in self.git("config", "--local", "--list", "-z", text=False).decode(errors="replace").split("\0"):
             key, _, value = entry.partition("\n")
             kind = key.removeprefix("extensions.")
             if kind != key and kind not in FORMAT and not (kind == "refstorage" and value in STORAGE):
                 raise RepoError(
-                    f"{self.path} has the git setting `{key} = {value}`. With it, git can keep the branches in another "
-                    f"folder, or in a way that Teruji does not know, so Teruji keeps no fix on the branch `{name}`"
+                    f"{self.path} has the git setting {f'{key} = {value}'!r}. With it, git can keep the branches in a "
+                    f"place that Teruji does not know, so Teruji keeps no fix on the branch `{name}`. A new clone does "
+                    "not have that setting"
                 )
-        shared, own = (
-            self.path / self.git("rev-parse", folder).removesuffix("\n") for folder in ("--git-common-dir", "--git-dir")
-        )
         # `reftable` is the newer way that git has to keep branches. A worktree has a log of its own for HEAD
-        for folder in (shared / "refs", shared / "logs", shared / "reftable", own / "logs", own / "reftable"):
-            for spot in chain([folder], folder.rglob("*")):
-                if spot.is_symlink():
-                    raise RepoError(
-                        f"{spot} is a link, and git reads and writes branches wherever it leads, so Teruji keeps no "
-                        f"fix on the branch `{name}`. Remove the link"
-                    )
-        names = self.git("for-each-ref", "--format=%(symref) %(refname)", text=False).decode(errors="replace")
-        for line in names.splitlines():
-            if line.startswith(f"refs/heads/{name} "):
+        kept = [shared / name for name in ("refs", "packed-refs", "logs", "reftable")]
+        for folder in (*kept, own / "logs", own / "reftable"):
+            for spot in links(folder):
                 raise RepoError(
-                    f"{line.split()[1]} is only another name for the branch `{name}`, and would get every fix that "
-                    "Teruji keeps there. Make it a branch of its own"
+                    f"{spot} is a link, and git reads and writes branches wherever it leads, so Teruji keeps no "
+                    f"fix on the branch `{name}`. Remove the link"
+                )
+            tables = folder / "tables.list"
+            if tables.exists() and b"/" in tables.read_bytes():
+                raise RepoError(
+                    f"{tables} names a file in another folder, and git changes the branches there, so Teruji keeps no "
+                    f"fix on the branch `{name}`"
+                )
+        self.require_one_name(name)
+
+    def require_one_name(self, name: str) -> None:
+        """Raises RepoError if the branch `name` shares its commits or its name with another one."""
+        names = self.git("for-each-ref", "--format=%(symref) %(refname)", text=False).decode(errors="replace")
+        for line in names.split("\n"):
+            target, _, other = line.partition(" ")
+            if other.startswith(f"refs/heads/{name}/"):
+                raise RepoError(
+                    f"the branch `{other.removeprefix('refs/heads/')}` is in the way. Git allows no branch `{name}` "
+                    "beside it, so Teruji could keep no fix. Rename it"
+                )
+            if target and f"refs/heads/{name}" in (target, other):
+                raise RepoError(
+                    f"{other} is only another name for {target}, so a fix on the branch `{name}` would be on both. "
+                    "Make it a branch of its own"
                 )
 
     def set_branch(self, name: str, sha: str) -> None:
         self.require_own_branch(name)
-        # `--no-deref`, so that a branch that only names another one becomes a branch of its own
-        self.without_programs("update-ref", "--no-deref", f"refs/heads/{name}", self.sha(sha), env=AS_TERUJI)
+        new, known = self.sha(sha), self.has(name)
+        # Git does not list a name for a branch that is not there. `--no-deref` is for the case that this is one, and
+        # the second look for the case that another one was a name for this
+        self.without_programs("update-ref", "--no-deref", f"refs/heads/{name}", new, env=AS_TERUJI)
+        if not known:
+            try:
+                self.require_one_name(name)
+            except RepoError:
+                self.without_programs("update-ref", "--no-deref", "-d", f"refs/heads/{name}", new, env=AS_TERUJI)
+                raise
 
     def changes(self, old: str, new: str) -> list[tuple[str, str]]:
         """(mode after the change, path) for every changed file. Renames count as a delete and an add."""
