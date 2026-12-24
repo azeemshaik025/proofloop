@@ -5,7 +5,9 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from fakes import FakeKit, app, make_loop
 
+from teruji.kit import docker
 from teruji.loop import ESTIMATE_RUNS, RERUNS
+from teruji.report import report
 from teruji.store import Store
 
 
@@ -124,6 +126,18 @@ def test_broken_setup_stops_the_run_without_reporting_a_bug(repo, tmp_path):
     loop.store.reopen("r1")
     assert loop.info["finished"]
     assert loop.run() == "settled"
+
+
+def test_a_docker_that_hangs_is_reported_without_the_values_that_the_app_runs_with(repo, tmp_path, monkeypatch):
+    (tmp_path / "docker").write_text("#!/bin/sh\nexec sleep 9\n")
+    (tmp_path / "docker").chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    loop = make_loop(repo, tmp_path, repo.sha("main"))
+    start = ["run", "--rm", "--name", "teruji-r1-migrate-1", "-e", "KEY=made-up-7261", "image"]
+    loop.kit.build = lambda *_: docker(*start, timeout=0.2)
+    assert loop.run() == "stopped: SetupError: docker run teruji-r1-migrate-1 did not end within 0.2 seconds"
+    saved = [p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()]
+    assert b"made-up-7261" not in b"".join([*saved, report(loop.store, "r1").encode()])
 
 
 def test_an_app_that_does_not_start_stops_the_run_in_its_own_words(repo, tmp_path):

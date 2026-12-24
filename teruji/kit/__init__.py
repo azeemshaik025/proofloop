@@ -11,6 +11,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http.client import HTTPConnection, HTTPException
+from itertools import pairwise
 from pathlib import Path
 
 import psycopg
@@ -78,7 +79,11 @@ def docker(
         # name. Ordinary files of a project make its copy look like a repository
         own = os.environ | (env or {}) | {"BUILDX_GIT_INFO": "0", "BUILDX_GIT_LABELS": "0"}
         done = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, env=own)
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except subprocess.TimeoutExpired:
+        # Not its own words: they are the whole command, with the values that the app runs with
+        what = f"docker {args[0]} {dict(pairwise(args)).get('--name', '')}".strip()
+        raise SetupError(f"{what} did not end within {timeout:g} seconds") from None
+    except OSError as exc:
         raise SetupError(f"docker {args[0]}: {exc}") from None
     if check and done.returncode:
         raise SetupError(f"docker {args[0]}: {done.stderr.strip()[-1000:]}")
