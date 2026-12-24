@@ -73,10 +73,13 @@ def secret(name: str) -> bool:
 
 
 def withheld(work: Path) -> list[Path]:
-    """The files and folders of a copy that no model may read. Not what is inside such a folder, and no links."""
+    """The files and folders of a copy that no model may read. Not what is inside such a folder, and no links.
+
+    A sandbox around Teruji can forbid a look at them too. `Path.is_symlink` stops at that in Python 3.13.
+    """
     found: list[Path] = []
     for path in sorted(work.rglob(".env*")):
-        if secret(path.name) and not path.is_symlink() and not any(folder in path.parents for folder in found):
+        if secret(path.name) and not os.path.islink(path) and not any(folder in path.parents for folder in found):
             found.append(path)
     return [path.relative_to(work) for path in found]
 
@@ -148,7 +151,7 @@ class Agents:
 
         def cover(p: Path) -> str:
             """Not left out of the copy, because the app is built from it, and the fix is committed from it."""
-            empty = "type=tmpfs" if (copy / p).is_dir() else "type=bind,src=/dev/null"
+            empty = "type=tmpfs" if os.path.isdir(copy / p) else "type=bind,src=/dev/null"
             name = str(p).replace('"', '""')  # Docker reads a line of CSV, and a name can have a comma or a quote
             return f'{empty},"dst=/work/{name}",readonly'
 
