@@ -197,9 +197,9 @@ def cmd_try(args) -> int:
         print(f"See the fix: git -C {repo.path} log -p main..stabilized")
     elif code == 1 and not args.fix:
         print(
-            f"See the planted bug: git -C {repo.path} show\nTo let AI fix it, run the same command with `--fix`. "
-            "That needs an Anthropic API key, and Teruji stops the run when the cost it has counted "
-            f"reaches ${args.max_usd:.0f}."
+            f"See the planted bug: git -C {repo.path} show\n"
+            "To let the model fix it, run the same command with `--fix`. That needs an Anthropic API key, "
+            f"and Teruji stops the run when the cost it has counted reaches ${args.max_usd:.0f}."
         )
     return {0: 1, 1: 0}.get(code, code)  # here the failed test is the planted bug, and finding it is the point
 
@@ -271,11 +271,11 @@ SETTINGS_HELP = {
     "workers": "tests that run at the same time",
     "passes": "times each test must pass while looking for bugs",
     "hidden_passes": "times each hidden test must pass in the last search. 0 skips it",
-    "max_usd": "most dollars the run spends on AI",
+    "max_usd": "the run stops when the cost it has counted reaches this many dollars",
     "max_hours": "hours before the run stops",
-    "fixers": "AIs that each try to fix a bug",
-    "turns": "most turns in one AI conversation",
-    "fixer_usd": "most dollars for one AI conversation",
+    "fixers": "sessions with the model that each try to fix a bug",
+    "turns": "most turns in one session with the model",
+    "fixer_usd": "dollars at which one session with the model stops",
     "resubmissions": "times a rejected fix may be tried again",
 }
 
@@ -322,9 +322,11 @@ def main() -> int:
         epilog="Exit codes: 0 the planted bug was found. 1 it was not found. "
         "2 the run did not finish or could not start.",
     )
-    first.add_argument("--fix", action="store_true", help="let AI fix it too, which costs money")
+    costs = "let the model fix it too. Needs an Anthropic API key and costs money"
+    first.add_argument("--fix", action="store_true", help=costs)
     first.set_defaults(call=cmd_try, **{f.name: None for f in fields(Settings)}, **MODELS)
-    first.add_argument("--max-usd", type=float, default=2, help="most dollars to spend with --fix, 2 if not given")
+    limit = "with --fix, the run stops when the cost it has counted reaches this many dollars. 2 if not given"
+    first.add_argument("--max-usd", type=float, default=2, help=limit)
 
     show = commands.add_parser("report", help="print the report of a run", epilog=CODES)
     show.add_argument("run", help="the id that the run printed when it started")
