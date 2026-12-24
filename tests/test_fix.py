@@ -11,6 +11,7 @@ from teruji.agents import MODEL, Answer, ModelError
 from teruji.fix import MAX_LINES, UNFINISHED, one_line, recover, unfinished
 from teruji.kit.compare import differences
 from teruji.loop import LOOKS_WRONG, BadBuild
+from teruji.repo import RepoError
 from teruji.report import report
 from teruji.store import Store
 
@@ -53,6 +54,20 @@ def runs_of(loop, name):
     ):
         found.setdefault(head, {})[purpose] = count
     return list(found.values())
+
+
+def test_a_fix_waits_when_the_branch_has_other_commits_and_is_not_paid_for_twice(repo, tmp_path):
+    loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1}, [{}])
+    other = repo.commit(repo.sha("main"), tmp_path / "src", "The fix of another run")
+    repo.set_branch("stabilized", other)
+    with pytest.raises(RepoError, match="Then continue this run with `--resume`. It still has the fix"):
+        loop.run()
+    asked = list(agents.asked)
+    assert repo.sha("stabilized") == other and len(asked) == 2  # who writes the fix, and who reviews it
+    repo.git("branch", "-m", "stabilized", "another")
+    again = make_loop(repo, tmp_path, None, FakeKit(), fix=loop.fix, store=Store(tmp_path / "runs"), hidden="xy")
+    assert again.run() == "settled" and state(again)[0] == [("b", "merged", None)]
+    assert agents.asked == asked and (repo.sha("stabilized"), repo.sha("another")) == (again.head, other)
 
 
 def test_a_good_fix_is_proven_reviewed_and_merged(repo, tmp_path):
@@ -519,6 +534,7 @@ def test_killed_at_every_save_while_fixing(repo, tmp_path, name, before, part):
         assert new["n"] == 5
         last = again.store.rows("select distinct scenario from results where head = ?", again.head)
         assert {r["scenario"] for r in last} == set("abcxy")
+        repo.git("branch", "-D", "stabilized")  # the next run starts from the same commit
     assert done > 8
 
 

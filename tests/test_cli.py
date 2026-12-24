@@ -162,6 +162,33 @@ def test_a_run_with_fixes_does_not_start_where_no_fix_can_be_kept(running, capsy
     assert call() == 0
 
 
+def test_a_second_run_with_fixes_does_not_start_while_the_first_one_works(running, tmp_path, monkeypatch, capsys):
+    """Each would take the fixes of the other off `stabilized`."""
+    repo, call = running
+    (tmp_path / "key").write_text("x")
+    monkeypatch.setattr(agents, "KEY_FILE", tmp_path / "key")
+    assert call("--fix") == 0
+    before, finish, seen = Store(repo.path / "state").row("select id from runs")["id"], cli.run_pack, []
+
+    def run_pack(*job):
+        monkeypatch.setattr(cli, "run_pack", finish)
+        capsys.readouterr()
+        for given in (["--fix"], ["--resume", before], []):
+            seen.append((call(*given), "another run with `--fix` works on" in capsys.readouterr().err))
+        tree = repo.export(repo.sha("HEAD"), tmp_path / "copy")
+        (tree / "fix.py").write_text("1")
+        repo.set_branch("stabilized", repo.commit(repo.sha("HEAD"), tree, "The first fix"))
+        seen.append((call(), "another run with `--fix` works on" in capsys.readouterr().err))
+
+    monkeypatch.setattr(cli, "run_pack", run_pack)
+    call("--fix")
+    assert seen == [(2, True), (2, True), (0, False), (2, True)]
+    assert len(Store(repo.path / "state").rows("select id from runs")) == 3  # none of a run that did not start
+    assert call() == 2 and "fixes from an earlier run" in capsys.readouterr().err
+    repo.git("branch", "-D", "stabilized")
+    assert call("--fix") == 0
+
+
 def test_a_branch_below_stabilized_is_only_in_the_way_of_a_fix(running, capsys):
     """Git has no branch `stabilized` beside `stabilized/december`."""
     repo, call = running

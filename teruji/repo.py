@@ -1,3 +1,4 @@
+import fcntl
 import io
 import os
 import shutil
@@ -123,7 +124,7 @@ class Repo:
 
     def contains(self, sha: str, ref: str) -> bool:
         """Whether `ref` is `sha` or one of its ancestors."""
-        return self.git("merge-base", sha, ref).strip() == self.sha(ref)
+        return not self.git("rev-list", "-n", "1", self.sha(ref), f"^{sha}")
 
     def export(self, sha: str, dest: Path, skip: Callable[[str], bool] = lambda name: False) -> Path:
         """Every file of a commit, except names to `skip`. `dest` appears only when it is complete."""
@@ -261,12 +262,38 @@ class Repo:
                     "Make it a branch of its own"
                 )
 
+    @contextmanager
+    def alone(self, name: str) -> Iterator[None]:
+        """Only one run at a time puts fixes on the branch `name`. The lock ends with its process, also a killed one."""
+        folder = os.open(self.folders()[1], os.O_RDONLY)  # a worktree shares it, and so the branches
+        try:
+            try:
+                fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise RepoError(
+                    f"another run with `--fix` works on {self.path} now and puts its fixes on the branch `{name}`. "
+                    "Wait until it has ended, or stop it. Then run this command again"
+                ) from None
+            except OSError:
+                pass  # a network drive can have no locks. `set_branch` takes no fix off the branch there either
+            yield
+        finally:
+            os.close(folder)
+
     def set_branch(self, name: str, sha: str) -> None:
+        """Makes the branch, or moves it forward. Takes no commit off it."""
         self.require_own_branch(name)
         new, known = self.sha(sha), self.has(name)
+        old = [self.sha(f"refs/heads/{name}")] if known else []
+        if known and not self.contains(new, *old):
+            raise RepoError(
+                f"the branch `{name}` has commits that are not in this fix, so Teruji did not move it. To keep both, "
+                f"rename that branch: git -C {quote(str(self.path))} branch -m {name} {name}-{old[0][:7]}. "
+                "Then continue this run with `--resume`. It still has the fix"
+            )
         # Git does not list a name for a branch that is not there. `--no-deref` is for the case that this is one, and
-        # the second look for the case that another one was a name for this
-        self.without_programs("update-ref", "--no-deref", f"refs/heads/{name}", new, env=AS_TERUJI)
+        # the second look for the case that another one was a name for this. With `old`, git refuses if it moved since
+        self.without_programs("update-ref", "--no-deref", f"refs/heads/{name}", new, *old, env=AS_TERUJI)
         if not known:
             try:
                 self.require_one_name(name)

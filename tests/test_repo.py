@@ -1,6 +1,9 @@
+import errno
 import os
 import shutil
+import signal
 import subprocess
+import sys
 
 import pytest
 
@@ -593,6 +596,79 @@ def test_a_branch_is_not_made_when_another_one_was_waiting_for_it(tmp_path):
     with pytest.raises(RepoError, match="refs/heads/main is only another name for refs/heads/stabilized"):
         app.set_branch("stabilized", old)
     assert not app.has("stabilized") and not app.has("main")
+
+
+@pytest.fixture
+def fixed(repo, tmp_path):
+    """A project with one fix on `stabilized`, and a function that makes another commit."""
+    tree = repo.export(repo.sha("main"), tmp_path / "copy")
+
+    def commit(parent, message):
+        (tree / "fix.py").write_text(message)
+        return repo.commit(parent, tree, message)
+
+    repo.set_branch("stabilized", commit(repo.sha("main"), "A fix"))
+    return repo, commit
+
+
+def test_no_commit_is_taken_off_a_branch(fixed):
+    repo, commit = fixed
+    base, fix = repo.sha("main"), repo.sha("stabilized")
+    for other in (base, commit(base, "The fix of another run"), commit(None, "Nothing in common")):
+        with pytest.raises(RepoError, match="`stabilized` has commits that are not in this fix"):
+            repo.set_branch("stabilized", other)
+        assert repo.sha("stabilized") == fix
+    newer = commit(fix, "The next fix")
+    repo.set_branch("stabilized", newer)
+    assert repo.sha("stabilized") == newer
+
+
+def test_a_branch_that_somebody_moves_at_the_same_moment_stays_there(fixed, monkeypatch):
+    repo, commit = fixed
+    fix, look = repo.sha("stabilized"), repo.contains
+    theirs = commit(fix, "Theirs")
+
+    def slow(*what):
+        found = look(*what)
+        repo.git("update-ref", "refs/heads/stabilized", theirs)
+        return found
+
+    monkeypatch.setattr(repo, "contains", slow)
+    with pytest.raises(RuntimeError, match="update-ref failed"):
+        repo.set_branch("stabilized", commit(fix, "Ours"))
+    assert repo.sha("stabilized") == theirs
+
+
+def test_one_run_at_a_time_puts_its_fixes_on_a_branch_and_a_killed_one_is_not_in_the_way(tmp_path):
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    app.git("worktree", "add", "-q", str(tmp_path / "beside"))  # it has the same branches
+    works = (
+        "import subprocess, sys; from teruji.repo import Repo\n"
+        "with Repo(sys.argv[1]).alone('stabilized'):\n"
+        "    print(subprocess.Popen(['sleep', '60']).pid, flush=True); sys.stdin.read()"
+    )
+    pipe = subprocess.PIPE
+    first = subprocess.Popen([sys.executable, "-c", works, app.path], stdin=pipe, stdout=pipe, text=True)
+    child = int(first.stdout.readline())
+    for project in (app, Repo(tmp_path / "beside")):
+        with pytest.raises(RepoError, match="another run with `--fix` works on .*Wait until it has ended"):
+            with project.alone("stabilized"):
+                pass
+    first.kill()
+    first.wait()
+    os.kill(child, 0)  # a command that it started still goes on
+    with app.alone("stabilized"):
+        pass
+    os.kill(child, signal.SIGKILL)
+
+
+def test_a_project_on_a_drive_that_has_no_locks_gets_its_fixes(repo, monkeypatch):
+    def flock(folder, how):
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+
+    monkeypatch.setattr("teruji.repo.fcntl.flock", flock)
+    with repo.alone("stabilized"):
+        pass
 
 
 def replaced(app, commit, parent):

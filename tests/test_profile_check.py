@@ -68,7 +68,7 @@ def commit(repo, tmp_path):
     def commit(**files):
         for name, text in files.items():
             (tmp_path / "src" / name.replace("__", ".")).write_text(text)
-        repo.set_branch("main", repo.commit(None, tmp_path / "src", "Change"))
+        repo.set_branch("main", repo.commit("main", tmp_path / "src", "Change"))
 
     commit(
         package__json='{"dependencies": {"express": "1", "pg": "8"}}', Dockerfile="FROM node",

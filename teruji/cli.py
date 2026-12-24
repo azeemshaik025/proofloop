@@ -99,46 +99,49 @@ def cmd_run(args) -> int:
         base = repo.sha(args.ref)
         repo.require_own_commits()
         if repo.has("stabilized") and not repo.contains(base, "stabilized"):
-            raise PackError(
-                "the branch `stabilized` has fixes from an earlier run that are not in this commit. To keep them, "
-                "merge it. If you already squashed them in, or do not want them, delete it: git branch -D stabilized"
-            )
+            with repo.alone("stabilized"):  # raises if that run still works
+                raise PackError(
+                    "the branch `stabilized` has fixes from an earlier run that are not in this commit. To keep them, "
+                    "merge it. If you already squashed them in, or do not want them, delete it: "
+                    "git branch -D stabilized"
+                )
         database(args.state)  # refuses a folder that Teruji does not know, before anyone gets a key for it
     pack.require_lock()
     if fix:
         repo.require_own_branch("stabilized")
         check_key(" To only find bugs, leave out --fix: that needs no key.")
     ready(say)
-    settings = {f.name: getattr(args, f.name) for f in fields(Settings) if getattr(args, f.name) is not None}
-    if args.resume:
-        store.update("runs", run_id, fix=fix)
-    else:
-        store = Store(args.state)
-        if repo.uncommitted(args.state, profile_of(pack.dir) or pack.dir):
-            say("Some changes are not committed, so they are not tested.")
-        store.start_run(run_id, str(pack.dir), str(repo.path), base, asdict(Settings(**settings)), fix)
-    store.reopen(run_id, settings)
-    print(f"run {run_id}", flush=True)
-    work, models = args.state / run_id, {r: getattr(args, r) for r in MODELS}
-    work.mkdir(exist_ok=bool(args.resume))  # a new run never goes on with files that somebody else put there
-    searched = json.loads(store.row("select settings from runs where id = ?", run_id)["settings"]).get(
-        "hidden_passes", 1
-    )
-    total = len(pack.scenarios) + (len(pack.hidden) if searched else 0)
-    outcome = signalled = None
-    try:
-        with page.keeping(args.state, run_id, work):
-            say(f"Follow it in a browser: {(work / 'report.html').resolve().as_uri()}")
-            with watching(args.state, run_id, total):
-                run_pack(store, run_id, pack, repo, work, models, fix, not args.no_suggest)
-    except KeyboardInterrupt as stop:
-        outcome, signalled = "interrupted", stop
-    except Exception as exc:
-        outcome = f"stopped: {type(exc).__name__}: {exc}"
-        raise
-    finally:
-        store.end(run_id, outcome)
-        page.write(store, run_id, work)
+    with repo.alone("stabilized") if fix else nullcontext():
+        settings = {f.name: getattr(args, f.name) for f in fields(Settings) if getattr(args, f.name) is not None}
+        if args.resume:
+            store.update("runs", run_id, fix=fix)
+        else:
+            store = Store(args.state)
+            if repo.uncommitted(args.state, profile_of(pack.dir) or pack.dir):
+                say("Some changes are not committed, so they are not tested.")
+            store.start_run(run_id, str(pack.dir), str(repo.path), base, asdict(Settings(**settings)), fix)
+        store.reopen(run_id, settings)
+        print(f"run {run_id}", flush=True)
+        work, models = args.state / run_id, {r: getattr(args, r) for r in MODELS}
+        work.mkdir(exist_ok=bool(args.resume))  # a new run never goes on with files that somebody else put there
+        searched = json.loads(store.row("select settings from runs where id = ?", run_id)["settings"]).get(
+            "hidden_passes", 1
+        )
+        total = len(pack.scenarios) + (len(pack.hidden) if searched else 0)
+        outcome = signalled = None
+        try:
+            with page.keeping(args.state, run_id, work):
+                say(f"Follow it in a browser: {(work / 'report.html').resolve().as_uri()}")
+                with watching(args.state, run_id, total):
+                    run_pack(store, run_id, pack, repo, work, models, fix, not args.no_suggest)
+        except KeyboardInterrupt as stop:
+            outcome, signalled = "interrupted", stop
+        except Exception as exc:
+            outcome = f"stopped: {type(exc).__name__}: {exc}"
+            raise
+        finally:
+            store.end(run_id, outcome)
+            page.write(store, run_id, work)
     text = report(store, run_id)
     (work / "report.md").unlink(missing_ok=True)  # it may be a link by now, which must not be followed
     (work / "report.md").write_text(text)
