@@ -4,75 +4,85 @@ Makes your code keep its promises.
 
 Tests what your app promises, fixes and revalidates the broken pieces, and keeps the promise.
 
-For example:
+Teruji is an open-source command-line tool. It tests your API backend against the README and docs in your repository. Where the two disagree, you decide which one is right, and Teruji tests that from then on.
 
 | Your docs say | What the app did | After the fix |
 |---|---|---|
 | Only its author and editors can see a draft. | Another user opens it and reads it all. | Everyone else gets "not found" instead. |
 
-Promises come from your docs. Your own coding agent writes them.
-
-## It doesn't stop at the fix
+Your own coding agent writes tests for such promises. Then Teruji takes up to four steps:
 
 | Step | What happens |
 |---|---|
-| 1. Test | Every promise your app makes gets tested. |
-| 2. Fix | What's broken is fixed on a separate branch. |
-| 3. Revalidate | Every test runs again, the hidden ones too. |
-| 4. Discover | It looks for what else could break nearby. |
+| 1. Test | The tests run on your app in Docker, with a new database. |
+| 2. Fix | [The model](#what-it-costs-and-where-your-code-goes) tries to fix what is broken. |
+| 3. Revalidate | Plain code decides. A fix must pass the tests again, and more that were hidden while it was written. |
+| 4. Discover | The model suggests new tests around each fix. |
 
-[How a fix is proven](docs/proof.md)
-
-Your `main` is never changed, nothing is pushed, and new tests join only if you choose them.
-
-The fixes and the new tests are written by an AI model from Anthropic, with your own API key. Plain code, not the AI, decides whether a fix passes. Fixing bugs sends your code to Anthropic. Finding bugs uses no AI and sends nothing.
+The fixes are commits on a separate branch. Nothing is pushed. You choose which fixes you merge, and which new tests join. [How it works](https://teruji.dev/docs/how-it-works)
 
 ## Try it
 
-> [!NOTE]
-> Works with API backends for now. More is on the way.
-
-You need [uv](https://docs.astral.sh/uv/), git and a running Docker. This one command copies our sample blog app, plants a bug that lets anyone read a draft, and looks for it. It takes a few minutes, costs nothing and needs no API key. We've only tried it on a Mac with Apple silicon and Colima.
+You need [uv](https://docs.astral.sh/uv/), git and a running Docker. We've tried it on a Mac, and only the sample app on Linux. Windows is untried.
 
 ```sh
 uvx --from git+https://github.com/terujihq/teruji teruji try
 ```
 
-You get a report of the broken promises and the tests that failed.
+This copies our sample blog app, plants a bug that breaks two promises, and finds both. It takes a few minutes, costs nothing and needs no API key. Its report, shortened:
 
-To see the whole loop, with the fix and the search for new tests, save an Anthropic API key in `~/.config/teruji/anthropic-key` and add `--fix`. Teruji stops that run when the cost it has counted reaches $2.
+```text
+2 promises are broken. 5 tests failed.
+
+- draft-private--another-user: status should be 404, but is 200
+```
+
+To see the fix too, [save an API key](https://teruji.dev/docs/#3-fix-them) and add `--fix`. [Our run](https://teruji.dev/docs/how-it-works#a-fix-from-our-own-run) cost $0.83.
 
 ## Use it on your own app
 
-It has to be an API backend with PostgreSQL, and docs that say how it should behave. If it needs Redis or another service to run, it won't work yet.
+It works today with API backends that use PostgreSQL. An app that also needs another service, such as a cache, doesn't work yet. Your app must be in git, with its README or docs in the same repository. We've only tried Python. [Limits](https://teruji.dev/docs/limits#what-works-today)
 
-To get your project ready, open it in your own coding agent, and paste this:
+To see whether your project fits, run this there. It changes nothing:
 
-```text
-Write a Teruji profile for this project. Run `uvx --from git+https://github.com/terujihq/teruji teruji profile guide` and follow all of what it prints.
+```sh
+uvx --from git+https://github.com/terujihq/teruji teruji profile look .
 ```
 
-Your agent installs Teruji, and checks that your project can be tested. Then it writes the promises and their tests from your docs, and asks you when your docs and your app disagree. It doesn't change your code.
+Then paste this in your coding agent, in your project:
 
-When it's done, it gives you the command that finds the bugs. Add `--fix` to fix them too.
+```text
+Write a Teruji profile for this project.
+Run `uvx --from git+https://github.com/terujihq/teruji teruji profile guide`
+and follow all of what it prints.
+```
 
-## Questions
+Read [what it prints](https://github.com/terujihq/teruji/blob/main/skills/teruji-profile/SKILL.md) first. The [profile](https://teruji.dev/docs/how-it-works#a-promise) holds your promises and their tests, outside your project. If your docs are long, your agent takes only the parts where the most is at stake. For part of our sample app's docs, this took about 45 minutes.
 
-| Question | Answer |
-|---|---|
-| What does it cost? | Finding bugs is free. Fixing stops at $50, and you can change that with `--max-usd`. |
-| Which languages work? | It talks to your app over HTTP, so any language should work. We've only tried Python. |
-| Can't the AI just change the tests? | No. The tests live outside your app, and the AI writing a fix never sees the hidden ones. [How a fix is proven](docs/proof.md) |
-| What if a promise is wrong? | Teruji can tell you so. Then the code stays as it is, and you decide what to do. |
-| How good is it? | We measured it only on our own small app, with bugs we planted. Expect less on yours. [All results](exam/score.md) |
+Then your agent gives you the command that finds the bugs. With `--fix`, it also fixes what it can. [Read the docs](https://teruji.dev/docs/)
 
-## What's next
+## What it costs, and where your code goes
 
-- A custom API provider for inference
-- A score for your project after every run
+The model writes the fixes, reviews them and suggests new tests. It doesn't run on your computer.
+
+| Step | What it costs | Where your code goes |
+|---|---|---|
+| Your agent writes the tests | What your agent costs you | To the company behind it |
+| Teruji finds the bugs | Nothing | Nowhere |
+| The model writes fixes, if you want | You pay for the model, with your own API key | To the company that runs it. The model can read [every file in the commit that you test](https://teruji.dev/docs/limits#where-your-code-goes) |
+
+Teruji stops a run when the cost it has counted reaches $50, or your own limit. A run [can still cost more](https://teruji.dev/docs/limits#what-it-can-cost).
+
+Teruji itself is free, and sends nothing to us.
+
+## How well it works
+
+On our small sample app, it found and fixed 30 of 40 planted bugs, and raised no false alarm on 30 harmless changes. Expect less on yours. [All results](https://github.com/terujihq/teruji/blob/main/exam/score.md)
+
+Next: web frontends.
 
 ## Help
 
-Did it break on your app? [Tell us](https://github.com/terujihq/teruji/issues/new/choose). To change something yourself, read [how to contribute](CONTRIBUTING.md) and [why it's built this way](docs/adr/).
+Did it break on your app? [Tell us](https://github.com/terujihq/teruji/issues/new/choose), or [help to fix it](https://github.com/terujihq/teruji/blob/main/CONTRIBUTING.md).
 
-*Teruji* means "tested" in Indonesian and Malay.
+Teruji has an [MIT license](https://github.com/terujihq/teruji/blob/main/LICENSE). Its name means "tested" in Indonesian and Malay.
