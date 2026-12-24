@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from teruji.kit import SetupError, contained, docker
+from teruji.loop import STOP
 
 KEY_FILE = Path(os.environ.get("TERUJI_KEY_FILE", "~/.config/teruji/anthropic-key")).expanduser()
 MODEL = "claude-opus-5-6"
@@ -41,7 +42,7 @@ class Answer:
 
 
 class ModelError(SetupError):
-    """The model API failed. `answer` holds what the call cost until then."""
+    """The model API failed, or Teruji was stopped. `answer` holds what the call cost until then."""
 
     def __init__(self, message: str, answer: Answer) -> None:
         self.answer = answer
@@ -150,6 +151,15 @@ class Agents:
                 lines.put(line)
             lines.put(None)
 
+        def waited() -> str | None:
+            """The next line. A kill reaches only Python, so every second this looks whether Teruji was stopped."""
+            while True:
+                try:
+                    return lines.get(timeout=1)
+                except queue.Empty:
+                    if STOP.is_set() or time.monotonic() > deadline:
+                        raise
+
         threading.Thread(target=read, daemon=True).start()
         result, last, deadline = None, "", time.monotonic() + SECONDS
         try:
@@ -157,7 +167,7 @@ class Agents:
                 transcript.write(json.dumps({"event": "job", **job}) + "\n")
                 process.stdin.write(json.dumps({**job, "secret": self.secret}) + "\n")
                 process.stdin.flush()
-                while (line := lines.get(timeout=max(1, deadline - time.monotonic()))) is not None:
+                while (line := waited()) is not None:
                     transcript.write(line)
                     try:
                         event = json.loads(line)
@@ -173,6 +183,9 @@ class Agents:
                         last = event.get("error") or event.get("line") or last
         except queue.Empty:
             # The real cost is unknown, so count the most it can have been
+            if STOP.is_set():
+                problem = "Teruji was stopped"
+                raise ModelError(problem, Answer(None, problem, left, max_usd, 0, session, model)) from None
             return Answer(None, f"no answer in {SECONDS} seconds", left, max_usd, 0, session, model)
         except BrokenPipeError:
             pass

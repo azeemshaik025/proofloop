@@ -1,6 +1,6 @@
 # 13. Suggested tests wait for a person
 
-Date: 2026-12-22. Status: accepted.
+Date: 2026-12-22. Status: accepted. Partly replaced by [record 21](0021-commands-for-users.md).
 
 ## Context
 

@@ -1,9 +1,14 @@
 import io
 import json
+import os
 import re
 import shutil
+import signal
+import subprocess
 import sys
 import time
+from importlib.metadata import distribution
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -12,6 +17,8 @@ from teruji import agents, cli, demo
 from teruji.agents import MODELS
 from teruji.repo import Repo
 from teruji.store import Store
+
+ROOT = Path(__file__).parent.parent
 
 
 @pytest.mark.parametrize(("given", "limit"), [([], 2), (["--max-usd", "5"], 5)])
@@ -23,7 +30,7 @@ def test_a_resumed_run_keeps_every_limit_that_is_not_given(tmp_path, monkeypatch
     for name in ("Pack", "Repo", "run_pack", "ready", "check_key"):
         monkeypatch.setattr(cli, name, MagicMock())
     monkeypatch.setattr(sys, "argv", ["teruji", "--state", str(tmp_path), "run", "--resume", "r1", *given])
-    assert cli.main() == 0
+    cli.main()
     assert json.loads(store.row("select settings from runs")["settings"]) == {"max_usd": limit, "passes": 1}
 
 
@@ -47,8 +54,11 @@ def trying(tmp_path, monkeypatch):
 
     def run_pack(store, run_id, pack, repo, work, models, fix, suggest):
         settings = json.loads(store.row("select settings from runs")["settings"])
-        work.mkdir()
+        work.mkdir(exist_ok=True)
         seen.update(settings=settings, fix=fix, suggest=suggest, models=models, app=repo.path, pack=pack.dir)
+        found = sys.argv[1] == "try"  # the planted bug
+        store.add("results", run_id=run_id, head="h", scenario="a", purpose="clean", passed=not found, seconds=1,
+                  failures=[], evidence="")  # fmt: skip
         store.update("runs", run_id, finished=time.time(), outcome="settled")
         if fix:
             repo.set_branch("stabilized", repo.sha("main"))
@@ -69,6 +79,23 @@ def test_try_finds_the_bug_fast_and_without_ai(trying, tmp_path, capsys):
     assert seen["app"].is_relative_to((tmp_path / "cache/try").resolve()) and seen["pack"].parent == seen["app"].parent
     out = capsys.readouterr().out
     assert f"The app is in {seen['app']}" in out and "report.md" in out and "run the same command with `--fix`" in out
+    assert (seen["app"].parent / "app.LICENSE").read_text() == (ROOT / "targets/blog.LICENSE").read_text()
+
+
+def test_every_licence_notice_is_installed_with_the_package():
+    for notice in (ROOT / "LICENSE", *ROOT.glob("targets/*.LICENSE")):
+        assert distribution("teruji").read_text(f"licenses/{notice.relative_to(ROOT)}") == notice.read_text()
+
+
+def test_try_that_could_not_test_does_not_point_at_a_bug(trying, monkeypatch, capsys):
+    def run_pack(store, run_id, *rest):
+        store.update("runs", run_id, finished=time.time(), outcome="stopped: Docker could not build the app's image")
+
+    monkeypatch.setattr(cli, "run_pack", run_pack)
+    code, _ = trying()
+    out = capsys.readouterr().out
+    assert code == 2 and "## Why it stopped\n\nDocker could not build the app's image\n" in out
+    assert "planted bug" not in out and "--fix" not in out
 
 
 def test_try_with_fix_shows_the_whole_loop_for_two_dollars(trying, tmp_path, monkeypatch, capsys):
@@ -102,23 +129,192 @@ def running(tmp_path, monkeypatch, trying):
     return repo, call
 
 
-def test_a_run_says_how_to_get_a_key_before_it_starts(running, tmp_path, capsys):
+def test_a_run_only_looks_and_needs_no_key_unless_it_is_told_to_fix(running, tmp_path, monkeypatch, capsys):
     repo, call = running
-    assert call() == 2
+    assert call("--fix") == 2
     said = capsys.readouterr()
-    for part in (str(tmp_path / "missing"), "platform.claude.com", "ANTHROPIC_API_KEY", "--no-fix"):
+    for part in (str(tmp_path / "missing"), "platform.claude.com", "ANTHROPIC_API_KEY", "leave out --fix"):
         assert part in said.err
     assert "run " not in said.out
-    assert call("--no-fix") == 0
+    seen = []
+    finish = cli.run_pack
+    monkeypatch.setattr(cli, "run_pack", lambda *job: seen.append(job[6]) or finish(*job))
+    (tmp_path / "key").write_text("x")
+    monkeypatch.setattr(agents, "KEY_FILE", tmp_path / "key")
+    # `--no-fix` is what profiles that were made ready earlier print. The later one of the two counts
+    for given in ([], ["--no-fix"], ["--fix", "--no-fix"], ["--fix"], ["--no-fix", "--fix"]):
+        assert call(*given) == 0
+    assert seen == [False, False, False, True, True]
+
+
+def test_a_run_that_only_looked_ends_with_the_command_that_fixes(running, tmp_path, monkeypatch, capsys):
+    repo, call = running
+
+    def run_pack(store, run_id, *rest):
+        store.add("results", run_id=run_id, head="h", scenario="a", purpose="clean", passed=0, seconds=1,
+                  failures=[], evidence="")  # fmt: skip
+        store.update("runs", run_id, finished=time.time(), outcome="settled")
+
+    monkeypatch.setattr(cli, "run_pack", run_pack)
+    new = f"teruji --state {repo.path / 'state'} run --pack {tmp_path / 'pack'} --repo {repo.path}"
+    limit = (
+        "That needs an Anthropic API key and sends your code to Anthropic. "
+        "Teruji stops the run when the cost it has counted reaches $50.\n"
+    )
+    assert call() == 1
+    assert capsys.readouterr().out.endswith(f"\n\nTo fix what is broken, run:\n  {new} --fix\n{limit}")
+    tested = repo.sha("HEAD")
+    (repo.path / "new.py").write_text("1")
+    repo.git("add", "-A")
+    repo.git("commit", "-qm", "later")
+    assert call("--ref", tested) == 1
+    assert capsys.readouterr().out.endswith(f"run:\n  {new} --ref {tested[:12]} --fix\n{limit}")
+    run_id = Store(repo.path / "state/teruji.db").row("select id from runs order by started desc")["id"]
+    assert call("--resume", run_id, "--fix") == 2
+    assert capsys.readouterr().err == (
+        f"teruji: run {run_id} was started without --fix, and --resume keeps that. "
+        f"For fixes, start a new run: {new} --ref {tested[:12]} --fix\n"
+    )
+
+
+def test_what_is_missing_is_said_before_anything_is_made(running, tmp_path, monkeypatch, capsys):
+    repo, _ = running
+    monkeypatch.chdir(tmp_path / "pack")
+    wrong, unchecked = tmp_path / "nowhere", tmp_path / "unchecked"
+    (unchecked / "promises").mkdir(parents=True)
+    for given, told in (
+        ([], "needs --profile and --repo, or --resume"),  # and not the key, which comes last
+        (["--profile", str(wrong)], f"there is no profile in {wrong}: it has no folder `promises`"),
+        (
+            ["--profile", str(unchecked)],
+            f"the profile in {unchecked} has not passed its check yet. "
+            "Your agent finishes it with `teruji profile check`",
+        ),
+        (["--pack", str(wrong)], f"there is no profile in {wrong}: it has no app.yaml"),
+    ):
+        monkeypatch.setattr(sys, "argv", ["teruji", "run", *given, "--repo", str(repo.path)])
+        assert cli.main() == 2
+        assert capsys.readouterr().err == f"teruji: {told}\n"
+    assert not Path("state").exists() and not (unchecked / "runs").exists() and cli.ready.call_count == 0
+
+
+def test_a_stopped_run_keeps_its_results_and_says_how_to_go_on(running, monkeypatch, capsys):
+    repo, call = running
+    finish = cli.run_pack
+
+    def stopped_by(*signalled):
+        def run_pack(store, run_id, *rest):
+            assert store.working(run_id)
+            store.add("results", run_id=run_id, head="h", scenario="a", purpose="clean", passed=1, seconds=1,
+                      failures=[], evidence="")  # fmt: skip
+            raise KeyboardInterrupt(*signalled)
+
+        return run_pack
+
+    for signalled, code in (((), 130), ((signal.SIGTERM,), 143)):
+        monkeypatch.setattr(cli, "run_pack", stopped_by(*signalled))
+        assert call() == code
+        store = Store(repo.path / "state/teruji.db")
+        run = store.row("select * from runs order by started desc")
+        said = capsys.readouterr()
+        again = f"teruji --state {repo.path / 'state'} run --resume {run['id']}"
+        assert f"Outcome: interrupted. 1 runs of 1 tests in 0 minutes, $0.00. To continue, use `{again}`." in said.out
+        assert "Traceback" not in said.err and (run["outcome"], run["pid"]) == ("interrupted", None)
+        assert (repo.path / "state" / run["id"] / "report.md").read_text() in said.out
+        monkeypatch.setattr(cli, "run_pack", finish)
+        assert call("--resume", run["id"]) == 0
+        assert store.row("select outcome from runs where id = ?", run["id"])["outcome"] == "settled"
+
+
+def test_a_kill_ends_teruji_like_ctrl_c(tmp_path):
+    script = (
+        "import os, signal, sys, time\nfrom teruji import cli\n"
+        "def wait(args):\n    os.kill(os.getpid(), signal.SIGTERM)\n    time.sleep(30)\n"
+        "cli.cmd_report = wait\nsys.argv = ['teruji', 'report', 'r1']\nsys.exit(cli.main())\n"
+    )
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=20)
+    assert (done.returncode, done.stderr) == (143, "")
+
+
+def test_a_run_that_is_working_is_not_continued_by_a_second_process(running, capsys):
+    repo, call = running
+    assert call() == 0
+    store = Store(repo.path / "state/teruji.db")
+    run_id = store.row("select id from runs")["id"]
+    store.update("runs", run_id, outcome=None, finished=None, pid=os.getpid())
+    assert call("--resume", run_id) == 2
+    assert f"teruji: run {run_id} is still running. To stop it, run `kill {os.getpid()}`\n" == capsys.readouterr().err
+
+
+def test_a_run_that_only_looked_does_not_start_to_fix_when_it_goes_on(running, tmp_path, monkeypatch, capsys):
+    repo, call = running
+    assert call() == 0
+    store = Store(repo.path / "state/teruji.db")
+    run_id = store.row("select id from runs")["id"]
+    store.update("runs", run_id, outcome="time limit")
+    seen = {}
+    monkeypatch.setattr(cli, "run_pack", lambda *job: seen.update(fix=job[6]))
+    call("--resume", run_id)  # no key is there, and none is asked for
+    assert seen == {"fix": False} and capsys.readouterr().err == ""
+
+
+def test_a_fault_in_teruji_is_one_line_and_its_details_are_kept(running, tmp_path, monkeypatch, capsys):
+    repo, call = running
+
+    def broken(*job):
+        raise KeyError("head")
+
+    monkeypatch.setattr(cli, "run_pack", broken)
+    assert call("--passes", "7") == 2
+    said = capsys.readouterr().err
+    kept = next((tmp_path / "cache/errors").iterdir())
+    assert said == (
+        "teruji: this is a fault in Teruji itself: KeyError: 'head'. "
+        f"Please report it: https://github.com/terujihq/teruji/issues\nThe whole error is in {kept}. "
+        "Add it to your report. Read it first: it holds your command and the names of your folders\n"
+    )
+    assert "Traceback (most recent call last)" in kept.read_text() and "'--passes', '7'" in kept.read_text()
+    run = Store(repo.path / "state/teruji.db").row("select * from runs")
+    assert (run["outcome"], run["pid"]) == ("stopped: KeyError: 'head'", None)
+
+
+def test_a_run_that_is_not_there_is_named_with_the_ones_that_are(running, monkeypatch, capsys):
+    repo, call = running
+    assert call() == 0
+    state = repo.path / "state"
+    run_id = Store(state / "teruji.db").row("select id from runs")["id"]
+    capsys.readouterr()
+    for command in (["report", "nosuch"], ["run", "--resume", "nosuch"]):
+        monkeypatch.setattr(sys, "argv", ["teruji", "--state", str(state), *command])
+        assert cli.main() == 2
+        said = capsys.readouterr().err
+        assert said == (
+            f"teruji: there is no run nosuch in {state}. The newest there: {run_id}. "
+            "If your runs are in another folder, put `--state` and that folder right after `teruji`\n"
+        )
+    monkeypatch.setattr(sys, "argv", ["teruji", "--state", str(state), "report", run_id])
+    assert cli.main() == 0
+    Store(state / "teruji.db").add(
+        "results", run_id=run_id, head="h", scenario="b", purpose="clean", passed=0, seconds=1, failures=[], evidence=""
+    )
+    assert cli.main() == 1
+
+
+@pytest.mark.parametrize("command", ["discover", "exam"])
+def test_what_is_not_for_users_is_no_command(monkeypatch, capsys, command):
+    monkeypatch.setattr(sys, "argv", ["teruji", command])
+    with pytest.raises(SystemExit):
+        cli.main()
+    assert "invalid choice" in capsys.readouterr().err
 
 
 def test_a_run_says_once_that_uncommitted_changes_are_not_tested(running, capsys):
     repo, call = running
     for _ in range(2):  # the second time, the folder of the first run is there
-        assert call("--no-fix") == 0
+        assert call() == 0
         assert "not committed" not in capsys.readouterr().out
     (repo.path / "new.py").write_text("1")
-    assert call("--no-fix") == 0
+    assert call() == 0
     assert capsys.readouterr().out.count("Some changes are not committed, so they are not tested.") == 1
 
 
@@ -128,8 +324,18 @@ def test_a_profile_inside_the_project_is_no_uncommitted_change(running, tmp_path
     (folder / "promises").mkdir(parents=True)
     (folder / "promises/drafts.yml").write_text("x")
     shutil.copytree(tmp_path / "pack", folder / "pack")
-    assert call("--no-fix", "--pack", str(folder / "pack")) == 0
+    assert call("--pack", str(folder / "pack")) == 0
     assert "not committed" not in capsys.readouterr().out
+
+
+def test_a_run_takes_a_profile_and_keeps_its_runs_with_it(running, tmp_path, monkeypatch):
+    repo, _ = running
+    folder = tmp_path / "shop"
+    (folder / "promises").mkdir(parents=True)
+    shutil.copytree(tmp_path / "pack", folder / "pack")
+    monkeypatch.setattr(sys, "argv", ["teruji", "run", "--profile", str(folder), "--repo", str(repo.path)])
+    assert cli.main() == 0
+    assert (folder / "runs/teruji.db").is_file()
 
 
 def test_after_a_squash_the_old_branch_is_in_the_way_until_it_is_deleted(running, tmp_path, capsys):
@@ -139,11 +345,11 @@ def test_after_a_squash_the_old_branch_is_in_the_way_until_it_is_deleted(running
     (tree / "fix.py").write_text("1")
     repo.set_branch("stabilized", repo.commit(old, tree, "Fix"))
     repo.set_branch("main", repo.commit(old, tree, "The same fix, squashed"))
-    assert call("--no-fix") == 2
+    assert call() == 2
     said = capsys.readouterr().err
     assert "merge" in said and "git branch -D stabilized" in said and "--ref" not in said
     repo.git("branch", "-D", "stabilized")
-    assert call("--no-fix") == 0
+    assert call() == 0
 
 
 def test_a_run_that_has_no_commit_to_test_says_so_in_one_line(running, tmp_path, capsys):
@@ -156,7 +362,7 @@ def test_a_run_that_has_no_commit_to_test_says_so_in_one_line(running, tmp_path,
         (["--repo", str(tmp_path / "empty")], "has no commits yet. Teruji tests only committed code"),
         (["--ref", "tpyo"], "has no commit or branch `tpyo`"),
     ):
-        assert call("--no-fix", *given) == 2
+        assert call(*given) == 2
         said = capsys.readouterr()
         assert told in said.err and given[1] in said.err and said.err.count("\n") == 1
         assert "run " not in said.out
@@ -171,7 +377,8 @@ def test_every_option_of_a_run_is_explained(monkeypatch, capsys):
     assert len(options) >= 18
     # An option without a help text shows only its name and a placeholder in capitals
     assert not [o for o in options if re.fullmatch(r"--[a-z-]+( [A-Z_]+)?", o)]
-    assert "(default 50)" in shown
+    assert "(default 50)" in shown and "Exit codes of `teruji run` and `teruji report`: 0 the run finished" in shown
+    assert "--profile" in shown and "--fix also fix" in shown and "--pack" not in shown and "--no-fix" not in shown
 
 
 def test_progress_is_one_line_and_only_for_a_person(tmp_path, monkeypatch):
@@ -188,10 +395,13 @@ def test_progress_is_one_line_and_only_for_a_person(tmp_path, monkeypatch):
             return self.person
 
     for person in (True, False):
-        screen = Screen()
+        screen, errors = Screen(), io.StringIO()
         screen.person = person
         monkeypatch.setattr(sys, "stdout", screen)
-        with cli.watching(tmp_path / "teruji.db", "r1", 9, every=0.01):
+        monkeypatch.setattr(sys, "stderr", errors)
+        with cli.watching(tmp_path / "teruji.db", "r1", 9, every=0.01, quiet=0.01):
             time.sleep(0.1)
         assert ("2 of 9 tests" in screen.getvalue()) == person
         assert not person or screen.getvalue().endswith("\r\033[K")
+        # What reads a pipe gets the line only when it changed, and never among the report
+        assert errors.getvalue() == ("" if person else "2 of 9 tests have run, 1 failed. 3 runs, $0.25\n")

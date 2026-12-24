@@ -1,6 +1,6 @@
 """Ten bugs used while building. Never scored."""
 
-from teruji.exam import Copy
+from exam import Copy
 
 ARTICLES, ARTICLE_SCHEMAS, ARTICLE_MODELS = (f"apps/articles/{n}.py" for n in ("api", "schemas", "models"))
 ACCOUNTS, COMMENTS = "apps/accounts/api.py", "apps/comments/api.py"

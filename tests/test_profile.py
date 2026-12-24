@@ -220,7 +220,7 @@ def test_only_a_spec_written_from_code_is_corrected(source, tmp_path, monkeypatc
     assert sorted(left) == doubts and ("shape" in must) == spec_from_code
 
 
-class Spent(Exception):
+class Spent(BaseException):  # not an error, so that `main` does not report it as a fault in Teruji
     pass
 
 

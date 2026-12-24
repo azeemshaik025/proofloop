@@ -413,6 +413,8 @@ def test_the_check_says_what_to_ask_what_waits_and_how_to_start(repo, folder, ru
 
     def run_pack(store, run_id, pack, repo, work, *_):
         work.mkdir()
+        store.add("results", run_id=run_id, head="h", scenario="a", purpose="clean", passed=1, seconds=1,
+                  failures=[], evidence="")  # fmt: skip
         store.update("runs", run_id, finished=time.time(), outcome="settled")
 
     monkeypatch.setattr(cli, "run_pack", run_pack)
@@ -429,7 +431,7 @@ def test_the_check_says_what_to_ask_what_waits_and_how_to_start(repo, folder, ru
     assert "7 promises for the person to decide about after this run" in text and "rule12" in text
     assert f"My Teruji profile is in {folder}. Run `teruji profile guide`" in text and '"After a run"' in text
     monkeypatch.setattr("teruji.agents.KEY_FILE", tmp_path / "missing")
-    command = shlex.split(text[text.index("teruji run") : text.index("--no-fix")]) + ["--no-fix"]
+    command = shlex.split(text[text.index("teruji run") : text.index("The reports are kept")])
     assert teruji(*command[1:])[0] == 0
     assert len(list((folder / "runs").glob("*/report.md"))) == 1 and not (tmp_path / "state").exists()
     assert "about 5 of these 7" in said("check", "--repo", repo.path)[1]

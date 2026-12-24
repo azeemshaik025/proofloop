@@ -1,7 +1,9 @@
 import json
+import os
 import sqlite3
 import time
 from contextlib import contextmanager
+from importlib.metadata import version
 from pathlib import Path
 
 SCHEMA = """
@@ -34,6 +36,26 @@ create table if not exists suggestions (
 );
 create index if not exists results_by_run on results (run_id, head, scenario);
 """
+# What each later Teruji added to the tables above. A file keeps in `user_version` how many of these it has.
+UPGRADES = [
+    "alter table runs add column pid integer",  # of the process that works on the run now
+    "alter table runs add column fix integer not null default 1",
+    "alter table runs add column version text",  # of the Teruji that started the run
+]
+
+
+class StoreError(Exception):
+    pass
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
 
 
 class Store:
@@ -45,6 +67,20 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("pragma journal_mode = wal")
         self.db.executescript(SCHEMA)
+        if self.row("pragma user_version")[0] != len(UPGRADES):
+            self.upgrade()
+
+    def upgrade(self) -> None:
+        with self.together():  # so that two processes do not add the same column
+            has = self.row("pragma user_version")[0]
+            if has > len(UPGRADES):
+                raise StoreError(
+                    f"the runs in {self.path.parent} were saved by a newer Teruji than this one. Update Teruji. "
+                    "Or keep this version's runs in another folder: put `--state` and that folder right after `teruji`"
+                )
+            for step in UPGRADES[has:]:
+                self.db.execute(step)
+            self.db.execute(f"pragma user_version = {len(UPGRADES)}")
 
     def rows(self, sql: str, *args) -> list[sqlite3.Row]:
         return self.db.execute(sql, args).fetchall()
@@ -74,10 +110,11 @@ class Store:
             raise
         self.db.execute("commit")
 
-    def start_run(self, run_id: str, pack: str, repo: str, head: str, settings: dict) -> None:
+    def start_run(self, run_id: str, pack: str, repo: str, head: str, settings: dict, fix: bool = True) -> None:
         self.db.execute(
-            "insert into runs (id, pack, repo, base, head, settings, started) values (?, ?, ?, ?, ?, ?, ?)",
-            (run_id, pack, repo, head, head, json.dumps(settings), time.time()),
+            "insert into runs (id, pack, repo, base, head, settings, started, fix, version) "
+            "values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (run_id, pack, repo, head, head, json.dumps(settings), time.time(), fix, version("teruji")),
         )
 
     def spent(self, run_id: str) -> float:
@@ -91,4 +128,21 @@ class Store:
         latest = self.row("select max(at) as at from results where run_id = ?", run_id)["at"]
         used = (run["finished"] or latest or run["started"]) - run["started"]
         changed = json.dumps({**json.loads(run["settings"]), **(settings or {})})
-        self.update("runs", run_id, started=time.time() - used, finished=None, outcome=None, settings=changed)
+        self.update(
+            "runs", run_id, started=time.time() - used, finished=None, outcome=None, settings=changed, pid=os.getpid()
+        )
+
+    def working(self, run_id: str) -> bool:
+        """Whether a process works on the run now. A killed one could not take its number out."""
+        # ponytail: the number alone, so a reused number or a run on another computer reads as working
+        pid = self.row("select pid from runs where id = ?", run_id)["pid"]
+        return pid is not None and alive(pid)
+
+    def end(self, run_id: str, outcome: str | None = None) -> None:
+        """The process leaves the run. `outcome` is for a run that could not end by itself."""
+        if outcome:
+            self.db.execute(
+                "update runs set finished = ?, outcome = ? where id = ? and finished is null",
+                (time.time(), outcome, run_id),
+            )
+        self.update("runs", run_id, pid=None)

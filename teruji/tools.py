@@ -30,7 +30,7 @@ def ready(say: Callable[[str], None]) -> None:
 
 def check_docker() -> None:
     try:
-        done = subprocess.run(["docker", "version"], capture_output=True, timeout=30)
+        done = subprocess.run(["docker", "version"], capture_output=True, text=True, timeout=30)
     except FileNotFoundError:
         raise SetupError(
             "Teruji needs Docker, and there is no `docker` command on this computer. "
@@ -39,7 +39,9 @@ def check_docker() -> None:
     except subprocess.TimeoutExpired:
         done = None
     if done is None or done.returncode:
-        raise SetupError("Docker is installed but does not answer. Start it and run this again.")
+        # Docker's own last line, because it can also be there and refuse this user
+        said = (done.stderr.strip().splitlines() or ["nothing"])[-1] if done else "nothing for 30 seconds"
+        raise SetupError(f"Docker is installed but does not answer. Start it and run this again. Docker says: {said}")
 
 
 def fetch_runn(say: Callable[[str], None]) -> None:

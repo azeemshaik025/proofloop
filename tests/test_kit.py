@@ -1,13 +1,21 @@
 import json
 import os
+import platform
+import re
 import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
 import threading
+import time
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 import yaml
 
-from teruji.kit import AppWontStart, Kit, SetupError, docker
+from teruji.kit import PYTHON, AppWontStart, Kit, SetupError, docker, remove
 from teruji.loop import Loop
 from teruji.pack import Pack
 from teruji.store import Store
@@ -140,22 +148,129 @@ def test_a_scenario_cannot_read_the_persons_variables(kit, build, monkeypatch):
     assert play(kit, build, "env").failures == []
 
 
+SERVES = 'ThreadingHTTPServer(("0.0.0.0", 9000), App).serve_forever()'
+
+
+def broken(tmp_path, old, new, file="app.py"):
+    """A copy of the app with one change."""
+    src = shutil.copytree(MINIAPP, tmp_path / "src")
+    code = (src / file).read_text()
+    assert old in code
+    (src / file).write_text(code.replace(old, new))
+    return src
+
+
+def left(name):
+    """What is in Docker under a kit's name."""
+    found = (["ps", "-aq"], ["network", "ls", "-q"], ["images", "-q"])
+    return "".join(docker(*command, "--filter", f"label=teruji=teruji-{name}").stdout for command in found)
+
+
 @pytest.mark.parametrize(
-    ("old", "new", "stage"),
+    ("file", "old", "new", "stage", "said"),
     [
-        ("create table notes", "create tabel notes", "migrate"),
-        ("import json", "import jsonn", "migrate"),
-        ('"0.0.0.0", 9000', '"0.0.0.0", "x"', "start"),
+        ("app.py", "create table notes", "create tabel notes", "migrate", "The `migrate` command of the app failed."),
+        ("app.py", "import json", "import jsonn", "migrate", "The `migrate` command of the app failed."),
+        ("app.py", '"0.0.0.0", 9000', '"0.0.0.0", "x"', "start", "The app ended before it answered GET /health"),
+        ("Dockerfile", "WORKDIR /app", "RUN exit 7", "build", "Docker could not build the image of the app."),
     ],
 )
-def test_an_app_that_does_not_start(kit, tmp_path, old, new, stage):
-    src = shutil.copytree(MINIAPP, tmp_path / "src")
-    code = (src / "app.py").read_text()
-    assert old in code
-    (src / "app.py").write_text(code.replace(old, new))
+def test_an_app_that_does_not_start(kit, tmp_path, file, old, new, stage, said):
     with pytest.raises(AppWontStart) as caught:
-        play(kit, kit.build(src, f"bad{abs(hash(old)) % 1000}"), "good")
-    assert caught.value.stage == stage
+        play(kit, kit.build(broken(tmp_path, old, new, file), f"bad{abs(hash(old)) % 1000}"), "good")
+    assert caught.value.stage == stage and str(caught.value).startswith(said) and "Its output:\n" in str(caught.value)
+
+
+def test_an_app_that_cannot_start_is_found_at_the_first_build_and_not_in_every_test(pack, tmp_path, monkeypatch):
+    monkeypatch.setattr("teruji.kit.START_SECONDS", 3)
+    silent = broken(tmp_path, SERVES, "time.sleep(600)")
+    with Kit(pack, f"first-{os.getpid()}", tmp_path / "out") as kit:
+        with pytest.raises(AppWontStart) as caught:
+            kit.build(silent, "v1")
+        said = "The app did not answer GET /health on port 9000 within 3 seconds. It printed nothing"
+        assert (str(caught.value), caught.value.stage) == (said, "start")
+        sick = broken(tmp_path / "sick", 'return 200, {"ok": True}', 'return 503, {"ok": False}')
+        said = "For 3 seconds the app answered GET /health on port 9000 with 503. Teruji waits for a status below 500."
+        with pytest.raises(AppWontStart, match=f"^{re.escape(said)} "):
+            kit.build(sick, "v0")
+        kit.build(MINIAPP, "v2")
+        kit.build(silent, "v3")  # a later build is a fix that is tried, and its tests say whether it starts
+
+
+def test_a_start_that_is_stopped_leaves_nothing_behind(pack, tmp_path, monkeypatch):
+    def stopped(self):
+        assert left("kit-cut")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Kit, "_wait_for_database", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        Kit(pack, "kit-cut", tmp_path)
+    assert left("kit-cut") == ""
+
+
+def test_what_a_killed_teruji_left_is_removed_when_the_next_one_starts(pack, tmp_path):
+    def network(name, pid=None):
+        owner = ["--label", f"teruji.owner={platform.node()}/{pid}"] if pid else []
+        docker("network", "create", "--internal", "--label", f"teruji=teruji-{name}", *owner, f"teruji-{name}")
+
+    killed = subprocess.Popen(["sleep", "600"])  # stands for a Teruji that works
+    try:
+        network("kit-left", killed.pid)
+        network("kit-left-agents")
+        about = ["--label", "teruji=teruji-kit-left", "--network", "teruji-kit-left"]
+        docker("run", "-d", "--name", "teruji-kit-left-db", *about, PYTHON, "sleep", "600")
+        network("kit-mine", os.getpid())
+        Kit(pack, "kit-early", tmp_path / "early").close()
+        assert left("kit-left") and left("kit-left-agents")  # its Teruji still works
+        killed.kill()
+        killed.wait()
+        Kit(pack, "kit-next", tmp_path / "next").close()
+        assert left("kit-left") == left("kit-left-agents") == ""
+        assert left("kit-mine")
+    finally:
+        killed.kill()
+        for name in ("kit-left", "kit-left-agents", "kit-mine"):
+            remove(f"teruji-{name}")
+
+
+def test_a_killed_run_keeps_its_results_takes_its_containers_with_it_and_goes_on_later(repo, pack, tmp_path):
+    repo.set_branch("main", repo.commit(None, MINIAPP, "The app"))
+    folder = shutil.copytree(pack.dir, tmp_path / "pack")
+    for path in (folder / "scenarios").iterdir():
+        if path.stem != "good":
+            path.unlink()
+    Pack(folder).lock()
+    state = tmp_path / "state"
+    teruji = [sys.executable, "-m", "teruji.cli", "--state", str(state), "run"]
+
+    def results():
+        try:
+            with closing(sqlite3.connect(f"file:{state / 'teruji.db'}?mode=ro", uri=True)) as db:
+                return db.execute("select count(*) from results").fetchone()[0]
+        except sqlite3.OperationalError:  # the run has not made it yet
+            return 0
+
+    run = subprocess.Popen(
+        [*teruji, "--pack", str(folder), "--repo", str(repo.path), "--no-fix", "--passes", "500"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )  # fmt: skip
+    try:
+        deadline = time.monotonic() + 300
+        while not results():
+            assert run.poll() is None and time.monotonic() < deadline, run.communicate()
+            time.sleep(0.2)
+        run.send_signal(signal.SIGTERM)
+        out, err = run.communicate(timeout=120)
+    finally:
+        run.kill()
+    run_id = out.split()[1]
+    again = f"teruji --state {state} run --resume {run_id}"
+    assert run.returncode == 143 and "Traceback" not in err, err
+    assert f"Outcome: interrupted. {results()} runs of 1 tests" in out and f"To continue, use `{again}`." in out
+    assert left(run_id) == ""
+    done = subprocess.run([*teruji, "--resume", run_id, "--passes", "2"], capture_output=True, text=True, timeout=300)
+    assert done.returncode == 0 and "Outcome: settled." in done.stdout, done.stderr
+    assert left(run_id) == ""
 
 
 def test_a_project_without_a_dockerfile_uses_the_one_in_the_pack(pack, tmp_path):
@@ -174,8 +289,7 @@ def test_a_dead_database_is_a_setup_error_and_nothing_is_left_behind(pack, tmp_p
             play(kit, build, "good")
     finally:
         kit.close()
-    for command in (["ps", "-aq"], ["network", "ls", "-q"], ["images", "-q"]):
-        assert docker(*command, "--filter", "label=teruji=teruji-kit-dead").stdout == ""
+    assert left("kit-dead") == ""
 
 
 def test_a_database_that_dies_during_a_run_is_not_reported_as_a_bug(repo, pack, tmp_path):
