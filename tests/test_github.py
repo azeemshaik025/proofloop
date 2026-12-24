@@ -10,7 +10,7 @@ from io import StringIO
 
 import pytest
 from fakes import make_fixing_loop
-from test_runs import make_run
+from test_runs import make_run, result
 
 from teruji import cli, github
 from teruji.fix import subject
@@ -87,6 +87,7 @@ def shop(repo, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_GH", str(there))
     monkeypatch.setattr(github, "PUSH", f"{there}/{{name}}.git")
     answer(there)
+    result(loop.store, "b", 0)  # tests that finish together are saved in any order, and b has the first fix
     loop.run()
     loop.store.end("r1")
     return loop.store, repo, there, remote

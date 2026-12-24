@@ -188,8 +188,11 @@ def test_each_step_says_where_the_run_is(start, tmp_path):
     (tmp_path / "pack/hidden/z.yml").write_text(yaml.safe_dump(late))
     rules = RULES | {"late": {"source": "person", "quote": "Come last."}}
     loop, seen = start({"b": 1, "c": 1}, [{"c": 1}, {}], rules=rules, workers=1), []
-    while not loop.info["finished"]:
-        loop.step()
+    for name in "abc":  # tests that finish together are saved in any order, and b has the first fix
+        result(loop.store, name, name == "a")
+    while not seen or not loop.info["finished"]:
+        if seen:
+            loop.step()
         found = facts(loop.store, "r1")
         seen.append((found["step"], [step_says(step, found) for step in STEPS]))
     runs = [(step, [said for _, said in group]) for step, group in groupby(seen, key=lambda s: s[0])]
@@ -232,6 +235,7 @@ def test_a_test_that_fails_after_a_fix_is_test_and_not_revalidate(start):
 
 def test_a_test_that_failed_before_a_fix_too_says_nothing_about_the_fix(start):
     loop = start({"b": 1, "c": 1}, [{"c": 1}, {}], workers=1)
+    result(loop.store, "b", 0)  # tests that finish together are saved in any order, and b has the first fix
     loop.run()
     found = facts(loop.store, "r1")
     tries = {t["test"]: t["attempts"][0] for p in found["promises"] for t in p["failed"]}
