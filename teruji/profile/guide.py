@@ -139,9 +139,6 @@ hidden:
     + STEPS
     + """
 
-Only `application/json`, `application/x-www-form-urlencoded` and `multipart/form-data` take a body of keys and values. \
-For every other type the body is text, also when it holds JSON: \
-`body: {application/merge-patch+json: '{"address": "2 Side Street"}'}`.
 
 ## What the check does
 
@@ -150,9 +147,13 @@ For every other type the body is text, also when it holds JSON: \
 give the same data.
 3. Runs each test on a fresh database and a fresh app, and compares every answer with the API file. If the \
 project's own file is out of date, the check says so once and goes on without it.
-4. Runs each test that passes again, with a false answer to its proof step: first the status, then every value in the \
-body. The test must fail now. One that only says what is absent passes, so let it also check something that is there, \
-such as a name.
+4. Runs each test that passes again, with a false answer to its proof step: first another status, then, for a status \
+below 300, another value everywhere in the body and in the headers except `Content-Type`. The test must fail now, so \
+let the proof compare a value:
+   - the text of a header, not only that it is there: `current.res.headers.Location[0] == "/api/orders/7"`
+   - the length of a list or an object that must be empty: `len(current.res.body.items) == 0`
+   - something that is there, beside what must be absent: \
+`current.res.body.user == nil && current.res.body.name == "Shop"`
 5. Lists the tests that fail on the app. Either the test is wrong, or the docs and the app disagree."""
 )
 
