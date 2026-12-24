@@ -306,6 +306,14 @@ def test_a_failure_that_never_came_back_has_no_share_of_the_runs(start):
     assert "of its runs" not in render(facts(loop.store, "r1"))
 
 
+def test_calls_that_did_not_finish_have_a_line_in_the_costs(start):
+    loop = start({"b": 1}, [{}])
+    loop.run()
+    loop.store.add("costs", run_id="r1", role="unfinished", model="m", usd=0.25, turns=0)
+    page = render(facts(loop.store, "r1"))
+    assert "Calls that did not finish</td>" in page and "$1.75" in page
+
+
 def test_a_run_that_only_looked_calls_the_promise_broken(start):
     loop = start({"b": 1})
     assert "This run only finds bugs." in render(facts(loop.store, "r1"))

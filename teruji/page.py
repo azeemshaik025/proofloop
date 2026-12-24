@@ -536,7 +536,12 @@ def promises(facts: dict) -> list:
 def cost(facts: dict) -> list:
     if not facts["fixing"] and not facts["spent"]:
         return [el("p", "$0.00. This run only finds bugs. Running the tests costs nothing.", class_="lead")]
-    roles = {"fixer": "Writing a fix", "reviewer": "Reviewing the fix", "suggester": "Suggesting tests"}
+    roles = {
+        "fixer": "Writing a fix",
+        "reviewer": "Reviewing the fix",
+        "suggester": "Suggesting tests",
+        "unfinished": "Calls that did not finish",
+    }
     rows = [
         row(roles.get(c["role"], c["role"]), c["test"], c["model"], c["turns"], money(c["usd"])) for c in facts["costs"]
     ]
@@ -551,8 +556,9 @@ def cost(facts: dict) -> list:
             "p",
             "Running the tests costs nothing. Writing a fix, reviewing it and suggesting tests are paid "
             "with your own API key. Teruji stops the run when the cost it has counted reaches "
-            f"{money(facts['limit'])}. A call to the model that breaks off before its answer starts, or that is under "
-            "way when you stop Teruji, is not counted. So your bill can be higher than this page shows.",
+            f"{money(facts['limit'])}. A call to the model that breaks off before its answer starts is not counted. "
+            "One that is under way when you stop Teruji may not be counted either. So your bill can be higher than "
+            "this page shows.",
             class_="soft",
         ),
     ]
