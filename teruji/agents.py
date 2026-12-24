@@ -135,6 +135,7 @@ class Agents:
         job = {
             "model": model, "prompt": prompt, "system": system, "schema": schema, "session": session,
             "tools": WRITE if writable else READ, "can_try": bool(on_try), "try_text": try_text,
+            "writable": [f"/work/{p}" for p in writable or []],
             "max_turns": max_turns, "max_usd": left,  # the SDK does not count what a resumed session spent before
         }  # fmt: skip
         container = f"{self.name}-{role}-{os.urandom(4).hex()}"

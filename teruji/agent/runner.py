@@ -22,6 +22,9 @@ async def try_change(_args):
 async def main() -> None:
     job = json.loads(sys.stdin.readline())
     os.environ["ANTHROPIC_API_KEY"] = job["secret"]  # the key container passes on only the calls that carry it
+    # Before the first call that costs money. Rootless Docker and Podman give a container another user than the person
+    if closed := [f for f in (os.path.expanduser("~/.claude"), *job["writable"]) if not os.access(f, os.W_OK)]:
+        raise PermissionError(f"this container cannot write to {', '.join(closed)}, so it calls no model")
     servers, tools = {}, list(job["tools"])
     if job["can_try"]:
         servers["app"] = create_sdk_mcp_server("app", tools=[tool("try_change", job["try_text"], {})(try_change)])

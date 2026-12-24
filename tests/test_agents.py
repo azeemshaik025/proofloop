@@ -203,17 +203,39 @@ def test_only_the_agents_of_a_run_can_call_its_key_container(folders, made_up_ke
     assert done.stdout.strip() == "403", done.stderr
 
 
+def stand_in_for_the_model(agents) -> str:
+    """Takes the place of the key container. It refuses every call and prints what came where the key goes."""
+    name = f"{agents.name}-key"
+    docker("rm", "-f", name)
+    docker(
+        "run", "-d", "--name", name, "--label", f"teruji={agents.name}", "--network", agents.name,
+        "--network-alias", "models", agents.image, "python", "-u", "-c", MODEL,
+    )  # fmt: skip
+    return name
+
+
+def say_hello(agents, folders, **more):
+    places = {"work": folders / "work", "evidence": folders / "evidence", "notes": folders / "notes"}
+    return agents.ask("fixer", "Say hello", "", SUMMARY, **places, max_turns=1, max_usd=1, **more)
+
+
 def test_the_agents_program_sends_the_secret_where_the_key_goes(folders, made_up_key):
-    """The model is a stand-in here. It refuses every call and prints what came where the key goes."""
     with Agents("agent-program") as agents:
-        stand_in = f"{agents.name}-key"
-        docker("rm", "-f", stand_in)
-        docker(
-            "run", "-d", "--name", stand_in, "--label", f"teruji={agents.name}", "--network", agents.name,
-            "--network-alias", "models", agents.image, "python", "-u", "-c", MODEL,
-        )  # fmt: skip
-        places = {"work": folders / "work", "evidence": folders / "evidence", "notes": folders / "notes"}
+        model = stand_in_for_the_model(agents)
         with contextlib.suppress(SetupError):
-            agents.ask("fixer", "Say hello", "", SUMMARY, **places, max_turns=1, max_usd=1)
-        sent = docker("logs", stand_in).stdout.split()
+            say_hello(agents, folders)
+        sent = docker("logs", model).stdout.split()
     assert sent and set(sent) == {agents.secret}
+
+
+def test_an_agent_that_cannot_write_its_folder_calls_no_model(folders, made_up_key):
+    """What rootless Docker and Podman do to every folder, done here to one."""
+    (folders / "work/app").chmod(0o555)
+    try:
+        with Agents("agent-closed") as agents:
+            model = stand_in_for_the_model(agents)
+            with pytest.raises(SetupError, match="cannot write to /work/app"):
+                say_hello(agents, folders, writable=["app"])
+            assert not docker("logs", model).stdout
+    finally:
+        (folders / "work/app").chmod(0o755)  # or the next run cannot clear it away
