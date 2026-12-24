@@ -160,6 +160,17 @@ def test_a_run_with_fixes_does_not_start_where_no_fix_can_be_kept(running, capsy
     assert call() == 0
 
 
+def test_a_branch_below_stabilized_is_only_in_the_way_of_a_fix(running, capsys):
+    """Git has no branch `stabilized` beside `stabilized/december`."""
+    repo, call = running
+    repo.git("branch", "stabilized/december")
+    assert call() == 0
+    capsys.readouterr()
+    assert call("--fix") == 2
+    said = capsys.readouterr()
+    assert "`stabilized/december`" in said.err and "Rename it" in said.err and "run " not in said.out
+
+
 def test_a_run_does_not_start_on_commits_that_could_be_of_another_project(running, tmp_path, capsys):
     repo, call = running
     (repo.path / ".git/objects/info").mkdir(exist_ok=True)

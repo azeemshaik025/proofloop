@@ -431,6 +431,7 @@ def test_a_folder_inside_a_project_does_not_stand_for_all_of_it(tmp_path):
         "logs/HEAD",
         "refs/heads/stabilized",
         "refs/heads",
+        "packed-refs",
         "reftable",
         "worktrees/wt/logs/HEAD",
         "worktrees/wt/reftable",
@@ -467,14 +468,37 @@ def test_a_branch_is_written_only_inside_the_repository(link, tmp_path, monkeypa
     assert held() == before
 
 
-def test_a_branch_that_names_another_one_does_not_move_it(tmp_path):
+def test_a_folder_that_cannot_be_searched_for_links_is_refused(tmp_path):
+    """Git opens a file in it all the same, because it knows the name."""
     app = checkout(tmp_path / "app", {"main.py": b"1\n"})
-    old = app.sha("main")
-    (tmp_path / "fix").mkdir()
-    new = app.commit(old, tmp_path / "fix", "Fix it")
-    app.git("symbolic-ref", "refs/heads/stabilized", "refs/heads/main")
-    app.set_branch("stabilized", new)
-    assert (app.sha("main"), app.sha("stabilized")) == (old, new)
+    (tmp_path / "outside").write_text("mine\n")
+    logs = app.path / ".git/logs/refs/heads"
+    (logs / "stabilized").symlink_to(tmp_path / "outside")
+    logs.chmod(0o111)
+    with pytest.raises(RepoError, match=f"cannot look for links in {logs}"):
+        app.set_branch("stabilized", app.sha("main"))
+    logs.chmod(0o755)
+    assert (tmp_path / "outside").read_text() == "mine\n"
+
+
+def test_a_branch_that_names_one_that_is_not_there_does_not_make_it(tmp_path):
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    app.git("symbolic-ref", "refs/heads/stabilized", "refs/heads/later")
+    app.set_branch("stabilized", app.sha("main"))
+    assert app.sha("stabilized") == app.sha("main") and not app.has("later")
+
+
+def test_a_branch_is_not_kept_in_the_files_of_another_project(tmp_path, monkeypatch):
+    """The newer way to keep branches has a list of its files, and git deletes the old ones that it names."""
+    monkeypatch.setenv("GIT_DEFAULT_REF_FORMAT", "reftable")
+    app, other = (checkout(tmp_path / name, {"main.py": b"1\n"}) for name in ("app", "other"))
+    old, folder = app.sha("main"), other.path / ".git/reftable"
+    names = (folder / "tables.list").read_text().split()
+    (app.path / ".git/reftable/tables.list").write_text("".join(f"../../../other/.git/reftable/{n}\n" for n in names))
+    before = {file.name: file.read_bytes() for file in folder.iterdir()}
+    with pytest.raises(RepoError, match="tables.list names a file in another folder"):
+        app.set_branch("stabilized", old)
+    assert {file.name: file.read_bytes() for file in folder.iterdir()} == before
 
 
 @pytest.mark.parametrize(
@@ -540,21 +564,35 @@ def test_the_line_that_git_writes_about_a_branch_holds_nothing_from_the_project(
     assert " Teruji <teruji@localhost> " in line and "touch" not in line
 
 
-@pytest.mark.parametrize("named", ["by git", "by a link"])
-def test_a_branch_stays_where_another_one_is_only_a_name_for_it(named, tmp_path):
-    """A kept fix would be on `main` then, and nobody has merged it."""
+@pytest.mark.parametrize(
+    "names",
+    [{"main": "stabilized"}, {"stabilized": "main"}, {"stabilized": "other", "main": "stabilized"}],
+    ids=["main names it", "it names main", "main names it, and it names another one"],
+)
+def test_a_fix_is_kept_only_on_a_branch_that_shares_nothing_with_another_one(names, tmp_path):
+    """It would be on `main` otherwise, and nobody has merged it."""
     app = checkout(tmp_path / "app", {"main.py": b"1\n"})
     old = app.sha("main")
-    app.git("branch", "stabilized")
-    if named == "by git":
-        app.git("symbolic-ref", "refs/heads/main", "refs/heads/stabilized")
-    else:
-        (app.path / ".git/refs/heads/main").unlink()
-        (app.path / ".git/refs/heads/main").symlink_to("stabilized")
+    for branch in ("stabilized", "other"):
+        app.git("branch", branch)
+    for name, target in names.items():
+        app.git("symbolic-ref", f"refs/heads/{name}", f"refs/heads/{target}")
     (tmp_path / "fix").mkdir()
-    with pytest.raises(RepoError, match="refs/heads/main is "):
-        app.set_branch("stabilized", app.commit(old, tmp_path / "fix", "Fix it"))
-    assert app.sha("main") == old
+    new = app.commit(old, tmp_path / "fix", "Fix it")
+    with pytest.raises(RepoError, match="is only another name for"):
+        app.set_branch("stabilized", new)
+    assert app.sha("main") == app.sha("stabilized") == app.sha("other") == old
+
+
+def test_a_branch_is_not_made_when_another_one_was_waiting_for_it(tmp_path):
+    """Git lists such a name only when the branch is there."""
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    old = app.sha("main")
+    app.git("checkout", "-q", "--detach")
+    app.git("symbolic-ref", "refs/heads/main", "refs/heads/stabilized")
+    with pytest.raises(RepoError, match="refs/heads/main is only another name for refs/heads/stabilized"):
+        app.set_branch("stabilized", old)
+    assert not app.has("stabilized") and not app.has("main")
 
 
 def replaced(app, commit, parent):
