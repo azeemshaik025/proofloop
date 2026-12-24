@@ -135,6 +135,39 @@ def test_what_an_agent_cost_before_its_try_broke_is_charged_to_the_next_one(ask)
     assert ask(DATA, said=[{"millionths": 200_000}]).usd == 0.3
 
 
+def test_an_agent_may_write_only_inside_its_copy_of_the_code(tmp_path):
+    """`source` in app.yaml names the folders, and the model that writes a profile writes that line too."""
+    work, outside = tmp_path / "copy", tmp_path / "outside"
+    for folder in (work / "app/deeper", work / "app,src=", work / "app:ro", outside / "deeper"):
+        folder.mkdir(parents=True)
+    (work / "main.py").touch()
+    (work / "link").symlink_to(outside)
+    (work / "link-inside").symlink_to(work / "app")
+    fake = object.__new__(Agents)
+    fake.name, fake.user, fake.image = "x", 1000, "x"
+
+    def mounts(*source):
+        command = fake.command("c", work, list(source), tmp_path / "evidence", tmp_path / "home")
+        return [part for part in command if "dst=/work/" in part]
+
+    copy = work.resolve()
+    assert mounts("app", "app/deeper/", "main.py", ".") == [
+        f"type=bind,src={copy}/app,dst=/work/app",
+        f"type=bind,src={copy}/app/deeper,dst=/work/app/deeper/",
+        f"type=bind,src={copy}/main.py,dst=/work/main.py",
+        f"type=bind,src={copy},dst=/work/.",
+    ]
+    refused = [
+        "../outside", "app/../../outside", str(outside), "/",  # another folder of the computer
+        "link", "link/deeper", "link-inside",  # a link can be pointed elsewhere after the look
+        "app,src=/", "app:ro",  # Docker reads a comma as the start of its next word
+        "missing",
+    ]  # fmt: skip
+    for entry in refused:
+        with pytest.raises(SetupError, match="`source` in app.yaml"):
+            mounts("app", entry)
+
+
 @pytest.fixture
 def start(tmp_path, monkeypatch):
     """What `Agents` asks of Docker when it starts, with a made-up key and no Docker."""

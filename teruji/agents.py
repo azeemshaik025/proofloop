@@ -112,10 +112,23 @@ class Agents:
 
     def command(self, container: str, work: Path, writable: list[str], evidence: Path, home: Path) -> list[str]:
         """An agent sees its copy of the code, the evidence and its own notes. It can write to the last two lines."""
+        copy = work.resolve()
+        for p in writable:
+            try:
+                real = (copy / p).resolve(strict=True)
+            except OSError:
+                real = None
+            # A model writes `source` in app.yaml, and a profile can come from somebody else. A link can be pointed
+            # elsewhere after this look, and Docker reads a comma as the start of its next word
+            if real != copy / p or not real.is_relative_to(copy) or {",", ":"} & set(p):
+                raise SetupError(
+                    f"a model may not write to {p!r} in {work}: it must be an existing folder or file there, no link, "
+                    "and have no comma or colon in its name. For a fix, these names are `source` in app.yaml"
+                )
         mounts = [
-            f"type=bind,src={work.resolve()},dst=/work,readonly",
+            f"type=bind,src={copy},dst=/work,readonly",
             f"type=bind,src={evidence.resolve()},dst=/evidence,readonly",
-            *(f"type=bind,src={(work / p).resolve()},dst=/work/{p}" for p in writable),
+            *(f"type=bind,src={copy / p},dst=/work/{p}" for p in writable),
             f"type=bind,src={home.resolve()},dst=/home/agent/.claude",
         ]
         env = {
