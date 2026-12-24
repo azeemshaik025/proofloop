@@ -1,7 +1,9 @@
 import json
 import random
+import tempfile
 import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from teruji.agents import Answer
 from teruji.fix import Fixer
@@ -16,18 +18,24 @@ class FakeScenario:
     desc: str = "It is right"
 
 
+TRAFFIC = [{"step": "proof", "status": 200, "body": {}, "race": False}]
+# What every run leaves behind, where the code that comes back to a saved result reads it
+EVIDENCE = tempfile.TemporaryDirectory()
+(Path(EVIDENCE.name) / "traffic.json").write_text(json.dumps(TRAFFIC))
+
+
 @dataclass
 class FakeResult:
     failures: list
     seconds: float = 0.1
-    evidence: str = ""
+    evidence: str = EVIDENCE.name
 
     @property
     def passed(self):
         return not self.failures
 
     def traffic(self):
-        return [{"step": "proof", "status": 200, "body": {}, "race": False}]
+        return TRAFFIC
 
 
 @dataclass

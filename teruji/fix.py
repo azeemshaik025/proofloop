@@ -9,6 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from teruji.agents import ModelError
+from teruji.check import falsifiable, unnoticed
+from teruji.kit import Result
 from teruji.loop import BadBuild, Loop
 
 MAX_LINES = 400
@@ -131,6 +133,7 @@ class Fixer:
 
     def __init__(self, agents, rules: dict, writable: list[str]) -> None:
         self.agents, self.rules, self.writable = agents, rules, writable
+        self.noticing: set[str] = set()  # tests that failed on a false answer in this run
 
     def __call__(self, loop: Loop, bug) -> None:
         attempts = loop.store.rows("select * from attempts where bug_id = ? order by id", bug["id"])
@@ -293,7 +296,7 @@ class Fixer:
     # Prove
 
     def prove(self, loop: Loop, bug, attempt) -> None:
-        """The next unfinished check. Checks 1 to 4 give feedback, check 5 does not.
+        """The next unfinished check. Checks 1 to 4 give feedback, checks 5 and 6 do not.
 
         A fixer that does not see the failing scenario learns from check 3 only that it still fails.
         """
@@ -361,12 +364,38 @@ class Fixer:
             if missing := names - {r["scenario"] for r in hidden}:
                 loop.measure(new, sorted(missing), "hidden", stop_on_failure=True, build=build, **links)
                 return None
+
+            # 6. The tests that passed notice a false answer. The check asks that only of a test that passes
+            # there, and the test of a bug does not
+            if blind := self.blind(loop, build, [*done[:1], *hidden]):
+                return loop.park(bug, blind)
         except BadBuild as exc:
             return self.reject(loop, attempt, f"The app does not start with your change. {exc}")
 
         changed = self.differences(loop, bug, [*others, *done[:1]])
         (self.folder(loop, attempt) / "differences.txt").write_text(changed)
         return loop.store.update("attempts", attempt["id"], state="proven")
+
+    def blind(self, loop: Loop, build, passed: list) -> str | None:
+        """A test that still passes when the app's answer is false, so it proves no fix. Asked once in a run."""
+        jobs = [
+            (r["scenario"], how)
+            for r in passed
+            if r["scenario"] not in self.noticing
+            for how in falsifiable(Result(evidence=r["evidence"]))
+        ]
+        everything = loop.everything
+
+        def passes(job: tuple[str, tuple[str, str]]) -> bool:
+            name, how = job
+            return loop.trusted(lambda: loop.kit.run(everything[name], build, tamper=how), False).passed
+
+        with ThreadPoolExecutor(loop.settings.workers) as pool:
+            for (name, how), still in zip(jobs, pool.map(passes, jobs), strict=True):
+                if still:
+                    return f"the test {name} proves nothing: it {unnoticed(how)}"
+        self.noticing.update(r["scenario"] for r in passed)
+        return None
 
     def not_allowed(self, changes: list[tuple[str, str]]) -> list[str]:
         """Changed paths outside the allowed folders, and links, which can point anywhere."""
