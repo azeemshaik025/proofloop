@@ -147,6 +147,16 @@ def test_a_run_only_looks_and_needs_no_key_unless_it_is_told_to_fix(running, tmp
     assert seen == [False, False, False, True, True]
 
 
+def test_a_run_with_fixes_does_not_start_where_no_fix_can_be_kept(running, capsys):
+    """Otherwise that is found when a fix is paid for and proven."""
+    repo, call = running
+    (repo.path / ".git/refs/heads/elsewhere").symlink_to("/nowhere")
+    assert call("--fix") == 2
+    said = capsys.readouterr()
+    assert "refs/heads/elsewhere is a link" in said.err and "stabilized" in said.err and "run " not in said.out
+    assert call() == 0
+
+
 def test_a_run_that_only_looked_ends_with_the_command_that_fixes(running, tmp_path, monkeypatch, capsys):
     repo, call = running
 
