@@ -1,3 +1,4 @@
+import json
 import os
 
 import pytest
@@ -15,6 +16,19 @@ def state(loop):
     bugs = [(b["scenario"], b["state"], b["reason"]) for b in loop.store.rows("select * from bugs order by id")]
     tries = [(a["fixer"], a["round"], a["state"], a["reason"]) for a in loop.store.rows("select * from attempts")]
     return bugs, tries
+
+
+def fixing_one_at_a_time(repo, tmp_path, *broken):
+    """Tests that fail side by side get their bugs in any order, so each fix is for the bug that is open."""
+
+    def turn(work):
+        code = work / "app/main.py"
+        left = json.loads(code.read_text().removeprefix("BUGS = "))
+        del left[loop.store.row("select scenario from bugs where state = 'open'")["scenario"]]
+        code.write_text("BUGS = " + json.dumps(left))
+
+    loop, agents = make_fixing_loop(repo, tmp_path, dict.fromkeys(broken, 1), [turn] * len(broken), workers=1)
+    return loop, agents
 
 
 def test_a_good_fix_is_proven_reviewed_and_merged(repo, tmp_path):
@@ -46,7 +60,7 @@ def test_a_fix_is_not_merged_when_a_test_that_proves_it_notices_no_false_answer(
 
 
 def test_a_test_is_asked_once_in_a_run_whether_it_notices_a_false_answer(repo, tmp_path):
-    loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1, "c": 1}, [{"c": 1}, {}], workers=1)
+    loop, _ = fixing_one_at_a_time(repo, tmp_path, "b", "c")
     real, falsified = loop.kit.run, []
 
     def run(scenario, build, tamper=None):
@@ -56,7 +70,7 @@ def test_a_test_is_asked_once_in_a_run_whether_it_notices_a_false_answer(repo, t
 
     loop.kit.run = run
     loop.run()
-    assert [b[:2] for b in state(loop)[0]] == [("b", "merged"), ("c", "merged")]
+    assert sorted(b[:2] for b in state(loop)[0]) == [("b", "merged"), ("c", "merged")]
     # The status and the body of each. The second fix needs the hidden tests x and y again, and they are not asked again
     assert sorted(falsified) == ["b", "b", "c", "c", "x", "x", "y", "y"]
 
@@ -122,11 +136,11 @@ def test_trying_a_change_for_a_hidden_scenario_runs_only_the_known_ones(repo, tm
 
 
 def test_a_fix_for_one_hidden_scenario_must_hold_for_the_others(repo, tmp_path):
-    loop, agents = make_fixing_loop(repo, tmp_path, {"x": 1, "y": 1}, [{"y": 1}], workers=1)
+    loop, agents = fixing_one_at_a_time(repo, tmp_path, "x", "y")
     loop.run()
     bugs, tries = state(loop)
-    assert tries == [(1, 1, "rejected", "hidden test y fails")]
-    assert [b[:2] for b in bugs] == [("x", "parked"), ("y", "parked")] and len(agents.asked) == 1
+    assert tries == [(1, 1, "rejected", f"hidden test {bugs[1][0]} fails")]
+    assert sorted(b[:2] for b in bugs) == [("x", "parked"), ("y", "parked")] and len(agents.asked) == 1
 
 
 def test_the_last_search_runs_again_on_a_fix(repo, tmp_path):
@@ -197,9 +211,9 @@ def test_bad_answers_end_the_attempt(repo, tmp_path, turn, expected, reason):
 
 
 def test_an_older_failure_does_not_count_against_a_fix(repo, tmp_path):
-    loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1, "c": 1}, [{"c": 1}, {}], workers=1)
+    loop, _ = fixing_one_at_a_time(repo, tmp_path, "b", "c")
     loop.run()
-    assert [b[:2] for b in state(loop)[0]] == [("b", "merged"), ("c", "merged")]
+    assert sorted(b[:2] for b in state(loop)[0]) == [("b", "merged"), ("c", "merged")]
 
 
 def test_the_smallest_proven_fix_is_reviewed_first_and_a_block_moves_on(repo, tmp_path):
@@ -298,17 +312,17 @@ def test_one_failed_start_does_not_reject_a_good_fix(repo, tmp_path):
 
 
 def test_an_older_failure_seen_while_proving_becomes_its_own_bug(repo, tmp_path):
-    loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1, "c": 1}, [{"c": 1}, {}], workers=1)
+    loop, _ = fixing_one_at_a_time(repo, tmp_path, "b", "c")
     real = loop.kit.run
 
     def run(scenario, build, **how):
-        # After the first merge `c` would pass a clean run, as a rare failure can
+        # After the first merge the other one would pass a clean run, as a rare failure can
         clean = loop.head != start and not loop.store.row("select 1 from bugs where state = 'open'")
         return real(scenario, {} if clean else build, **how)
 
     start, loop.kit.run = loop.head, run
     loop.run()
-    assert [b[0] for b in state(loop)[0]] == ["b", "c"]
+    assert sorted(b[0] for b in state(loop)[0]) == ["b", "c"]
 
 
 class Killed(BaseException):
