@@ -9,7 +9,6 @@ import time
 import traceback
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, fields
-from importlib.metadata import version
 from pathlib import Path
 from shlex import quote
 from threading import Event, Thread
@@ -30,6 +29,7 @@ from teruji.runs import facts
 from teruji.store import Store, StoreError, database
 from teruji.suggest import Suggester
 from teruji.tools import ready
+from teruji.version import version
 
 ISSUES = "https://github.com/terujihq/teruji/issues"
 CODES = (
@@ -275,7 +275,7 @@ def cmd_pull_request(args) -> int:
     print(f"See the {'fix' if one else 'fixes'}: {git} log -p {base[:12]}..{head[:12]}\n")
 
     to = github.place(repo, run)
-    text = github.words(facts(store, args.run), fixes, version("teruji"))
+    text = github.words(facts(store, args.run), fixes, version())
     place, branch, earlier = f"github.com/{to['repository']}", f"branch {to['branch']}", to["earlier"]
     these = "this commit" if one else f"these {len(fixes)} commits"
     by = " and ".join(dict.fromkeys(name for fix in fixes for name in fix["by"]))
@@ -359,7 +359,7 @@ def cmd_approve(args) -> int:
 
 def crash(exc: Exception) -> str:
     """What to say about a fault in Teruji itself. The whole error goes to a file, for the report of the bug."""
-    about = f"teruji {version('teruji')}, Python {platform.python_version()}, {platform.platform()}\n{sys.argv[1:]}\n\n"
+    about = f"teruji {version()}, Python {platform.python_version()}, {platform.platform()}\n{sys.argv[1:]}\n\n"
     whole = about + "".join(traceback.format_exception(exc))
     path = CACHE / "errors" / f"{time.strftime('%m%d-%H%M%S')}.txt"
     try:
@@ -405,6 +405,7 @@ def main() -> int:
         ),
         epilog=CODES,
     )
+    parser.add_argument("--version", action="version", version=f"teruji {version()}")
     parser.add_argument("--state", type=Path, help="folder where runs are kept: beside a profile, or else `state`")
     commands = parser.add_subparsers(required=True)
 
