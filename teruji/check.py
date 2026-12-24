@@ -1,7 +1,9 @@
 """Checks a pack against the running app before anyone approves it."""
 
 import hashlib
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from itertools import batched
 from pathlib import Path
 
 import yaml
@@ -10,6 +12,7 @@ from teruji.kit import Kit, Result
 from teruji.pack import Pack, Scenario
 
 WORKERS = 5
+PART = 4  # scenarios for each worker, before what passed is kept. In smaller parts the workers wait more often
 # A falsified run is asked only whether the scenario still passes: nothing compares it with the API description or
 # looks at the tables. So these keys of app.yaml cannot change how it ends
 UNFALSIFIED = ("openapi", "ignore_tables", "docs")
@@ -50,14 +53,16 @@ def digest(text: str) -> str:
 
 
 def check(
-    kit: Kit, pack: Pack, src: Path, settled: set[str] | None = None, workers: int = WORKERS, version: str = ""
-) -> dict:
+    kit: Kit, pack: Pack, src: Path, settled: set[str] | None = None, workers: int = WORKERS, version: str = "",
+    progress: Callable[[int, int], None] = lambda ran, of: None,
+) -> dict:  # fmt: skip
     """Problems with the pack itself, rules the app already breaks, and scenarios that notice nothing.
 
     `settled` remembers scenarios that need no second look. With another `version` of the code they run again, but
-    nobody has to falsify their answers again.
+    nobody has to falsify their answers again. It grows part by part, and `progress` is told after each one, so that
+    the caller can keep what passed before a check that is stopped has lost it.
     """
-    report = {"problems": pack.problems(), "guesses": pack.guesses(src), "broken": [], "weak": []}
+    report = {"problems": pack.problems(), "guesses": pack.guesses(src), "broken": [], "weak": [], "runs": 0}
     if report["problems"]:
         return report
     build = kit.build(src, "check")
@@ -88,20 +93,23 @@ def check(
         passed = kit.run(scenario, build, tamper=how).passed
         return f"{scenario.id}: {unnoticed(how)}" if passed else None
 
+    ran = 0
     with ThreadPoolExecutor(workers) as pool:
-        results = dict(zip(everything, pool.map(lambda s: kit.run(s, build), everything), strict=True))
-        for scenario, result in results.items():
-            if not result.passed:
-                validators = sorted({f["validator"] for f in result.failures})
-                shown = kit.describe(result.evidence)
-                report["broken"].append(
-                    {"scenario": scenario.id, "validators": validators, "shown": shown, "crashed": crashed(result)}
-                )
-        jobs = [(s, how) for s, r in results.items() if r.passed and proven[s] not in settled for how in falsifiable(r)]
-        weak = list(pool.map(tampered, jobs))
-    report["weak"] = [w for w in weak if w]
-    unsure = {s for (s, _), w in zip(jobs, weak, strict=True) if w}
-    done = [s for s, r in results.items() if r.passed and s not in unsure]
-    settled |= {key for s in done for key in (proven[s], keys[s] + version)}
-    report["runs"] = len(everything) + len(jobs)
+        for part in batched(everything, PART * workers, strict=False):
+            results = dict(zip(part, pool.map(lambda s: kit.run(s, build), part), strict=True))
+            for scenario, result in results.items():
+                if not result.passed:
+                    validators = sorted({f["validator"] for f in result.failures})
+                    shown = kit.describe(result.evidence)
+                    report["broken"].append(
+                        {"scenario": scenario.id, "validators": validators, "shown": shown, "crashed": crashed(result)}
+                    )
+            passed = [s for s, r in results.items() if r.passed]
+            jobs = [(s, how) for s in passed if proven[s] not in settled for how in falsifiable(results[s])]
+            weak = list(pool.map(tampered, jobs))
+            report["weak"] += [w for w in weak if w]
+            unsure = {s for (s, _), w in zip(jobs, weak, strict=True) if w}
+            settled |= {key for s in passed if s not in unsure for key in (proven[s], keys[s] + version)}
+            report["runs"] += len(part) + len(jobs)
+            progress(ran := ran + len(part), len(everything))
     return report

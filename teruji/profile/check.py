@@ -491,8 +491,14 @@ def check_profile(
         memory["expects"] = expected
     if result.ready:
         memory["sections"], memory["checked"] = now, inputs(folder)
-    (state / "memory.json").write_text(json.dumps({**memory, "settled": sorted(settled)}))
+    remember(state, memory, settled)
     return result
+
+
+def remember(state: Path, memory: dict, settled: set[str]) -> None:
+    """Keeps what the next check needs, all of it or nothing, because a check can be stopped at any time."""
+    (new := state / "memory.new").write_text(json.dumps({**memory, "settled": sorted(settled)}))
+    new.replace(state / "memory.json")
 
 
 def run(
@@ -515,10 +521,15 @@ def run(
             shutil.copy(path, out / "scenarios")
         return Pack(out), {path.stem for path in accepted}
 
+    def progress(ran: int, of: int) -> None:
+        remember(folder / ".state", memory, settled)
+        if ran < of:
+            say(f"{ran} of {of} tests have run.")
+
     def tried() -> tuple[str, dict[str, dict]]:
         return examine(
             lambda pack: Kit(pack, f"check-p{os.getpid()}", folder / ".state/runs"), out, source, settled,
-            found.spec_from_code, workers, version,
+            found.spec_from_code, workers, version, progress,
         )  # fmt: skip
 
     pack, said = write()
@@ -532,11 +543,15 @@ def run(
     version = repo.git("rev-parse", f"{result.commit}^{{tree}}").strip()
     ready(say)
     if not settled:
-        say(f"Trying {result.tests} tests on the app. A first check can take several minutes, later ones take less.")
+        say(
+            f"Trying {result.tests} tests on the app. A first check can take several minutes, later ones take less. "
+            "If you stop it, the next one goes on from there."
+        )
     result.must, broken = tried()
     if not (blind or found.spec_from_code) and (differs := differences(broken)):
         # ponytail: one answer that differs takes the API file away from every test. Per request, if that is missed
         blind, memory["api_file"] = True, {"file": theirs, "differs": differs}
+        say("The project's API file is out of date, so every test runs once more without it.")
         pack, said = write(blind)
         result.must, broken = tried()
     if blind:

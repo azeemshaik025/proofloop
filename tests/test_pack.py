@@ -151,6 +151,25 @@ def test_new_code_runs_every_scenario_but_falsifies_none_again(folder):
     assert runs == [6, 0, 3] and len(tampered) == 3
 
 
+def test_a_check_keeps_what_passed_while_it_runs(folder, monkeypatch):
+    record = {"step": "proof", "status": 404, "body": None, "race": False}
+    ran, told, stop, settled = [], [], [5], set()
+
+    def run(scenario, build, tamper=None):
+        if [len(ran)] == stop:
+            raise KeyboardInterrupt
+        ran.append((scenario.id, tamper))
+        return SimpleNamespace(passed=not tamper, traffic=lambda: [record])
+
+    kit = SimpleNamespace(build=lambda *_: None, snapshot=lambda _: {"t": "x"}, run=run)
+    monkeypatch.setattr("teruji.check.PART", 1)
+    with pytest.raises(KeyboardInterrupt):
+        check(kit, Pack(folder), folder, settled, workers=1, progress=lambda *counts: told.append(counts))
+    assert told == [(1, 3), (2, 3)]
+    ran.clear(), stop.clear()
+    assert check(kit, Pack(folder), folder, settled, workers=1)["runs"] == 2 and len({s for s, _ in ran}) == 1
+
+
 @pytest.mark.parametrize(
     ("file", "change", "falsified"),
     [
