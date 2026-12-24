@@ -6,7 +6,7 @@ There were 70 copies of the sample app: 40 with one planted bug each, and 30 wit
 
 Weaknesses:
 
-- Claude wrote the bugs and the fixes. Record 12 asks for bugs from another vendor's model, and no such key was available.
+- The model wrote the bugs and the fixes. Record 12 asks for bugs from another vendor's model, and no such key was available.
 - One author wrote the pack, the bugs and the graders, the tests that decide whether a fix is right. Teruji never sees them.
 - All bugs are small edits in one app of about 1,200 lines.
 
