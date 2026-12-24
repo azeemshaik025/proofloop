@@ -1,15 +1,29 @@
 [project]
 name = "teruji"
 version = "0.1.0"
-description = "Makes your code keep its promises"
+description = "Makes your code keep its promises. Tests what your app promises, fixes and revalidates the broken pieces, and keeps the promise."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE", "targets/blog.LICENSE"]
-requires-python = ">=3.13"
-dependencies = ["psycopg[binary]>=3.3", "pyyaml>=6.0"]
+# Python 3.13.3 and older can write outside the folder that it unpacks an archive into: CVE-2025-4517
+requires-python = ">=3.13.4"
+# Exact, because Teruji is a program: an install gets what the tests ran on
+dependencies = ["psycopg[binary]==3.3.10", "pyyaml==6.0.4"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Testing",
+]
 
 [project.urls]
+Homepage = "https://teruji.dev"
+Documentation = "https://teruji.dev/docs"
 Repository = "https://github.com/terujihq/teruji"
+Issues = "https://github.com/terujihq/teruji/issues"
+Changelog = "https://github.com/terujihq/teruji/blob/main/CHANGELOG.md"
 
 [project.scripts]
 teruji = "teruji.cli:main"
