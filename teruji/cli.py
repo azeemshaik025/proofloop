@@ -1,71 +1,99 @@
 import argparse
 import json
+import platform
 import secrets
+import signal
 import sys
 import time
+import traceback
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, fields
+from importlib.metadata import version
 from pathlib import Path
 from threading import Event, Thread
 
 from teruji import demo
 from teruji.agents import MODELS, Agents, check_key
 from teruji.check import check
-from teruji.discover import discover
-from teruji.exam import Exam, load, score
 from teruji.fix import Fixer
 from teruji.kit import CACHE, AppWontStart, Kit, SetupError
-from teruji.loop import Loop, Settings
+from teruji.loop import STOP, Loop, Settings
 from teruji.pack import Pack, PackError, profile_of
 from teruji.profile import cli as profile
-from teruji.profile.check import RUNS
 from teruji.repo import Repo, RepoError
-from teruji.report import report
-from teruji.store import Store
+from teruji.report import exit_code, report, state_for, to_fix
+from teruji.store import Store, StoreError
 from teruji.suggest import Suggester
 from teruji.tools import ready
 
+ISSUES = "https://github.com/terujihq/teruji/issues"
+CODES = (
+    "Exit codes of `teruji run` and `teruji report`: 0 the run finished and every test passed. "
+    "1 a test failed, also if Teruji fixed the bug or the run did not finish. "
+    "2 no test failed, but the run did not finish or could not start. "
+    "After Ctrl-C or a kill: 128 plus the number of the signal."
+)
 
-def state_for(pack: Path | None) -> Path:
-    """The runs of a profile stay with it. Their evidence shows the hidden tests, so it must not get into the app."""
-    folder = pack and profile_of(pack)
-    return folder / RUNS if folder else Path("state")
+
+def saved(state: Path, run_id: str):
+    """The runs of a folder, and the one that was asked for."""
+    store = Store(state / "teruji.db") if (state / "teruji.db").is_file() else None
+    if store and (run := store.row("select * from runs where id = ?", run_id)):
+        return store, run
+    newest = [r["id"] for r in store.rows("select id from runs order by started desc limit 3")] if store else []
+    there = f"there is no run {run_id} in {state.resolve()}. The newest there: {', '.join(newest)}"
+    raise PackError(
+        f"{there if newest else f'there are no runs in {state.resolve()}'}. "
+        "If your runs are in another folder, put `--state` and that folder right after `teruji`"
+    )
 
 
-def require_runs(state: Path) -> None:
-    if not (state / "teruji.db").is_file():
-        raise PackError(f"there are no runs in {state.resolve()}. Name their folder with --state, before the command")
+def open_pack(path: Path | str) -> Pack:
+    """A profile has no pack to run before its check has passed: the check writes it anew, and locks it last."""
+    if (folder := profile_of(Path(path))) and not (Path(path) / "pack.lock").is_file():
+        raise PackError(
+            f"the profile in {folder} has not passed its check yet. Your agent finishes it with `teruji profile check`"
+        )
+    return Pack(path)
 
 
 def cmd_run(args) -> int:
+    """Nothing is made on the disk before everything that was asked for is known to be there."""
     if args.resume:
-        require_runs(args.state)
-    if not args.no_fix:
-        check_key(" To only find bugs, add --no-fix: that needs no key.")
-    args.state.mkdir(parents=True, exist_ok=True)
-    store = Store(args.state / "teruji.db")
-    settings = {f.name: getattr(args, f.name) for f in fields(Settings) if getattr(args, f.name) is not None}
-    if args.resume:
-        row = store.row("select * from runs where id = ?", args.resume)
-        if not row:
-            raise PackError(f"no run {args.resume}")
-        run_id, pack, repo = args.resume, Pack(row["pack"]), Repo(row["repo"])
+        store, run = saved(args.state, args.resume)
+        if store.working(args.resume):
+            raise PackError(f"run {args.resume} is still running. To stop it, run `kill {run['pid']}`")
+        run_id, pack, repo = args.resume, open_pack(run["pack"]), Repo(run["repo"])
+        if args.fix and not run["fix"]:
+            raise PackError(
+                f"run {run_id} was started without --fix, and --resume keeps that. "
+                f"For fixes, start a new run: {to_fix(run, args.state, repo)}"
+            )
+        fix = run["fix"] and args.fix is not False
     else:
         if not (args.pack and args.repo):
-            raise PackError("needs --pack and --repo, or --resume")
-        pack, repo = Pack(args.pack), Repo(args.repo)
+            raise PackError("needs --profile and --repo, or --resume")
+        pack, repo, fix = open_pack(args.pack), Repo(args.repo), bool(args.fix)
         run_id = time.strftime("%m%d-%H%M-") + secrets.token_hex(2)
-    pack.require_lock()
-    if not args.resume:
         base = repo.sha(args.ref)
         if repo.has("stabilized") and not repo.contains(base, "stabilized"):
             raise PackError(
                 "the branch `stabilized` has fixes from an earlier run that are not in this commit. To keep them, "
                 "merge it. If you already squashed them in, or do not want them, delete it: git branch -D stabilized"
             )
+    pack.require_lock()
+    if fix:
+        check_key(" To only find bugs, leave out --fix: that needs no key.")
+    ready(say)
+    settings = {f.name: getattr(args, f.name) for f in fields(Settings) if getattr(args, f.name) is not None}
+    if args.resume:
+        store.update("runs", run_id, fix=fix)
+    else:
+        args.state.mkdir(parents=True, exist_ok=True)
+        store = Store(args.state / "teruji.db")
         if repo.uncommitted(args.state, profile_of(pack.dir) or pack.dir):
             say("Some changes are not committed, so they are not tested.")
-        store.start_run(run_id, str(pack.dir), str(repo.path), base, asdict(Settings(**settings)))
+        store.start_run(run_id, str(pack.dir), str(repo.path), base, asdict(Settings(**settings)), fix)
     store.reopen(run_id, settings)
     print(f"run {run_id}", flush=True)
     work, models = args.state / run_id, {r: getattr(args, r) for r in MODELS}
@@ -73,12 +101,42 @@ def cmd_run(args) -> int:
         "hidden_passes", 1
     )
     total = len(pack.scenarios) + (len(pack.hidden) if searched else 0)
-    with watching(args.state / "teruji.db", run_id, total):
-        run_pack(store, run_id, pack, repo, work, models, not args.no_fix, not args.no_suggest)
+    outcome = signalled = None
+    try:
+        with watching(args.state / "teruji.db", run_id, total):
+            run_pack(store, run_id, pack, repo, work, models, fix, not args.no_suggest)
+    except KeyboardInterrupt as stop:
+        outcome, signalled = "interrupted", stop
+    except Exception as exc:
+        outcome = f"stopped: {type(exc).__name__}: {exc}"
+        raise
+    finally:
+        store.end(run_id, outcome)
     text = report(store, run_id)
+    work.mkdir(parents=True, exist_ok=True)  # a run that was stopped at once has made nothing yet
     (work / "report.md").write_text(text)
     print(text)
-    return 0
+    if signalled:
+        return stopped_by(signalled)
+    run, code = store.row("select * from runs where id = ?", run_id), exit_code(store, run_id)
+    if code == 1 and run["outcome"] == "settled" and not fix and args.call is cmd_run:  # `try` has its own end
+        say(
+            f"\nTo fix what is broken, run:\n  {to_fix(run, args.state, repo)}\n"
+            "That needs an Anthropic API key and sends your code to Anthropic. "
+            f"Teruji stops the run when the cost it has counted reaches ${Settings.max_usd:.0f}."
+        )
+    return code
+
+
+def stop(number: int, frame) -> None:
+    """A kill or a closed terminal ends Teruji the way Ctrl-C does, so that it takes its containers with it."""
+    STOP.set()
+    raise KeyboardInterrupt(number)
+
+
+def stopped_by(signalled: KeyboardInterrupt) -> int:
+    """What a shell reports for a program that a signal ended."""
+    return 128 + (signalled.args[0] if signalled.args else signal.SIGINT)
 
 
 def progress(store: Store, run_id: str, total: int) -> str:
@@ -90,17 +148,24 @@ def progress(store: Store, run_id: str, total: int) -> str:
 
 
 @contextmanager
-def watching(path: Path, run_id: str, total: int, every: float = 1):
-    """One line that a person sees changing. A file or another program gets only the report."""
-    if not sys.stdout.isatty():
-        yield
-        return
-    done = Event()
+def watching(path: Path, run_id: str, total: int, every: float = 1, quiet: float = 30):
+    """One line that a person sees changing. A file or another program gets only the report on stdout.
+
+    What reads a run without a terminal, such as CI, still has to see that it is alive: stderr gets the line
+    every `quiet` seconds, if it changed.
+    """
+    person, done = sys.stdout.isatty(), Event()
 
     def show() -> None:
         store = Store(path)  # a connection of its own, because the run saves its steps on the other one
-        while not done.wait(every):
-            print(f"\r\033[K{progress(store, run_id, total)}", end="", flush=True)
+        last = None
+        while not done.wait(every if person else quiet):
+            line = progress(store, run_id, total)
+            if person:
+                print(f"\r\033[K{line}", end="", flush=True)
+            elif line != last:
+                print(line, file=sys.stderr, flush=True)
+            last = line
 
     thread = Thread(target=show, daemon=True)
     thread.start()
@@ -109,7 +174,8 @@ def watching(path: Path, run_id: str, total: int, every: float = 1):
     finally:
         done.set()
         thread.join()
-        print("\r\033[K", end="", flush=True)
+        if person:
+            print("\r\033[K", end="", flush=True)
 
 
 def cmd_try(args) -> int:
@@ -123,18 +189,19 @@ def cmd_try(args) -> int:
         "One line of it was just changed, so that anyone can. Teruji now tests every promise in the docs."
     )
     args.state, args.pack, args.repo, args.ref, args.resume = folder, pack, repo.path, "HEAD", None
-    args.no_fix, args.no_suggest = not args.fix, False
+    args.no_suggest = False
     args.passes, args.hidden_passes = 1, 1 if args.fix else 0
     code = cmd_run(args)
     print(f"The app is in {repo.path}\nThe report is {next(folder.glob('*/report.md'), folder)}")
     if repo.has("stabilized"):
         print(f"See the fix: git -C {repo.path} log -p main..stabilized")
-    elif not args.fix:
+    elif code == 1 and not args.fix:
         print(
             f"See the planted bug: git -C {repo.path} show\nTo let AI fix it, run the same command with `--fix`. "
-            f"That needs an Anthropic API key and costs at most ${args.max_usd:.0f}."
+            "That needs an Anthropic API key, and Teruji stops the run when the cost it has counted "
+            f"reaches ${args.max_usd:.0f}."
         )
-    return code
+    return {0: 1, 1: 0}.get(code, code)  # here the failed test is the planted bug, and finding it is the point
 
 
 def say(text: str) -> None:
@@ -152,13 +219,14 @@ def run_pack(
 
 
 def cmd_report(args) -> int:
-    require_runs(args.state)
-    print(report(Store(args.state / "teruji.db"), args.run))
-    return 0
+    store, _ = saved(args.state, args.run)
+    print(report(store, args.run))
+    return exit_code(store, args.run)
 
 
 def cmd_approve(args) -> int:
     pack = Pack(args.pack)
+    ready(say)
     with Kit(pack, f"check-{secrets.token_hex(2)}", args.state / "check") as kit:
         found = check(kit, pack, Path(args.source))
     broken = {b["scenario"]: b for b in found["broken"]}
@@ -166,7 +234,7 @@ def cmd_approve(args) -> int:
         if scenario.id in broken:
             print(f"The app breaks this now: {scenario.id} ({scenario.desc})")
     if drafted := pack.app.get("drafted"):
-        print(f"Written by AI, because the project has none: {', '.join(drafted)}")
+        print(f"Written for this profile, not taken from your project: {', '.join(drafted)}")
     print(f"{len(pack.rules)} promises, {len(pack.scenarios)} tests, {len(pack.hidden)} hidden tests\n")
     for rule_id, rule in pack.rules.items():
         guess = "  GUESS, not in its source" if rule_id in found["guesses"] else ""
@@ -182,37 +250,21 @@ def cmd_approve(args) -> int:
     return 0
 
 
-def cmd_discover(args) -> int:
-    pack, name = Pack(args.pack), f"discover-{secrets.token_hex(2)}"
-    with Kit(pack, name, args.state / name / "evidence") as kit:
-        found, need_more = discover(kit, pack, args.source, args.state / name, args.seed, args.examples)
-    print(f"{len(found)} proposed tests that fail now. To accept one, name its rule and move it to `scenarios`.")
-    print("\n".join(found))
-    if need_more:
-        print("\nThese failed only after other requests:\n" + "\n".join(need_more))
-    return 0
-
-
-def cmd_exam(args) -> int:
-    pack, copies = Pack(args.pack), load(args.copies)
-    exam = Exam(copies, pack, args.source, args.state / args.name)
-    if args.verify:
-        problems = exam.verify()
-        print("\n".join(problems) or f"All {len(copies)} copies are ready.")
-        return 1 if problems else 0
-    if args.rounds:
-        pack.require_lock()
-        settings = Settings(**{f.name: getattr(args, f.name) for f in fields(Settings)})
-        models = {r: getattr(args, r) for r in MODELS}
-
-        def run(*job) -> str:
-            return run_pack(*job, models)
-
-        exam.run(run, settings, args.rounds, args.parallel, args.budget)
-    text = score(*exam.results(), copies)
-    (exam.work / "score.md").write_text(text)
-    print(text)
-    return 0
+def crash(exc: Exception) -> str:
+    """What to say about a fault in Teruji itself. The whole error goes to a file, for the report of the bug."""
+    about = f"teruji {version('teruji')}, Python {platform.python_version()}, {platform.platform()}\n{sys.argv[1:]}\n\n"
+    whole = about + "".join(traceback.format_exception(exc))
+    path = CACHE / "errors" / f"{time.strftime('%m%d-%H%M%S')}.txt"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(whole)
+        kept = (
+            f"The whole error is in {path}. Add it to your report. "
+            "Read it first: it holds your command and the names of your folders"
+        )
+    except OSError:  # such as a full disk, which may be the fault itself
+        kept = f"The whole error:\n{whole}"
+    return f"this is a fault in Teruji itself: {type(exc).__name__}: {exc}. Please report it: {ISSUES}\n{kept}"
 
 
 SETTINGS_HELP = {
@@ -238,28 +290,43 @@ def add_settings(command) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        prog="teruji", description="Tests your promises, and keeps a fix only if every test passes, hidden tests too"
+        prog="teruji",
+        description=(
+            "Tests your API backend against the README and docs in your repository. "
+            "Where the two disagree, you decide which one is right, and Teruji tests that from then on. "
+            "If the app is the wrong one, it can write a fix for you to review."
+        ),
+        epilog=CODES,
     )
     parser.add_argument("--state", type=Path, help="folder where runs are kept: beside a profile, or else `state`")
     commands = parser.add_subparsers(required=True)
 
-    run = commands.add_parser("run", help="test your promises and fix what is broken")
-    run.add_argument("--pack", type=Path, help="folder with your promises and their tests")
+    run = commands.add_parser("run", help="test your promises. With --fix, also fix what is broken", epilog=CODES)
+    run.add_argument("--profile", type=Path, help="folder with your profile: your promises and their tests")
+    run.add_argument("--pack", type=Path, help=argparse.SUPPRESS)  # the folder `pack` inside a profile
     run.add_argument("--repo", type=Path, help="git repository of the app")
     run.add_argument("--ref", default="HEAD", help="commit to start from")
     run.add_argument("--resume", metavar="RUN", help="continue a stopped run. Limits given here replace its old ones")
     add_settings(run)
     run.set_defaults(**{f.name: None for f in fields(Settings)})  # so that a resumed run knows which ones were given
-    run.add_argument("--no-fix", action="store_true", help="only find bugs")
+    costs = "also fix what is broken. Needs an Anthropic API key, sends your code to Anthropic and costs money"
+    run.add_argument("--fix", action="store_true", default=None, help=costs)
+    # What a run does without `--fix`. Profiles that were made ready before there was a `--fix` print it.
+    run.add_argument("--no-fix", dest="fix", action="store_false", default=None, help=argparse.SUPPRESS)
     run.add_argument("--no-suggest", action="store_true", help="do not look for missing tests around each fix")
     run.set_defaults(call=cmd_run)
 
-    first = commands.add_parser("try", help="see Teruji find a planted bug in a sample app, without AI")
+    first = commands.add_parser(
+        "try",
+        help="see Teruji find a planted bug in our sample app. Needs no API key",
+        epilog="Exit codes: 0 the planted bug was found. 1 it was not found. "
+        "2 the run did not finish or could not start.",
+    )
     first.add_argument("--fix", action="store_true", help="let AI fix it too, which costs money")
     first.set_defaults(call=cmd_try, **{f.name: None for f in fields(Settings)}, **MODELS)
     first.add_argument("--max-usd", type=float, default=2, help="most dollars to spend with --fix, 2 if not given")
 
-    show = commands.add_parser("report", help="print the report of a run")
+    show = commands.add_parser("report", help="print the report of a run", epilog=CODES)
     show.add_argument("run", help="the id that the run printed when it started")
     show.set_defaults(call=cmd_report)
 
@@ -271,33 +338,25 @@ def main() -> int:
     approve.add_argument("--yes", action="store_true", help="approve without asking")
     approve.set_defaults(call=cmd_approve)
 
-    find = commands.add_parser("discover", help="propose more tests from random requests, made by Schemathesis")
-    find.add_argument("pack", type=Path, help="folder with your promises and their tests")
-    find.add_argument("--source", type=Path, required=True, help="folder with the app's code")
-    find.add_argument("--seed", type=int, default=1, help="seed for the random requests")
-    find.add_argument("--examples", type=int, default=25, help="random requests per operation")
-    find.set_defaults(call=cmd_discover)
-
-    test = commands.add_parser("exam", help="score Teruji on copies of an app with planted bugs")
-    test.add_argument("copies", type=Path, help="Python file with the planted bugs and their graders")
-    test.add_argument("--pack", type=Path, required=True, help="folder with your promises and their tests")
-    test.add_argument("--source", type=Path, required=True, help="folder with the correct app")
-    test.add_argument("--name", required=True, help="folder for the results. The same name continues")
-    test.add_argument("--verify", action="store_true", help="only check the graders")
-    test.add_argument("--rounds", type=int, default=3, help="runs of each copy. 0 only prints the score")
-    test.add_argument("--parallel", type=int, default=1, help="copies tested at the same time")
-    test.add_argument("--budget", type=float, default=50, help="most dollars for the whole exam")
-    add_settings(test)
-    test.set_defaults(call=cmd_exam)
-
     args = parser.parse_args()
-    args.state = args.state or state_for(getattr(args, "pack", None))
+    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)
+        if number and signal.getsignal(number) is not signal.SIG_IGN:  # `nohup` asks to go on without a terminal
+            signal.signal(number, stop)
     try:
-        if args.call not in (cmd_report, cmd_try, profile.run):
-            ready(say)
+        if args.call is cmd_run and args.profile:
+            if not (args.profile / "promises").is_dir():
+                raise PackError(f"there is no profile in {args.profile.resolve()}: it has no folder `promises`")
+            args.pack = args.profile / "pack"
+        args.state = args.state or state_for(getattr(args, "pack", None))
         return args.call(args)
-    except (PackError, RepoError, SetupError, AppWontStart) as exc:
+    except KeyboardInterrupt as signalled:
+        return stopped_by(signalled)
+    except (PackError, RepoError, SetupError, AppWontStart, StoreError) as exc:
         print(f"teruji: {exc}", file=sys.stderr)
+        return 2
+    except Exception as exc:
+        print(f"teruji: {crash(exc)}", file=sys.stderr)
         return 2
 
 

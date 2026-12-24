@@ -86,8 +86,12 @@ def test_docker_that_is_missing_or_not_running(monkeypatch):
     monkeypatch.setattr(tools.subprocess, "run", missing)
     with pytest.raises(SetupError, match="there is no `docker` command .* Colima or Docker Desktop"):
         tools.check_docker()
-    monkeypatch.setattr(tools.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1))
-    with pytest.raises(SetupError, match="does not answer. Start it"):
+    refused = "Client:\n Version: 29.1\npermission denied while trying to connect to the Docker daemon socket\n"
+    monkeypatch.setattr(tools.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1, stderr=refused))
+    with pytest.raises(SetupError, match="does not answer. Start it .* Docker says: permission denied while trying"):
+        tools.check_docker()
+    monkeypatch.setattr(tools.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1, stderr=""))
+    with pytest.raises(SetupError, match="Docker says: nothing$"):
         tools.check_docker()
     monkeypatch.setattr(tools.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0))
     tools.check_docker()

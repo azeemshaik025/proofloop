@@ -1,6 +1,7 @@
 """The sample app with one planted bug, for `teruji try`."""
 
 import shutil
+from importlib.metadata import distribution
 from pathlib import Path
 
 from teruji.repo import Repo
@@ -20,6 +21,8 @@ def make(folder: Path) -> tuple[Path, Repo]:
     app, pack = folder / "app", folder / "pack"
     shutil.copytree(sample("app", "targets/blog"), app, ignore=skip)
     shutil.copytree(sample("pack", "packs/blog"), pack, ignore=skip)
+    # The sample is other people's work, and their licence asks that its notice goes with every copy
+    (folder / "app.LICENSE").write_text(distribution("teruji").read_text("licenses/targets/blog.LICENSE"))
     repo = Repo(app)
     repo.git("init", "-q", "--template=", "-b", "main")
     # A new computer has no name for commits, and every fix is one

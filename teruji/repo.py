@@ -26,12 +26,15 @@ class Repo:
         return cls(path)
 
     def git(self, *args: str, env: dict | None = None, text: bool = True):
-        done = subprocess.run(
-            ["git", "-C", str(self.path), *args],
-            env={**os.environ, **(env or {})},
-            capture_output=True,
-            text=text,
-        )
+        try:
+            done = subprocess.run(
+                ["git", "-C", str(self.path), *args],
+                env={**os.environ, **(env or {})},
+                capture_output=True,
+                text=text,
+            )
+        except FileNotFoundError:
+            raise RepoError("Teruji needs git, and there is no `git` command on this computer") from None
         if done.returncode:
             err = done.stderr if text else done.stderr.decode()
             raise RuntimeError(f"git {args[0]} failed: {err.strip()}")
@@ -40,6 +43,8 @@ class Repo:
     def sha(self, ref: str) -> str:
         try:
             return self.git("rev-parse", "--verify", f"{ref}^{{commit}}").strip()
+        except RepoError:
+            raise
         except RuntimeError:
             raise RepoError(self.missing(ref)) from None
 
@@ -80,8 +85,14 @@ class Repo:
             objects = self.git("rev-parse", "--path-format=absolute", "--git-path", "objects").strip()
             env = {"GIT_ALTERNATE_OBJECT_DIRECTORIES": objects}
             packed = plain.git("archive", "--format=tar", sha, env=env, text=False)
-        with tarfile.open(fileobj=io.BytesIO(packed)) as tar:
-            tar.extractall(partial, [m for m in tar if not skip(Path(m.name).name)], filter="data")
+        try:
+            with tarfile.open(fileobj=io.BytesIO(packed)) as tar:
+                tar.extractall(partial, [m for m in tar if not skip(Path(m.name).name)], filter="data")
+        except tarfile.FilterError as exc:
+            # Such a file would let the app's build, or a fix, reach outside the copy
+            raise RepoError(
+                f"commit {sha[:12]} cannot be copied: {exc}. Make that link point inside the project, and commit"
+            ) from None
         return partial.rename(dest)
 
     def commit(self, parent: str | None, tree: Path, message: str) -> str:

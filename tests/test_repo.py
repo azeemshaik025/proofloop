@@ -1,7 +1,9 @@
 import os
 import subprocess
 
-from teruji.repo import Repo
+import pytest
+
+from teruji.repo import Repo, RepoError
 
 
 def test_commit_records_edits_deletes_and_links(repo, tmp_path):
@@ -22,6 +24,23 @@ def test_commit_records_edits_deletes_and_links(repo, tmp_path):
     }
     assert "+BUGS = [1]" in repo.diff(old, new)
     assert repo.sha("main") == old
+
+
+def test_a_link_that_leaves_the_project_is_refused_in_one_sentence(repo, tmp_path):
+    tree = repo.export(repo.sha("main"), tmp_path / "copy")
+    os.symlink("/etc/passwd", tree / "app/users")
+    new = repo.commit(repo.sha("main"), tree, "Add a link")
+    with pytest.raises(
+        RepoError, match=f"commit {new[:12]} cannot be copied: 'app/users' is a link to an absolute path"
+    ):
+        repo.export(new, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_computer_without_git_is_told_so(repo, tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(RepoError, match="^Teruji needs git, and there is no `git` command on this computer$"):
+        repo.sha("main")
 
 
 def test_a_copy_has_every_file_as_it_is(repo, tmp_path):

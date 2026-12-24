@@ -117,12 +117,21 @@ def test_broken_setup_stops_the_run_without_reporting_a_bug(repo, tmp_path):
     loop.kit.broken = True
     assert loop.run() == "stopped: RuntimeError: database is gone"
     assert bugs(loop) == []
+    assert "Traceback (most recent call last)" in (tmp_path / "work/error.txt").read_text()
     loop.kit.broken = False
     loop.store.reopen("r1")
     assert loop.run() == "settled"
     loop.store.reopen("r1")
     assert loop.info["finished"]
     assert loop.run() == "settled"
+
+
+def test_an_app_that_does_not_start_stops_the_run_in_its_own_words(repo, tmp_path):
+    tree = repo.export(repo.sha("main"), tmp_path / "broken")
+    (tree / "app/main.py").write_text("BUGS = syntax error")
+    loop = make_loop(repo, tmp_path, repo.commit(repo.sha("main"), tree, "Break the app"))
+    assert loop.run() == "stopped: start failed: syntax error"  # and not the name of an error in Teruji's code
+    assert not (tmp_path / "work/error.txt").exists() and bugs(loop) == []
 
 
 def test_limits(repo, tmp_path):

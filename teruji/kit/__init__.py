@@ -1,5 +1,6 @@
 import json
 import os
+import platform
 import re
 import secrets
 import shutil
@@ -19,6 +20,7 @@ from teruji.kit.compare import differences
 from teruji.kit.proxy import STEP, Proxy
 from teruji.loop import BadBuild
 from teruji.pack import Pack, PackError, Scenario, spec_problems, step_problems
+from teruji.store import alive
 
 POSTGRES = "postgres:17-alpine"
 PYTHON = "python:3.13-slim"
@@ -41,9 +43,10 @@ class SetupError(Exception):
 
 
 class AppWontStart(BadBuild):
-    def __init__(self, stage: str, log: str) -> None:
+    def __init__(self, stage: str, log: str, said: str = "") -> None:
         self.stage, self.log = stage, log
-        super().__init__(f"{stage} failed: {log.strip()[-2000:]}")
+        said, last = said or f"The `{stage}` command of the app failed", log.strip()[-2000:]
+        super().__init__(f"{said}. Its output:\n{last}" if last else f"{said}. It printed nothing")
 
 
 @dataclass(frozen=True)
@@ -78,6 +81,33 @@ def docker(
     if check and done.returncode:
         raise SetupError(f"docker {args[0]}: {done.stderr.strip()[-1000:]}")
     return done
+
+
+def remove(name: str) -> None:
+    """Every container, network and image that carries this name as its label."""
+    label = f"label=teruji={name}"
+    if ids := docker("ps", "-aq", "--filter", label).stdout.split():
+        docker("rm", "-f", "-v", *ids)
+    if ids := docker("network", "ls", "-q", "--filter", label).stdout.split():
+        docker("network", "rm", *ids)
+    if ids := docker("images", "-q", "--filter", label).stdout.split():
+        docker("rmi", "-f", *set(ids), check=False)
+
+
+def owner() -> str:
+    """Of what this process starts in Docker. The computer's name is in it, because containers count processes anew."""
+    return f"{platform.node()}/{os.getpid()}"
+
+
+def sweep() -> None:
+    """Removes what a Teruji on this computer left in Docker when it was killed, such as with a closed chat."""
+    shown = '{{.Label "teruji"}} {{.Label "teruji.owner"}}'
+    for line in docker("network", "ls", "--filter", "label=teruji.owner", "--format", shown).stdout.splitlines():
+        name, _, by = line.partition(" ")
+        computer, _, pid = by.rpartition("/")
+        if computer == platform.node() and not alive(int(pid)):
+            remove(name)
+            remove(f"{name}-agents")  # ponytail: the name `Agents` takes, until it labels its owner as well
 
 
 def runbook(scenario: Path, app: dict, url: str, dsn: str, openapi: str | None) -> dict:
@@ -121,23 +151,30 @@ class Kit:
             raise SetupError(f"{runn} is not installed")
         self.runn = str(Path(found).resolve())
         self.lock = threading.Lock()
+        self.started = False  # whether a build of this app has started once
+        sweep()
         self.close()
-        docker("network", "create", "--internal", "--label", f"teruji={self.name}", self.name)
-        self.db_port = self._service(
-            "db", 5432, "--tmpfs", "/var/lib/postgresql/data",
-            "-e", f"POSTGRES_PASSWORD={self.root_password}", POSTGRES,
-            *(x for s in ("fsync=off", "synchronous_commit=off", "full_page_writes=off", "max_connections=300")
-              for x in ("-c", s)),
-        )  # fmt: skip
-        gateway = (Path(__file__).parent / "gateway.py").read_text()
-        self.gate_port = self._service("gate", 8888, PYTHON, "python", "-c", gateway, self.name)
-        self._wait_for_database()
-        self.sql(f"create role app login password '{self.password}'")
-        self.bin = self.out / "bin"
-        self.bin.mkdir(parents=True, exist_ok=True)
-        helper = self.bin / "race"
-        helper.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m teruji.kit.race\n')
-        helper.chmod(0o755)
+        try:
+            labels = ["--label", f"teruji={self.name}", "--label", f"teruji.owner={owner()}"]
+            docker("network", "create", "--internal", *labels, self.name)
+            self.db_port = self._service(
+                "db", 5432, "--tmpfs", "/var/lib/postgresql/data",
+                "-e", f"POSTGRES_PASSWORD={self.root_password}", POSTGRES,
+                *(x for s in ("fsync=off", "synchronous_commit=off", "full_page_writes=off", "max_connections=300")
+                  for x in ("-c", s)),
+            )  # fmt: skip
+            gateway = (Path(__file__).parent / "gateway.py").read_text()
+            self.gate_port = self._service("gate", 8888, PYTHON, "python", "-c", gateway, self.name)
+            self._wait_for_database()
+            self.sql(f"create role app login password '{self.password}'")
+            self.bin = self.out / "bin"
+            self.bin.mkdir(parents=True, exist_ok=True)
+            helper = self.bin / "race"
+            helper.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m teruji.kit.race\n')
+            helper.chmod(0o755)
+        except BaseException:  # also Ctrl-C: nothing else would remove what has started by now
+            self.close()
+            raise
 
     def _service(self, name: str, port: int, *args: str) -> int:
         full = f"{self.name}-{name}"
@@ -167,13 +204,7 @@ class Kit:
             raise SetupError(f"PostgreSQL: {exc}") from None
 
     def close(self) -> None:
-        label = f"label=teruji={self.name}"
-        if ids := docker("ps", "-aq", "--filter", label).stdout.split():
-            docker("rm", "-f", "-v", *ids)
-        if ids := docker("network", "ls", "-q", "--filter", label).stdout.split():
-            docker("network", "rm", *ids)
-        if ids := docker("images", "-q", "--filter", label).stdout.split():
-            docker("rmi", "-f", *set(ids), check=False)
+        remove(self.name)
 
     def __enter__(self):
         return self
@@ -201,7 +232,7 @@ class Kit:
         label = ["--label", f"teruji={self.name}"]
         done = docker("build", "-q", *file, *label, "-t", build.image, str(src), check=False)
         if done.returncode:
-            raise AppWontStart("build", done.stderr)
+            raise AppWontStart("build", done.stderr, "Docker could not build the image of the app")
         self.sql(f'drop database if exists "{build.template}" with (force)')
         self.sql(f'create database "{build.template}" owner app')
         for stage in ("migrate", "seed"):
@@ -211,6 +242,9 @@ class Kit:
                 if done.returncode:
                     self.check_setup()
                     raise AppWontStart(stage, done.stdout + done.stderr)
+        if not self.started:  # an app that cannot start says so here, once, and not in every test at the same time
+            with self.fresh(build):
+                self.started = True
         return build
 
     def drop(self, build: Build) -> None:
@@ -255,22 +289,29 @@ class Kit:
 
     def _wait_until_healthy(self, app: str) -> None:
         deadline = time.monotonic() + START_SECONDS
+        asked = f"GET {self.app['health']} on port {self.app['port']}"
+        said = f"The app did not answer {asked} within {START_SECONDS} seconds"
         while time.monotonic() < deadline:
             conn = self.connect(app, timeout=5)
             try:
                 conn.request("GET", self.app["health"])
-                if conn.getresponse().status < 500:
+                if (status := conn.getresponse().status) < 500:
                     return
+                said = (
+                    f"For {START_SECONDS} seconds the app answered {asked} with {status}. "
+                    "Teruji waits for a status below 500"
+                )
             except (OSError, HTTPException):
                 pass
             finally:
                 conn.close()
             if not self._running(app):
+                said = f"The app ended before it answered {asked}"
                 break
             time.sleep(0.05)
         self.check_setup()
         logs = docker("logs", app, check=False)
-        raise AppWontStart("start", logs.stdout + logs.stderr or "no answer to the health check")
+        raise AppWontStart("start", logs.stdout + logs.stderr, said)
 
     def run(self, scenario: Scenario, build: Build, tamper: tuple[str, str] | None = None) -> Result:
         """One scenario on a fresh database and a fresh app process."""

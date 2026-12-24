@@ -1,11 +1,12 @@
 import json
+import os
 import time
 from pathlib import Path
 
 import pytest
 
 from teruji.loop import NO_FIXER
-from teruji.report import plain, report, suggested
+from teruji.report import exit_code, plain, report, suggested
 from teruji.store import Store
 
 FAILED = 'test failed on "A title".steps.proof: condition is not true\n\nCondition:\n'
@@ -118,6 +119,7 @@ def test_failed_tests_stand_under_the_promise_that_they_break(run):
     bug("private--visitor", "private")
     bug("private--list", "private", purpose="search")
     bug("polite--hello", "polite", label="sometimes", failure_rate=0.4)
+    store.update("runs", "r1", fix=0)
     text = report(store, "r1")
     assert text.startswith(
         "# Run r1\n\n2 promises are broken. 3 tests failed. This run only looked for bugs, so nothing was fixed.\n"
@@ -152,11 +154,16 @@ def test_a_run_that_was_cut_off_says_what_is_open(run):
     bug("polite--hello", "polite", state="open", reason=None, label=None)
     store.update("runs", "r1", outcome="money limit")
     text = report(store, "r1")
-    assert "\n1 promise was broken: 1 unfinished. 1 test failed.\n" in text and "Outcome: money limit." in text
+    assert "\n1 promise was broken: 1 with an unfinished fix. 1 test failed.\n" in text
+    assert "Outcome: money limit." in text
     assert (
         f"To continue, use `teruji --state {store.path.parent} run --resume r1 --max-usd` and a higher number." in text
     )
-    assert "## Unfinished: Always say thanks." in text and "  - Not confirmed yet\n" in text
+    assert "## Fix not finished: Always say thanks." in text and "  - Not confirmed yet\n" in text
+    store.update("runs", "r1", fix=0)  # a run that only looks has no fix to finish
+    text = report(store, "r1")
+    assert "\n1 promise is broken. 1 test failed. This run only looked for bugs, " in text
+    assert "## Not fixed: Always say thanks." in text
 
 
 def test_the_default_folder_is_not_named_in_the_command_that_continues(tmp_path, monkeypatch):
@@ -185,6 +192,50 @@ def test_a_failure_that_the_run_had_no_time_to_confirm_is_not_hidden(run):
               evidence="")  # fmt: skip
     store.update("runs", "r1", outcome="time limit")
     assert "\n2 tests ran and 1 failed, but the run ended before it could be confirmed.\n" in report(store, "r1")
+
+
+def test_a_run_that_stopped_says_why_below_and_how_to_go_on(run, tmp_path):
+    store, _, _ = run
+    why = "The app did not answer GET /health on port 8000 within 60 seconds. Its output:\nlistening on 9000\nready"
+    store.update("runs", "r1", outcome=f"stopped: {why}")
+    text = report(store, "r1")
+    assert text.startswith("# Run r1\n\nNo test ran.\n\nOutcome: stopped. 0 runs of 0 tests in 2 minutes, $0.00.\n")
+    assert "\n## Why it stopped\n\nThe app did not answer GET /health on port 8000 within 60 seconds. " in text
+    assert "Its output:\n\n    listening on 9000\n    ready\n\nWhen that is repaired, " in text
+    assert f"When that is repaired, `teruji --state {tmp_path} run --resume r1` continues from here. " in text
+    assert text.endswith("If the repair changed your app, start a new run instead.\n")
+    assert "whole error" not in text
+    (tmp_path / "r1").mkdir()
+    (tmp_path / "r1/error.txt").write_text("Traceback")
+    assert f"\nThe whole error is in {tmp_path / 'r1/error.txt'}\n" in report(store, "r1")
+
+
+def test_a_run_that_nothing_works_on_was_interrupted(run, tmp_path):
+    store, _, passed = run
+    passed("a")
+    store.update("runs", "r1", outcome=None, finished=None, pid=os.getpid())
+    assert "\nOutcome: still running. 1 runs of 1 tests in 0 minutes, $0.00.\n" in report(store, "r1")
+    store.update("runs", "r1", pid=None)
+    text = report(store, "r1")
+    assert "\n1 test ran and none failed, but the run did not finish.\n" in text
+    again = f"teruji --state {tmp_path} run --resume r1"
+    assert f"\nOutcome: interrupted. 1 runs of 1 tests in 0 minutes, $0.00. To continue, use `{again}`.\n" in text
+
+
+def test_the_exit_code_is_0_only_when_a_run_finished_and_every_test_passed(run):
+    store, bug, passed = run
+
+    def check(outcome, expected):
+        store.update("runs", "r1", outcome=outcome)
+        assert exit_code(store, "r1") == expected, outcome
+
+    check("settled", 2)  # nothing was tested
+    passed("a")
+    for outcome, expected in (("settled", 0), ("money limit", 2), ("stopped: SetupError: gone", 2), (None, 2)):
+        check(outcome, expected)
+    bug("polite--hello", "polite", state="merged", reason=None)
+    for outcome in ("settled", "time limit", "interrupted"):
+        check(outcome, 1)
 
 
 def test_without_the_pack_the_name_of_the_rule_stands_for_the_promise(run, tmp_path):

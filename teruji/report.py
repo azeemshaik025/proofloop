@@ -5,10 +5,15 @@ from shlex import quote
 
 from teruji.loop import NO_FIXER
 from teruji.pack import PackError, profile_of, read_yaml, squash
+from teruji.profile.check import RUNS
+from teruji.repo import Repo
 from teruji.store import Store
 from teruji.suggest import standing
 
 STATES = {"parked": "not fixed", "open": "unfinished", "merged": "fixed"}
+# In a sentence and above a promise, `unfinished` alone does not say what is unfinished
+COUNTED = STATES | {"open": "with an unfinished fix"}
+TITLES = STATES | {"open": "fix not finished"}
 SHOULD = {
     "==": "should be", "!=": "should not be", ">=": "should be at least", "<=": "should be at most",
     ">": "should be more than", "<": "should be less than",
@@ -87,13 +92,13 @@ def state(bugs: list) -> str:
 
 def headline(store: Store, run, promises: dict[str, list], no_fix: bool) -> list[str]:
     tests = sum(map(len, promises.values()))
-    if no_fix:
+    if promises and no_fix:
         out = [f"{some(len(promises), 'promise')} {'is' if len(promises) == 1 else 'are'} broken. "
                f"{some(tests, 'test')} failed. This run only looked for bugs, so nothing was fixed."]  # fmt: skip
         return out + ["One mistake in the code can make several tests fail."] * (tests > len(promises))
     if promises:
         states = [state(bugs) for bugs in promises.values()]
-        counts = ", ".join(f"{states.count(s)} {STATES[s]}" for s in ("merged", "parked", "open") if s in states)
+        counts = ", ".join(f"{states.count(s)} {COUNTED[s]}" for s in ("merged", "parked", "open") if s in states)
         return [f"{some(len(promises), 'promise')} {'was' if len(promises) == 1 else 'were'} broken: {counts}. "
                 f"{some(tests, 'test')} failed."]  # fmt: skip
     ran, failed = store.row(
@@ -102,9 +107,50 @@ def headline(store: Store, run, promises: dict[str, list], no_fix: bool) -> list
     )  # fmt: skip
     if failed:
         return [f"{some(ran, 'test')} ran and {failed} failed, but the run ended before it could be confirmed."]
+    if not ran:
+        return ["No test ran."]
     if run["outcome"] == "settled":
         return [f"All {some(ran, 'test')} passed."]
     return [f"{some(ran, 'test')} ran and none failed, but the run did not finish."]
+
+
+def ended(store: Store, run) -> tuple[str, str]:
+    """How a run ended: settled, money limit, time limit, stopped or interrupted. And why, if it stopped.
+
+    A run that no process works on any more was interrupted, even if it could not save that.
+    """
+    word, _, why = (run["outcome"] or "").partition(": ")
+    return word or ("still running" if store.working(run["id"]) else "interrupted"), why
+
+
+def exit_code(store: Store, run_id: str) -> int:
+    """0 only for a finished run in which every test passed. 1 if a test failed, whatever came after. If not, 2."""
+    ran, failed = store.row("select count(*), coalesce(sum(not passed), 0) from results where run_id = ?", run_id)
+    if failed:
+        return 1
+    return 0 if ran and store.row("select outcome from runs where id = ?", run_id)["outcome"] == "settled" else 2
+
+
+def state_for(pack: Path | None) -> Path:
+    """The runs of a profile stay with it. Their evidence shows the hidden tests, so it must not get into the app."""
+    folder = pack and profile_of(pack)
+    return folder / RUNS if folder else Path("state")
+
+
+def to_continue(run_id: str, state: Path) -> str:
+    """The command that goes on with a run. It names no profile, so it names the folder of any run outside `state`."""
+    place = "" if state == state_for(None).resolve() else f"--state {quote(str(state))} "
+    return f"teruji {place}run --resume {run_id}"
+
+
+def to_fix(run, state: Path, repo: Repo) -> str:
+    """The command of a new run that also fixes, on the commit that this run tested."""
+    pack = Path(run["pack"])
+    folder = profile_of(pack)
+    place = "" if state.resolve() == state_for(pack).resolve() else f"--state {quote(str(state.resolve()))} "
+    tests = f"--profile {quote(str(folder))}" if folder else f"--pack {quote(str(pack))}"
+    ref = "" if repo.sha("HEAD") == run["base"] else f" --ref {run['base'][:12]}"
+    return f"teruji {place}run {tests} --repo {quote(str(repo.path))}{ref} --fix"
 
 
 def report(store: Store, run_id: str) -> str:
@@ -118,28 +164,41 @@ def report(store: Store, run_id: str) -> str:
         "select count(*) as runs, count(distinct scenario) as scenarios from results where run_id = ?", run_id
     )
     minutes = ((run["finished"] or run["started"]) - run["started"]) / 60
-    no_fix = any(b["reason"] == NO_FIXER for b in bugs)
+    no_fix = not run["fix"]
     promises = {b["rule"]: [x for x in bugs if x["rule"] == b["rule"]] for b in bugs}
     try:
         rules = read_yaml(Path(run["pack"]) / "rules.yaml")
     except PackError:
         rules = {}
+    how, why = ended(store, run)
     out = [
         f"# Run {run_id}",
         "",
         *headline(store, run, promises, no_fix),
         "",
-        f"Outcome: {run['outcome'] or 'still running'}. {count['runs']} runs of {count['scenarios']} tests "
+        f"Outcome: {how}. {count['runs']} runs of {count['scenarios']} tests "
         f"in {some(round(minutes), 'minute')}, ${store.spent(run_id):.2f}.",
     ]
-    if run["outcome"] in ("money limit", "time limit"):
-        option = "--max-usd" if run["outcome"] == "money limit" else "--max-hours"
-        folder = store.path.parent
-        place = "" if folder == Path("state").resolve() else f"--state {quote(str(folder))} "
+    folder = store.path.parent
+    again = to_continue(run_id, folder)
+    if how in ("money limit", "time limit"):
+        option = "--max-usd" if how == "money limit" else "--max-hours"
         out[-1] += (
             " So not everything was done, and suggesting missing tests comes last. "
-            f"To continue, use `teruji {place}run --resume {run_id} {option}` and a higher number."
+            f"To continue, use `{again} {option}` and a higher number."
         )
+    elif how == "interrupted":
+        out[-1] += f" To continue, use `{again}`."
+    elif how == "stopped":
+        said, _, log = why.partition("\n")
+        out += ["", "## Why it stopped", "", said, *([""] * bool(log)), *(f"    {line}" for line in log.splitlines())]
+        if (error := folder / run_id / "error.txt").is_file():
+            out += ["", f"The whole error is in {error}"]
+        out += [
+            "",
+            f"When that is repaired, `{again}` continues from here. "
+            "If the repair changed your app, start a new run instead.",
+        ]
     if run["head"] != run["base"]:
         out += ["", f"Fixes are on `stabilized` at {run['head'][:12]}, starting from {run['base'][:12]}."]
     for rule_id, broken in sorted(promises.items(), key=lambda p: list(STATES).index(state(p[1]))):
@@ -148,9 +207,10 @@ def report(store: Store, run_id: str) -> str:
         if rule:
             source = "In your own words" if rule["source"] == "person" else f"From {rule['source']}"
             source += f" ({rule_id}). "
+        title = TITLES[state(broken)] if run["fix"] else STATES["parked"]  # only looking leaves no fix unfinished
         out += [
             "",
-            f"## {STATES[state(broken)].capitalize()}: {squash(rule['quote']) if rule else rule_id}",
+            f"## {title.capitalize()}: {squash(rule['quote']) if rule else rule_id}",
             "",
             f"{source}{some(len(broken), 'test')} failed.",
             "",

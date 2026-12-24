@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from teruji.exam import Copy, Exam, plant, score
+from exam import Copy, Exam, plant, score
 from teruji.loop import Settings
 
 

@@ -40,7 +40,7 @@ uvx --from git+https://github.com/terujihq/teruji teruji try
 
 You get a report of the broken promises and the tests that failed.
 
-To see the whole loop, with the fix and the search for new tests, save an Anthropic API key in `~/.config/teruji/anthropic-key` and add `--fix`. It stops at $2.
+To see the whole loop, with the fix and the search for new tests, save an Anthropic API key in `~/.config/teruji/anthropic-key` and add `--fix`. Teruji stops that run when the cost it has counted reaches $2.
 
 ## Use it on your own app
 
@@ -54,7 +54,7 @@ Write a Teruji profile for this project. Run `uvx --from git+https://github.com/
 
 Your agent installs Teruji, and checks that your project can be tested. Then it writes the promises and their tests from your docs, and asks you when your docs and your app disagree. It doesn't change your code.
 
-When it's done, it gives you the command that finds the bugs. Leave out `--no-fix` to fix them too.
+When it's done, it gives you the command that finds the bugs. Add `--fix` to fix them too.
 
 ## Questions
 

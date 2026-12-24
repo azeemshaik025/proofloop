@@ -2,10 +2,12 @@
 
 import json
 import time
+import traceback
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Event
 
 from teruji.labels import passes_needed
 from teruji.store import Store
@@ -13,6 +15,7 @@ from teruji.store import Store
 RERUNS = 4
 ESTIMATE_RUNS = 20
 NO_FIXER = "no fixer is configured"
+STOP = Event()  # set when the person stops Teruji, so that nothing is tried again
 
 
 @dataclass(frozen=True)
@@ -89,6 +92,9 @@ class Loop:
             else:
                 self.finish("settled")
         except StopRun as exc:
+            if not isinstance(exc.__cause__, BadBuild):  # an app that does not start has said why in its own log
+                self.work.mkdir(parents=True, exist_ok=True)
+                (self.work / "error.txt").write_text("".join(traceback.format_exception(exc.__cause__)))
             self.finish(f"stopped: {exc}")
 
     def open_bug(self, failure) -> None:
@@ -189,8 +195,8 @@ class Loop:
             except Exception as exc:
                 if last and isinstance(exc, BadBuild) and not known:
                     raise
-                if last:
-                    raise StopRun(f"{type(exc).__name__}: {exc}") from exc
+                if last or STOP.is_set():
+                    raise StopRun(str(exc) if isinstance(exc, BadBuild) else f"{type(exc).__name__}: {exc}") from exc
 
     def measure(
         self, head: str, names: list[str], purpose: str, stop_on_failure: bool = False, build=None, **links

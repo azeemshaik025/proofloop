@@ -132,6 +132,8 @@ class Pack:
 
     def __init__(self, path: Path | str) -> None:
         self.dir = Path(path).resolve()
+        if not (self.dir / "app.yaml").is_file():
+            raise PackError(f"there is no profile in {self.dir}: it has no app.yaml")
         self.app = read_yaml(self.dir / "app.yaml")
         if self.app.get("format", FORMAT) != FORMAT:
             raise PackError(f"app.yaml: format {self.app['format']} is not supported, only {FORMAT}")

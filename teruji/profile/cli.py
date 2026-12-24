@@ -117,10 +117,10 @@ def cmd_check(args) -> int:
         print(f"- {some(len(done.waits), 'promise')} for the person to decide about after this run. Until then nothing")
         print(f"  tests or fixes them: {', '.join(done.waits)}")
     print("\nStart testing with this command. It only finds bugs, and costs nothing:\n")
-    print(f"  teruji run --pack {quote(str(folder / 'pack'))} --repo {quote(str(repo.path))} --no-fix")
+    print(f"  teruji run --profile {quote(str(folder))} --repo {quote(str(repo.path))}")
     print(f"\nThe reports are kept in {folder / RUNS}")
-    print(f"\nWithout --no-fix, AI also fixes them. That needs an Anthropic API key in {KEY_FILE}, and stops")
-    print(f"at ${Settings.max_usd:g}.")
+    print(f"\nWith --fix, the model also fixes them. That needs an Anthropic API key in {KEY_FILE}. Teruji stops the")
+    print(f"run when the cost it has counted reaches ${Settings.max_usd:g}.")
     print("\nAfter the run, or in a new chat later, the person pastes this into their coding agent:\n")
     print(f'  My Teruji profile is in {folder}. Run `teruji profile guide`, and do the part "After a run".')
     return 0
