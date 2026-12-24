@@ -207,10 +207,7 @@ def test_each_step_says_where_the_run_is(start, tmp_path):
         "A fix is being written. Its cost is added when it is done.", waits, after
     ]  # fmt: skip
     assert proof[0][0].endswith(left) and proof[0][1] == "A fix is written. It counts when it has passed its checks."
-    assert more[0] == [
-        "The other tests run now, on the fixed code.", "1 of 2 broken promises fixed.", "1 fix passed every check.",
-        after,
-    ]  # fmt: skip
+    assert more[0] == [again, "1 of 2 broken promises fixed.", "1 fix passed every check.", after]
     assert second[0] == [
         "2 tests failed, for 2 promises. The other tests run after the next fix.",
         "1 of 2 broken promises fixed. The next fix is being written.", "1 fix passed every check.", after,

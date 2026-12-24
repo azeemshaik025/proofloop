@@ -171,7 +171,7 @@ def gathered(store: Store, run_id: str) -> dict:
         spent = sum(c["usd"] for c in costs if c["bug_id"] == bug["id"])
         test = failed_test(bug, STATES[bug["state"]], tests) | {"cost": spent, "attempts": attempts.get(bug["id"], [])}
         broken.setdefault(bug["rule"], []).append(test)
-    # A fix for one test can repair others that failed before it. The run opens no bug for those
+    # A test that just failed has no bug before the next step, and in a run of an older version it may never get one
     first = store.rows(
         "select * from results where id in (select min(id) from results where run_id = ? and not passed "
         "and purpose in ('clean', 'others-old', 'search') group by scenario) order by id",
@@ -224,7 +224,7 @@ def gathered(store: Store, run_id: str) -> dict:
     waiting = any(t["state"] == STATES["open"] and not t["label"] for found in broken.values() for t in found)
     if state != "working":
         step = None
-    elif fixing and working and working["label"]:
+    elif fixing and working and working["label"] and working["head"] == run["head"]:
         step = "revalidate" if tried & set(PROVING) and "new" not in tried else "fix"
     elif working or waiting or not merged or counted - seen.keys():
         step = "test"

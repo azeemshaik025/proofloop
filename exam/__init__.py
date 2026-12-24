@@ -232,7 +232,10 @@ class Exam:
                     unfinished.append((copy.id, n))
                 continue
             bugs = store.rows("select * from bugs where run_id = ?", run_id)
-            merged = sum(b["state"] == "merged" for b in bugs)
+            merged = store.row(  # one fix can end several bugs
+                "select count(*) from attempts where state = 'merged' "
+                "and bug_id in (select id from bugs where run_id = ?)", run_id
+            )[0]  # fmt: skip
             grade = json.loads(path.read_text())
             found.append(
                 {

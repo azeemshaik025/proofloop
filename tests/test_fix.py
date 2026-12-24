@@ -31,6 +31,27 @@ def fixing_one_at_a_time(repo, tmp_path, *broken):
     return loop, agents
 
 
+def failing_beside(repo, tmp_path, bugs, name, turns, **settings):
+    """A run in which `name` failed at the same moment as b, whose bug is the first."""
+    loop, agents = make_fixing_loop(repo, tmp_path, bugs, turns, workers=1, **settings)
+    while not loop.store.row("select * from results where not passed"):
+        loop.step()
+    loop.store.add("results", run_id="r1", head=loop.head, scenario=name, passed=0, seconds=1, evidence="",
+                   purpose="search" if name in loop.hidden else "clean",
+                   failures=[{"validator": "scenario", "message": "wrong"}])  # fmt: skip
+    return loop, agents
+
+
+def runs_of(loop, name):
+    """How often a test ran for each purpose, by commit in the order of the run."""
+    found = {}
+    for head, purpose, count in loop.store.rows(
+        "select head, purpose, count(*) from results where scenario = ? group by head, purpose order by min(id)", name
+    ):
+        found.setdefault(head, {})[purpose] = count
+    return list(found.values())
+
+
 def test_a_good_fix_is_proven_reviewed_and_merged(repo, tmp_path):
     loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1, "x": 1}, [{}])
     before = loop.head
@@ -243,6 +264,49 @@ def test_a_failure_that_never_comes_back_does_not_keep_a_hidden_one_from_its_fix
     assert loop.run() == "settled"
     assert [(scenario, state) for scenario, state, _ in state(loop)[0]] == [("b", "parked"), ("x", "merged")]
     assert [role for role, *_ in agents.asked] == ["fixer", "reviewer"]
+
+
+@pytest.mark.parametrize(
+    ("name", "rate", "last"),
+    [
+        ("c", 1, {"others": 1, "clean": 4}),  # as many passes as the test of any bug that always fails
+        ("x", 1, {"hidden": 1, "search": 4}),
+        ("c", 0.5, {"others": 1, "clean": 58}),  # nobody wrote a fix for it, so its rate is not trusted
+    ],
+)
+def test_one_fix_for_two_failed_tests_is_proven_for_both(repo, tmp_path, name, rate, last):
+    loop, agents = failing_beside(repo, tmp_path, {"b": 1, name: rate}, name, [{}])
+    assert loop.run() == "settled"
+    assert [bug[:2] for bug in state(loop)[0]] == [("b", "merged"), (name, "merged")]
+    assert [role for role, *_ in agents.asked] == ["fixer", "reviewer"]
+    old, new = runs_of(loop, name)
+    assert old["confirm"] == 4 and new == last
+    assert "\n  - Passes since the fix for another test\n" in report(loop.store, "r1")
+    # Tests are suggested around a fix, and there was one
+    loop.store.add("suggestions", run_id="r1", bug_id=loop.unstudied()["id"], cases=[])
+    assert loop.unstudied() is None
+
+
+def test_a_test_that_failed_once_beside_another_is_in_the_report(repo, tmp_path):
+    loop, agents = failing_beside(repo, tmp_path, {"b": 1}, "c", [{}])
+    assert loop.run() == "settled"
+    assert [bug[:2] for bug in state(loop)[0]] == [("b", "merged"), ("c", "parked")] and len(agents.asked) == 2
+    said = report(loop.store, "r1")
+    assert "- c: wrong\n  - Not fixed: it failed in 1 of 2" in said and " but in none of the last 20, so no fix" in said
+
+
+def test_a_run_that_ends_before_it_comes_to_a_failed_test_names_it(repo, tmp_path):
+    loop, _ = failing_beside(repo, tmp_path, {"b": 1, "c": 1}, "c", [{}], max_usd=1.5)
+    assert loop.run() == "money limit"
+    assert "- c: wrong\n  - Not confirmed yet\n" in report(loop.store, "r1")
+
+
+def test_a_test_that_still_fails_after_the_fix_for_another_is_measured_again_on_it(repo, tmp_path):
+    loop, _ = failing_beside(repo, tmp_path, {"b": 1, "c": 1}, "c", [{"c": 1}, {}])
+    assert loop.run() == "settled"
+    assert [bug[:2] for bug in state(loop)[0]] == [("b", "merged"), ("c", "merged")]
+    old, new, last = runs_of(loop, "c")
+    assert "confirm" not in old and new["confirm"] == 4 and last == {"new": 5}
 
 
 def test_a_fix_for_a_bug_too_rare_to_measure_is_not_merged(repo, tmp_path):
