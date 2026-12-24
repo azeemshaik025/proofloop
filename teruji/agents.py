@@ -3,6 +3,7 @@
 import json
 import os
 import queue
+import secrets
 import subprocess
 import threading
 import time
@@ -61,14 +62,19 @@ class Agents:
         check_key()
         self.name = f"teruji-{run_id}-agents"
         self.models = {**MODELS, **(models or {})}
+        self.secret = secrets.token_hex(16)
         self.close()
         label = ["--label", f"teruji={self.name}"]
         docker("build", "-q", "-t", "teruji-agent", str(Path(__file__).parent / "agent"))
         docker("network", "create", "--internal", *label, self.name)
+        # The key container's way to the model. On Docker's own network, every container and every build of
+        # this computer could call it
+        docker("network", "create", *label, f"{self.name}-out")
         mount = f"type=bind,src={KEY_FILE},dst=/key,readonly"
         docker(
-            "run", "-d", "--name", f"{self.name}-key", *label, *contained(), "--mount", mount,
-            "teruji-agent", "python", "/opt/keyproxy.py",
+            "run", "-d", "--name", f"{self.name}-key", *label, *contained(), "--network", f"{self.name}-out",
+            "--mount", mount, "-e", "TERUJI_SECRET", "teruji-agent", "python", "/opt/keyproxy.py",
+            env={"TERUJI_SECRET": self.secret},  # not in the command, which every user of this computer can read
         )  # fmt: skip
         docker("network", "connect", "--alias", "models", self.name, f"{self.name}-key")
 
@@ -95,7 +101,6 @@ class Agents:
         ]
         env = {
             "ANTHROPIC_BASE_URL": "http://models:8080",
-            "ANTHROPIC_API_KEY": "added-by-the-proxy",
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "DISABLE_AUTOUPDATER": "1",
         }
@@ -145,7 +150,7 @@ class Agents:
         try:
             with (notes / "transcript.jsonl").open("a") as transcript:
                 transcript.write(json.dumps({"event": "job", **job}) + "\n")
-                process.stdin.write(json.dumps(job) + "\n")
+                process.stdin.write(json.dumps({**job, "secret": self.secret}) + "\n")
                 process.stdin.flush()
                 while (line := lines.get(timeout=max(1, deadline - time.monotonic()))) is not None:
                     transcript.write(line)

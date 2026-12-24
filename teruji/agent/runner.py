@@ -3,6 +3,7 @@
 import asyncio
 import dataclasses
 import json
+import os
 import sys
 
 from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, create_sdk_mcp_server, query, tool
@@ -20,6 +21,7 @@ async def try_change(_args):
 
 async def main() -> None:
     job = json.loads(sys.stdin.readline())
+    os.environ["ANTHROPIC_API_KEY"] = job["secret"]  # the key container passes on only the calls that carry it
     servers, tools = {}, list(job["tools"])
     if job["can_try"]:
         servers["app"] = create_sdk_mcp_server("app", tools=[tool("try_change", job["try_text"], {})(try_change)])
