@@ -1,6 +1,6 @@
 version = 1
 revision = 3
-requires-python = ">=3.13"
+requires-python = ">=3.13.4"
 
 [options]
 exclude-newer = "2026-12-16T06:31:53.567653Z"
@@ -69,8 +69,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.3" },
-    { name = "pyyaml", specifier = ">=6.0" },
+    { name = "psycopg", extras = ["binary"], specifier = "==3.3.10" },
+    { name = "pyyaml", specifier = "==6.0.4" },
 ]
 
 [package.metadata.requires-dev]
