@@ -611,6 +611,7 @@ def test_the_guide_names_the_ways_out_that_a_test_run_needs(monkeypatch, capsys)
     assert "what the app writes on purpose even for a request that it refuses" in guide
     assert "let an earlier step make that request" in guide and "once the app is up, and that writes nothing" in guide
     assert '`migrate: ""`' in guide and "format: 1" in guide and "kind: api-backend" in guide
+    assert "no real key or password in this file. The app has no internet, so a made-up one will do" in guide
     assert "If the project's own file is out of date, the check says so once and goes on without it." in guide
     assert "it starts the app on 127.0.0.1, where no request from outside the container reaches it" in guide
     assert "Before the first check, read how the app picks the address it listens on" in guide
