@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from teruji.agents import KEY_FILE, SUMMARY, Agents
+from teruji.agents import KEY_FILE, SUMMARY, Agents, outlived
 from teruji.kit import SetupError, docker, remove, sweep
 
 pytestmark = pytest.mark.docker
@@ -366,7 +366,10 @@ def test_a_conversation_costs_what_the_key_container_counted(folders, made_up_ke
         model = stand_in_for_the_model(agents, COUNTING, limit=1_000_000)
         answer = say_hello(agents, folders, max_turns=5)
         calls = docker("logs", model).stderr.count("call")
+        # What another Teruji finds if this one is killed now
+        assert outlived("agent-count").counted() == agents.counted() == {agents.models["fixer"]: 0.012}
     assert (answer.data, answer.problem, answer.usd, calls) == ({"summary": "hello"}, "", 0.012, 2)
+    assert outlived("agent-count") is None
 
 
 def test_the_key_container_refuses_calls_when_the_money_is_used_up(folders, made_up_key):

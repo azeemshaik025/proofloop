@@ -14,4 +14,4 @@ After a crash, `teruji run --resume` redoes the unfinished step from a clean sta
 
 ## Consequences
 
-A crash during an LLM call repeats that call and its cost.
+A crash during an LLM call repeats that call and its cost. `--resume` reads what the lost call cost from the key container, if no other Teruji has removed it by then.

@@ -10,6 +10,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from teruji.agent import keyproxy
@@ -310,3 +311,14 @@ class Agents:
         data = result["data"] if done else None
         capped = result["outcome"] == "error_max_budget_usd"
         return Answer(data, problem, **used, capped=capped)
+
+
+def outlived(run_id: str, models: dict[str, str] | None = None) -> Agents | None:
+    """The agents of a run whose Teruji was killed, only for `counted`. None if their key container is gone."""
+    agents = object.__new__(Agents)
+    agents.name, agents.models = f"teruji-{run_id}-agents", {**MODELS, **(models or {})}
+    made = docker("inspect", "-f", "{{.Created}}", f"{agents.name}-key", check=False).stdout.strip()
+    if not made:
+        return None
+    agents.started = datetime.fromisoformat(made).timestamp()
+    return agents
