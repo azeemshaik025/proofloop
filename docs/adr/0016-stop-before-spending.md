@@ -1,6 +1,6 @@
 # 16. Stop before spending money
 
-Date: 2026-12-24. Status: accepted.
+Date: 2026-12-24. Status: accepted. Partly replaced by [record 23](0023-ask-what-the-project-is.md).
 
 ## Context
 

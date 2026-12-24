@@ -618,7 +618,9 @@ def test_the_check_says_what_to_ask_what_waits_and_how_to_start(repo, folder, ru
 
     def teruji(*args):
         monkeypatch.setattr("sys.argv", ["teruji", *args])
-        return main(), " ".join(capsys.readouterr().out.split())
+        code, text = main(), " ".join(capsys.readouterr().out.split())
+        assert "Is that right?" not in text  # the profile knows the kind, so no check and no run asks for it
+        return code, text
 
     def said(command, *args):
         return teruji("profile", command, str(folder), *map(str, args))
@@ -631,6 +633,7 @@ def test_the_check_says_what_to_ask_what_waits_and_how_to_start(repo, folder, ru
 
     monkeypatch.setattr(cli, "run_pack", run_pack)
     monkeypatch.setattr(cli, "ready", lambda say: None)
+    monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("a check or a run waits for an answer"))
     code, text = said("check", "--repo", repo.path)
     assert code == 1 and "ASK A PERSON about 5 of these 12 promises" in text
     assert "Put the other 7 aside" in text and f"teruji profile later '{folder}'" in text
@@ -680,7 +683,7 @@ def test_the_profile_says_what_the_project_is_and_its_word_comes_first(repo, com
         ({"kind": None}, "app.yaml: needs `kind`. "),
         ({"kind": None, "format": None}, "app.yaml: needs `format` and `kind`. "),
         ({"kind": "banana"}, "app.yaml: `kind` must be one of api-backend, wallet-frontend, web-frontend, not banana"),
-        ({"kind": "web-frontend"}, "web-frontend is not supported yet, only api-backend."),
+        ({"kind": "web-frontend"}, "Teruji cannot test a web frontend yet, only an API backend."),
         ({"format": 2}, "app.yaml: format 2 is not supported, only 1"),
         ({"stack": "go"}, "app.yaml: `stack` must hold"),
         ({"without": "redis"}, "app.yaml: `without` must be a list"),
@@ -701,6 +704,7 @@ def test_what_the_profile_says_about_the_project_must_hold(repo, commit, folder,
     say_in_app(folder, **said)
     done = check_profile(folder, repo)
     assert message in done.must and not done.ready and app["tries"] == []
+    assert "--kind None" not in done.must
 
 
 def test_the_check_knows_every_key_that_the_guide_shows(repo, commit, folder, app):
@@ -721,7 +725,8 @@ def test_a_kind_that_the_code_does_not_show_is_said_and_stays(repo, commit, fold
 def test_a_service_that_teruji_lacks_stops_the_check_unless_the_app_runs_without_it(repo, commit, folder, app):
     commit(package__json='{"dependencies": {"express": "1", "pg": "8", "redis": "5"}}')
     done = check_profile(folder, repo)
-    assert "redis is not supported yet" in done.must and "teruji profile look" in done.must and app["tries"] == []
+    assert "redis is not supported yet" in done.must and app["tries"] == []
+    assert "`teruji profile look --kind api-backend` says the same" in done.must  # so that nobody is asked again
     say_in_app(folder, without=["redis"])
     assert check_profile(folder, repo).ready
 

@@ -42,12 +42,12 @@ TESTS = (
 ## app.yaml
 
 ```yaml
-format: 1                   # with `kind` and `stack`: the lines that `look` prints. Correct what is wrong in them
-kind: api-backend
+format: 1                   # `look` prints this line and the next two. Correct what is wrong in `stack`
+kind: api-backend           # what the person said
 stack: {language: python, framework: django, database: postgresql, migrations: django}
 docs: ["docs/api.md: Orders"]   # the pages, or parts of them in quotes, that the promises come from
 port: 8000                  # the port the container listens on
-health: /api/items          # a GET that answers below 500 once the app is up
+health: /api/items          # a GET that answers below 500 once the app is up, and that writes nothing
 openapi: docs/openapi.yml   # path in the repository
 migrate: python manage.py migrate   # run in the app's container on an empty database
 seed: python manage.py seed         # leave out if there is none
@@ -61,9 +61,12 @@ prelude:                    # named steps such as logins. A test that mentions o
 The app runs from the repository's Dockerfile, or from one beside app.yaml, and has PostgreSQL but no internet. If \
 the seed has no users, let the prelude steps register them. An app that migrates when it starts has `migrate: ""`.
 
-A refused request must change nothing in the database, and two fresh starts must leave the same data. Where the app \
-does either on purpose, such as a count of failed logins or an admin with a random password, name those tables. They \
-are then not watched: `ignore_tables: [login_attempts]`.
+A refused request must change nothing in the database, and two fresh starts must leave the same data. Before the \
+first check, see in the code what the app writes on purpose even for a request that it refuses, such as a count of \
+failed logins or a cache of sessions, and what differs on each start, such as an admin with a random password. Name \
+those tables and no others, because they are then not watched: `ignore_tables: [login_attempts]`. If the app creates \
+something at a user's first request, such as a personal folder, let an earlier step make that request, so that the \
+refused one changes nothing.
 
 repo.md: what the app does and what the seed creates, in under 100 words.
 
@@ -124,6 +127,10 @@ hidden:
 """
     + STEPS
     + """
+
+Only `application/json`, `application/x-www-form-urlencoded` and `multipart/form-data` take a body of keys and values. \
+For every other type the body is text, also when it holds JSON: \
+`body: {application/merge-patch+json: '{"address": "2 Side Street"}'}`.
 
 ## What the check does
 

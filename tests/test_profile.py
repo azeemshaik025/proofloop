@@ -3,10 +3,12 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 from contextlib import nullcontext
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -224,6 +226,7 @@ def test_an_api_file_that_is_out_of_date_is_replaced_by_one_that_judges_nothing(
 
 class Refuses(BaseHTTPRequestHandler):
     def do_POST(self):
+        self.server.got = self.rfile.read(int(self.headers["Content-Length"])).decode()
         self.send_response(409)
         self.send_header("Content-Length", "2")
         self.end_headers()
@@ -233,14 +236,15 @@ class Refuses(BaseHTTPRequestHandler):
         pass
 
 
-def test_runn_accepts_every_answer_with_the_file_that_judges_nothing(tmp_path):
+def arrives(tmp_path, body):
+    """What a server gets from the real runn, with the API file that judges nothing."""
     runn = shutil.which("runn", path=os.pathsep.join([os.environ["PATH"], str(TOOLS), str(CACHE / "bin")]))
     if not runn:
         pytest.skip("runn is not installed")
     server = HTTPServer(("127.0.0.1", 0), Refuses)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     (tmp_path / "openapi.yml").write_text(json.dumps(draft.BLIND))
-    request = {"/a/b/c?page=2": {"post": {"body": {"application/json": {"x": 1}}}}}
+    request = {"/a/b/c?page=2": {"post": {"body": body}}}
     http = {
         "endpoint": f"http://127.0.0.1:{server.server_port}",
         "skipValidateRequest": True,
@@ -257,6 +261,16 @@ def test_runn_accepts_every_answer_with_the_file_that_judges_nothing(tmp_path):
     )
     server.shutdown()
     assert done.returncode == 0, done.stdout + done.stderr
+    return server.got
+
+
+def test_runn_accepts_every_answer_with_the_file_that_judges_nothing(tmp_path):
+    assert json.loads(arrives(tmp_path, {"application/json": {"x": 1}})) == {"x": 1}
+
+
+def test_the_guide_shows_how_to_write_a_body_that_runn_takes_only_as_text(tmp_path):
+    body = yaml.safe_load(re.search(r"`body: (\{application/merge-patch.*?)`", guide.TESTS)[1])
+    assert arrives(tmp_path, body) == '{"address": "2 Side Street"}'
 
 
 @pytest.mark.parametrize(
@@ -350,6 +364,7 @@ def run(monkeypatch, *args, answer="n"):
 
     monkeypatch.setattr(cli, "Agents", spend)
     monkeypatch.setattr(cli, "ready", lambda say: None)
+    monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: True))
     monkeypatch.setattr("builtins.input", lambda question: ASKED.append(question) or answer)
     monkeypatch.setattr("sys.argv", ["teruji", "profile", *map(str, args)])
     return main()
@@ -387,7 +402,7 @@ def test_money_is_spent_only_after_a_yes(backend, tmp_path, monkeypatch, capsys)
     assert run(monkeypatch, "look", backend.path, "--without", "redis") == 0
     args = ["write", backend.path, tmp_path / "out", "--without", "redis"]
     assert run(monkeypatch, *args) == 1
-    assert "Have the profile written by AI, for at most $" in ASKED[-1]
+    assert f"{SEEN}. Is that right, and shall the model write a profile for it?" in ASKED[-1]
     capsys.readouterr()
     with pytest.raises(SystemExit):
         run(monkeypatch, "write", "--help")
@@ -423,16 +438,90 @@ def test_a_chosen_kind_is_compared_with_the_code(backend, monkeypatch, capsys):
     assert "You chose" not in capsys.readouterr().out
 
 
-def test_a_kind_that_teruji_has_never_heard_of_is_refused(backend, monkeypatch, capsys):
-    with pytest.raises(SystemExit):
-        run(monkeypatch, "look", backend.path, "--kind", "banana")
-    assert "invalid choice: 'banana'" in capsys.readouterr().err
-
-
-def test_a_look_ends_with_what_to_tell_the_person_and_what_the_profile_starts_with(backend, monkeypatch, capsys):
-    assert run(monkeypatch, "look", backend.path, "--without", "redis") == 0
+@pytest.mark.parametrize(
+    ("kind", "words"), [("web-frontend", "a web frontend"), ("iOS app", 'a project of the kind "ios-app"')]
+)
+def test_who_names_another_kind_hears_that_it_cannot_be_tested_yet(backend, monkeypatch, capsys, kind, words):
+    assert run(monkeypatch, "look", backend.path, "--without", "redis", "--kind", kind) == 1
     text = capsys.readouterr().out
-    assert "Teruji sees an API backend in JavaScript (Express) with PostgreSQL." in text
+    assert f"Teruji cannot test {words} yet, only an API backend." in text
+    assert "--kind" not in text and "format: 1" not in text
+
+
+@pytest.mark.parametrize(
+    ("package", "question"),
+    [
+        (
+            '{"dependencies": {"next": "1", "pg": "8"}}',
+            "whatever else it has. Here it sees a web frontend in JavaScript (Next) with PostgreSQL, because it found "
+            "next in package.json. Is that right? If not, what is it?",
+        ),
+        ('{"dependencies": {"lodash": "1"}}', "whatever else it has. What kind of project is this?"),
+    ],
+)
+def test_a_person_is_asked_too_when_teruji_sees_no_api_backend(
+    backend, tmp_path, monkeypatch, capsys, package, question
+):
+    (tmp_path / "src/package.json").write_text(package)
+    backend.set_branch("main", backend.commit(None, tmp_path / "src", "Another project"))
+    assert run(monkeypatch, "look", backend.path) == 1
+    text = " ".join(capsys.readouterr().out.split())
+    assert question in text and "wait for their answer" in text and "format: 1" not in text
+    run(monkeypatch, "look", backend.path, "--kind", "api-backend")
+    text = capsys.readouterr().out
+    assert ("format: 1" in text) == ("pg" in package) and "wait for" not in text
+
+
+def test_the_question_says_once_that_the_framework_is_not_known(backend, tmp_path, monkeypatch, capsys):
+    (tmp_path / "src/package.json").write_text("{}")
+    (tmp_path / "src/go.mod").write_text("require github.com/lib/pq v1.10.0\n")
+    backend.set_branch("main", backend.commit(None, tmp_path / "src", "Another project"))
+    assert run(monkeypatch, "look", backend.path, "--without", "redis") == 0
+    assert (
+        "Here it sees an API backend in Go with PostgreSQL, on a framework that Teruji does not know, because it found "
+        "a database driver in go.mod. Is that right? If not, what is it?"
+    ) in capsys.readouterr().out
+
+
+def test_what_stops_the_project_comes_before_the_question(backend, monkeypatch, capsys):
+    assert run(monkeypatch, "look", backend.path) == 1
+    text = capsys.readouterr().out
+    assert "add --without redis" in text and "Is that right?" not in text
+
+
+@pytest.mark.parametrize("command", [["look"], ["write", "out"]])
+def test_without_a_terminal_nothing_waits_for_an_answer(backend, tmp_path, command):
+    name, *more = command
+    args = [sys.executable, "-m", "teruji.cli", "profile", name, str(backend.path), *more, "--without", "redis"]
+    silent, open_end = os.pipe()  # nobody writes into it, and it stays open
+    try:
+        done = subprocess.run(args, stdin=silent, cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    finally:
+        os.close(silent)
+        os.close(open_end)
+    if name == "look":
+        assert done.returncode == 0 and "Is that right?" in done.stdout
+    else:
+        assert done.returncode == 2 and "nobody can say yes" in done.stderr and "Traceback" not in done.stderr
+
+
+SEEN = "Teruji sees an API backend in JavaScript (Express) with PostgreSQL"
+
+
+def test_a_look_asks_the_person_what_the_project_is_and_goes_on_only_with_the_answer(backend, monkeypatch, capsys):
+    look = ["look", backend.path, "--without", "redis"]
+    assert run(monkeypatch, *look) == 0
+    text = " ".join(capsys.readouterr().out.split())
+    assert (
+        "Teruji tests only the API of a project, whatever else it has. Here it sees an API backend in JavaScript "
+        "(Express) with PostgreSQL, because it found express in package.json. Is that right? If not, what is it?"
+    ) in text
+    assert "wait for their answer" in text and "format: 1" not in text
+    # Agents took the answer "a web app, it has an API too" for the kind, and gave up on an API that can be tested
+    assert "add --kind to the same command: api-backend if they say that it has an API, or else the kind" in text
+    assert run(monkeypatch, *look, "--kind", "API backend") == 0
+    text = capsys.readouterr().out
+    assert "Is that right?" not in text
     stack = {"language": "javascript", "framework": "express", "database": "postgresql", "migrations": None}
     lines = {"format": 1, "kind": "api-backend", "stack": stack, "without": ["redis"]}
     assert yaml.safe_load(text[text.index("format: 1") :]) == lines
@@ -441,7 +530,7 @@ def test_a_look_ends_with_what_to_tell_the_person_and_what_the_profile_starts_wi
 def test_a_look_names_what_the_project_lacks_in_the_words_of_the_guide(repo, tmp_path, monkeypatch, capsys):
     (tmp_path / "src/package.json").write_text('{"dependencies": {"express": "1", "pg": "8"}}')
     repo.set_branch("main", repo.commit(None, tmp_path / "src", "Bare"))
-    assert run(monkeypatch, "look", repo.path) == 0
+    assert run(monkeypatch, "look", repo.path, "--kind", "api-backend") == 0
     text = capsys.readouterr().out
     assert "The project has no Dockerfile in its top folder and no OpenAPI 3 file." in text
     assert "`teruji profile guide tests` says how" in text and "without:" not in text
@@ -459,6 +548,8 @@ def test_the_guide_names_the_ways_out_that_a_test_run_needs(monkeypatch, capsys)
     assert run(monkeypatch, "guide", "tests") == 0
     guide = " ".join(capsys.readouterr().out.split())
     assert "is used in place of the project's own" in guide and "`ignore_tables: [login_attempts]`" in guide
+    assert "what the app writes on purpose even for a request that it refuses" in guide
+    assert "let an earlier step make that request" in guide and "once the app is up, and that writes nothing" in guide
     assert '`migrate: ""`' in guide and "format: 1" in guide and "kind: api-backend" in guide
     assert "If the project's own file is out of date, the check says so once and goes on without it." in guide
     assert "it starts the app on 127.0.0.1, where no request from outside the container reaches it" in guide
@@ -498,8 +589,10 @@ def test_the_guide_prints_the_whole_skill_and_its_parts(monkeypatch, capsys):
     steps = shown[0]
     assert steps.startswith("# Write a Teruji profile") and "`guide promises`" in steps and "`guide tests`" in steps
     # What `look` and `check` print for the agent to pass on
-    for said in ("the lines that `look` printed", '"Teruji sees', "about 20 promises", "what the profile covers"):
+    for said in ("the lines that `look` printed", "what kind of project this is", "about 20 promises", "covers"):
         assert said in steps
+    assert steps.index("wait for their answer") < steps.index("Write its `app.yaml`")
+    assert "`--kind api-backend` if they say that it has an API" in steps
     assert "a request to the app can show" in shown[1] and "## app.yaml" in shown[2]
 
 
