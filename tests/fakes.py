@@ -18,7 +18,7 @@ class FakeScenario:
     desc: str = "It is right"
 
 
-TRAFFIC = [{"step": "proof", "status": 200, "body": {}, "race": False}]
+TRAFFIC = [{"step": "proof", "method": "GET", "path": "/proof", "status": 200, "body": {}, "race": False}]
 # What every run leaves behind, where the code that comes back to a saved result reads it
 EVIDENCE = tempfile.TemporaryDirectory()
 (Path(EVIDENCE.name) / "traffic.json").write_text(json.dumps(TRAFFIC))
