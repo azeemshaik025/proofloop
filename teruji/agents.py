@@ -65,7 +65,11 @@ class Agents:
         self.secret = secrets.token_hex(16)
         self.close()
         label = ["--label", f"teruji={self.name}"]
-        docker("build", "-q", "-t", "teruji-agent", str(Path(__file__).parent / "agent"))
+        # On Linux a container sees who owns a file, so an agent has the user number of the person who runs Teruji
+        self.user = os.getuid()
+        self.image = f"teruji-agent:{self.user}"
+        folder = str(Path(__file__).parent / "agent")
+        docker("build", "-q", "-t", self.image, "--build-arg", f"USER_ID={self.user}", folder)
         docker("network", "create", "--internal", *label, self.name)
         # The key container's way to the model. On Docker's own network, every container and every build of
         # this computer could call it
@@ -73,7 +77,7 @@ class Agents:
         mount = f"type=bind,src={KEY_FILE},dst=/key,readonly"
         docker(
             "run", "-d", "--name", f"{self.name}-key", *label, *contained(), "--network", f"{self.name}-out",
-            "--mount", mount, "-e", "TERUJI_SECRET", "teruji-agent", "python", "/opt/keyproxy.py",
+            "--mount", mount, "-e", "TERUJI_SECRET", self.image, "python", "/opt/keyproxy.py",
             env={"TERUJI_SECRET": self.secret},  # not in the command, which every user of this computer can read
         )  # fmt: skip
         docker("network", "connect", "--alias", "models", self.name, f"{self.name}-key")
@@ -106,11 +110,11 @@ class Agents:
         }
         return [
             "docker", "run", "-i", "--rm", "--name", container, "--label", f"teruji={self.name}",
-            "--network", self.name, "--read-only", "--tmpfs", "/tmp", "--tmpfs", "/home/agent:uid=1000",
+            "--network", self.name, "--read-only", "--tmpfs", "/tmp", "--tmpfs", f"/home/agent:uid={self.user}",
             *contained("2g"),
             *(x for m in mounts for x in ("--mount", m)),
             *(x for k, v in env.items() for x in ("-e", f"{k}={v}")),
-            "teruji-agent", "python", "-u", "/opt/runner.py",
+            self.image, "python", "-u", "/opt/runner.py",
         ]  # fmt: skip
 
     def ask(
