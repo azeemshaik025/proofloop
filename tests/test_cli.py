@@ -8,9 +8,10 @@ import sqlite3
 import subprocess
 import sys
 import time
-from contextlib import closing
+from contextlib import closing, nullcontext
 from importlib.metadata import distribution
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -22,6 +23,7 @@ from teruji.repo import Repo
 from teruji.store import SCHEMA, Store
 
 ROOT = Path(__file__).parent.parent
+RUN_PACK = cli.run_pack
 
 
 @pytest.mark.parametrize(("given", "limit"), [([], 2), (["--max-usd", "5"], 5)])
@@ -421,6 +423,65 @@ def test_a_kill_ends_teruji_like_ctrl_c(tmp_path):
     )
     done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=20)
     assert (done.returncode, done.stderr) == (143, "")
+
+
+class Counting:
+    """The agents of a run, without Docker. Their key container counts what a call cost, until it is removed."""
+
+    started = 0
+
+    def __init__(self, run_id, models, *, max_usd):
+        self.cost = {"m": 1.25}
+        LIMITS.append(max_usd)
+
+    def counted(self):
+        return self.cost
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.cost = {}
+
+
+LIMITS = []  # what each of them may spend
+
+
+@pytest.fixture
+def fixing(running, tmp_path, monkeypatch):
+    """`teruji run --fix` up to its loop, which the person stops at once."""
+
+    def loop(*given):
+        raise KeyboardInterrupt
+
+    (tmp_path / "key").write_text("x")
+    monkeypatch.setattr(agents, "KEY_FILE", tmp_path / "key")
+    monkeypatch.setattr(agents, "docker", lambda *command, **how: SimpleNamespace(stdout=""))
+    own = {"run_pack": RUN_PACK, "Kit": lambda *given: nullcontext(), "Agents": Counting, "Loop": loop}
+    for name, value in own.items():
+        monkeypatch.setattr(cli, name, value)
+    LIMITS.clear()
+    return running
+
+
+@pytest.mark.parametrize(("counted", "cost"), [({"m": 1.25}, "$1.25"), (None, "$0.00")], ids=["", "cannot be read"])
+def test_a_stopped_run_says_what_a_call_cost_that_nobody_got_an_answer_to(fixing, monkeypatch, capsys, counted, cost):
+    _, call = fixing
+    monkeypatch.setattr(Counting, "counted", lambda self: counted and self.cost)
+    assert call("--fix") == 130
+    said = capsys.readouterr()
+    assert f"0 runs of 0 tests in 0 minutes, {cost}." in said.out and "Traceback" not in said.err
+
+
+def test_a_run_goes_on_after_a_kill_with_what_is_left_of_its_limit(fixing, monkeypatch):
+    repo, call = fixing
+    assert call("--fix", "--max-usd", "5") == 130
+    # It went on, and was killed. The key container from then is still there
+    left = {"inspect": "2999-01-01T00:00:00Z", "logs": '{"caller": "x", "millionths": 500000}'}
+    monkeypatch.setattr(agents, "docker", lambda command, *_, **__: SimpleNamespace(stdout=left[command]))
+    run_id = Store(repo.path / "state").row("select id from runs")["id"]
+    assert call("--resume", run_id) == 130
+    assert LIMITS == [5, 5 - 1.25 - 0.5]
 
 
 def test_a_run_that_is_working_is_not_continued_by_a_second_process(running, capsys):

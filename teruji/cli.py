@@ -7,7 +7,7 @@ import sys
 import termios
 import time
 import traceback
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import asdict, fields
 from pathlib import Path
 from shlex import quote
@@ -16,7 +16,7 @@ from threading import Event, Thread
 from teruji import demo, github, page
 from teruji.agents import MODELS, Agents, check_key
 from teruji.check import check
-from teruji.fix import Fixer
+from teruji.fix import Fixer, recover, unfinished
 from teruji.kit import CACHE, AppWontStart, Kit, SetupError
 from teruji.loop import STOP, Loop, Settings
 from teruji.pack import Pack, PackError, profile_of
@@ -241,6 +241,8 @@ def run_pack(
     suggest: bool = False,
 ) -> str:  # fmt: skip
     settings = Settings(**json.loads(store.row("select settings from runs where id = ?", run_id)["settings"]))
+    if fix:
+        recover(store, run_id, models)  # before the Kit, which removes what a killed Teruji left in Docker
     left = settings.max_usd - store.spent(run_id)
     with (
         Kit(pack, run_id, work / "evidence") as kit,
@@ -248,7 +250,12 @@ def run_pack(
     ):
         fixer = Fixer(agents, pack.rules, pack.app["source"]) if fix else None
         suggester = Suggester(agents, pack) if fix and suggest else None
-        return Loop(store, run_id, kit, repo, pack.scenarios, work, fixer, pack.hidden, suggester).run()
+        try:
+            return Loop(store, run_id, kit, repo, pack.scenarios, work, fixer, pack.hidden, suggester).run()
+        finally:
+            if fix:
+                with suppress(Exception):  # a person has to see the first error
+                    unfinished(store, run_id, agents)
 
 
 def cmd_report(args) -> int:
