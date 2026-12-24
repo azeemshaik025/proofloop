@@ -248,7 +248,7 @@ def failed_test(store: Store, bug) -> list[str]:
         out.append(f"  - Cost: ${spent:.2f}")
     attempts = store.rows("select * from attempts where bug_id = ? order by id", bug["id"])
     if bug["state"] == "merged" and not attempts:
-        out.append("  - Passes since the fix for another test")
+        out.append("  - Passes now, after the fix for another test")
     for a in attempts:
         detail = " ".join((a["reason"] or a["summary"] or "").split())
         out.append(f"  - Attempt {a['fixer']}.{a['round']}: {a['state']}{'. ' + short(detail, 300) if detail else ''}")

@@ -281,7 +281,7 @@ def test_one_fix_for_two_failed_tests_is_proven_for_both(repo, tmp_path, name, r
     assert [role for role, *_ in agents.asked] == ["fixer", "reviewer"]
     old, new = runs_of(loop, name)
     assert old["confirm"] == 4 and new == last
-    assert "\n  - Passes since the fix for another test\n" in report(loop.store, "r1")
+    assert "\n  - Passes now, after the fix for another test\n" in report(loop.store, "r1")
     # Tests are suggested around a fix, and there was one
     loop.store.add("suggestions", run_id="r1", bug_id=loop.unstudied()["id"], cases=[])
     assert loop.unstudied() is None
