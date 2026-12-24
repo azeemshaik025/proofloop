@@ -33,6 +33,34 @@ def test_a_good_fix_is_proven_reviewed_and_merged(repo, tmp_path):
     assert clean == 2 * 4
 
 
+@pytest.mark.parametrize("blind", ["b", "x"])  # the test of the bug, and a hidden test of its promise
+def test_a_fix_is_not_merged_when_a_test_that_proves_it_notices_no_false_answer(repo, tmp_path, blind):
+    loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1}, [{}])
+    loop.kit.blind = {blind}
+    assert loop.run() == "settled"
+    reason = f"the test {blind} proves nothing: it still passes when the body and the headers of proof are false"
+    assert state(loop) == ([("b", "parked", reason)], [(1, 1, "proposed", None)])
+    assert [role for role, *_ in agents.asked] == ["fixer"]  # the test is at fault, so nobody is asked again
+    with pytest.raises(RuntimeError):
+        repo.sha("stabilized")
+
+
+def test_a_test_is_asked_once_in_a_run_whether_it_notices_a_false_answer(repo, tmp_path):
+    loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1, "c": 1}, [{"c": 1}, {}], workers=1)
+    real, falsified = loop.kit.run, []
+
+    def run(scenario, build, tamper=None):
+        if tamper:
+            falsified.append(scenario.id)
+        return real(scenario, build, tamper)
+
+    loop.kit.run = run
+    loop.run()
+    assert [b[:2] for b in state(loop)[0]] == [("b", "merged"), ("c", "merged")]
+    # The status and the body of each. The second fix needs the hidden tests x and y again, and they are not asked again
+    assert sorted(falsified) == ["b", "b", "c", "c", "x", "x", "y", "y"]
+
+
 def test_special_casing_the_failing_input_is_caught_by_a_hidden_variant(repo, tmp_path):
     loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1, "x": 1}, [{"x": 1}, {}])
     loop.run()
@@ -258,11 +286,11 @@ def test_one_failed_start_does_not_reject_a_good_fix(repo, tmp_path):
     loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1}, [{}])
     real, failed = loop.kit.run, []
 
-    def run(scenario, build):
+    def run(scenario, build, **how):
         if not build and not failed:
             failed.append(1)
             raise BadBuild("start failed: no answer")
-        return real(scenario, build)
+        return real(scenario, build, **how)
 
     loop.kit.run = run
     loop.run()
@@ -273,10 +301,10 @@ def test_an_older_failure_seen_while_proving_becomes_its_own_bug(repo, tmp_path)
     loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1, "c": 1}, [{"c": 1}, {}], workers=1)
     real = loop.kit.run
 
-    def run(scenario, build):
+    def run(scenario, build, **how):
         # After the first merge `c` would pass a clean run, as a rare failure can
         clean = loop.head != start and not loop.store.row("select 1 from bugs where state = 'open'")
-        return real(scenario, {} if clean else build)
+        return real(scenario, {} if clean else build, **how)
 
     start, loop.kit.run = loop.head, run
     loop.run()
