@@ -115,6 +115,8 @@ class Suggester:
 
         def look(path: Path) -> dict:
             case = {"name": path.stem, "file": path.name}
+            if path.is_symlink():  # on this computer it leads to another file than in the container
+                return {**case, "problem": "it is a link. Write the file itself"}
             if found := file_problems(path, self.pack.rules):
                 return {**case, "problem": "; ".join(found)}
             data = read_yaml(path)
