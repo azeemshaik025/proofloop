@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 
 import pytest
 from fakes import FakeKit, FakeScenario, app, make_fixing_loop, make_loop
@@ -343,6 +344,30 @@ def test_fixers_that_work_side_by_side_share_what_is_left(repo, tmp_path):
     loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1}, [{}, {}], max_usd=4, fixers=2)
     loop.run()
     assert agents.limits[:2] == [("fixer", 2)] * 2
+
+
+def test_a_fixer_whose_calls_break_takes_nothing_from_the_one_beside_it(repo, tmp_path):
+    lost = ModelError("the model API answered 529", Answer(None, "529", 0.25, 0.25, 1, "s1", "fake"))
+
+    def turn(work):
+        if work.parent.parent.name == "1-1":
+            raise lost
+        (work / "app/main.py").write_text("BUGS = {}")
+
+    loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1}, [turn] * 3, fixers=2)
+    assert loop.run() == "stopped: ModelError: the model API answered 529"
+    assert loop.store.spent("r1") == 0.25 + 0.25 + 1
+    assert state(loop)[1] == [(1, 1, "new", None), (2, 1, "proposed", None)]
+
+
+def test_fixers_that_work_side_by_side_leave_the_store_to_the_thread_of_the_run(repo, tmp_path):
+    store = Store(tmp_path / "runs")
+    path = store.row("pragma database_list")["file"]
+    store.db = sqlite3.connect(path, isolation_level=None)  # this one refuses every other thread
+    store.db.row_factory = sqlite3.Row
+    loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1}, [{}, {}], store=store, fixers=2)
+    assert loop.run() == "settled"
+    assert state(loop)[0] == [("b", "merged", None)]
 
 
 @pytest.mark.parametrize(

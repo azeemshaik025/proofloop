@@ -1,3 +1,4 @@
+import _thread
 import json
 import sys
 import threading
@@ -5,10 +6,10 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from fakes import make_loop
+from fakes import make_fixing_loop, make_loop
 
 from teruji import agents
-from teruji.agents import Agents, ModelError
+from teruji.agents import STOPPED, Agents, Answer, ModelError
 from teruji.loop import STOP, StopRun
 
 
@@ -68,3 +69,24 @@ def test_nothing_is_tried_again_after_teruji_was_stopped(stop, repo, tmp_path):
             loop.trusted(breaks)
         assert len(calls) == tries
         stop()
+
+
+def test_a_stop_keeps_what_every_fixer_did_and_cost_until_then(stop, repo, tmp_path):
+    done = threading.Event()
+
+    def turn(work):
+        if work.parent.parent.name == "1-1":
+            done.wait(60)
+            stop()
+            _thread.interrupt_main()  # the Ctrl-C, which only the thread of the run gets
+            raise ModelError(STOPPED, Answer(None, STOPPED, 0.25, 0.25, 1, "s1", "fake"))
+        (work / "app/main.py").write_text("BUGS = {}")
+        done.set()
+
+    loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1}, [turn] * 2, fixers=2)
+    with pytest.raises(KeyboardInterrupt):
+        loop.run()
+    costs = loop.store.rows("select usd, detail from costs order by usd")
+    assert [tuple(c) for c in costs] == [(0.25, STOPPED), (1, "")]
+    tries = loop.store.rows("select fixer, state from attempts order by fixer")
+    assert [tuple(t) for t in tries] == [(1, "new"), (2, "proposed")]
