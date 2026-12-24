@@ -1,9 +1,21 @@
 import os
+import shutil
 import subprocess
 
 import pytest
 
 from teruji.repo import Repo, RepoError
+
+
+def checkout(path, files):
+    """A folder with these files in their first commit, made by git alone."""
+    path.mkdir(parents=True, exist_ok=True)
+    for name, body in files.items():
+        (path / name).write_bytes(body)
+    for command in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "First version"]):
+        subprocess.run(["git", "-C", path, *command], check=True, capture_output=True)
+    (path / ".git/hooks").mkdir(exist_ok=True)
+    return Repo(path)
 
 
 def test_commit_records_edits_deletes_and_links(repo, tmp_path):
@@ -35,6 +47,7 @@ def test_a_link_that_leaves_the_project_is_refused_in_one_sentence(repo, tmp_pat
     ):
         repo.export(new, tmp_path / "out")
     assert not (tmp_path / "out").exists()
+    assert not list(tmp_path.glob(".partial-*"))
 
 
 def test_a_computer_without_git_is_told_so(repo, tmp_path, monkeypatch):
@@ -54,6 +67,125 @@ def test_a_copy_has_every_file_as_it_is(repo, tmp_path):
     assert (copy / "version.txt").read_text() == "$Format:%H$\n"
     less = repo.export(repo.sha("main"), tmp_path / "less", skip=lambda name: name == "README.md")
     assert (less / "app/main.py").is_file() and not (less / "README.md").exists()
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        "[core]\n\tautocrlf = input\n",
+        "[core]\n\tautocrlf = true\n",
+        '[filter "own"]\n\tclean = tr a-z n-za-m\n\tsmudge = tr a-z n-za-m\n',
+        '[filter "own"]\n\tclean = false\n\tsmudge = false\n\trequired = true\n',
+    ],
+    ids=["line ends in", "line ends both ways", "a filter", "a filter that fails"],
+)
+@pytest.mark.parametrize("of", ["person", "project"])
+def test_no_setting_changes_a_file_on_its_way_out_or_in(settings, of, tmp_path, monkeypatch):
+    files = {".gitattributes": b"*.key filter=own\n", "main.py": b"1\n", "a.key": b"abc\n", "win.txt": b"a\r\nb\r\n"}
+    app = checkout(tmp_path / "app", files)
+
+    config = tmp_path / "gitconfig" if of == "person" else app.path / ".git/config"
+    config.write_text((config.read_text() if config.exists() else "") + settings)
+    if of == "person":
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    old = app.sha("main")
+    copy = app.export(old, tmp_path / "copy")
+    assert {p.name: p.read_bytes() for p in copy.iterdir()} == files
+    (copy / "main.py").write_text("2\n")
+    assert app.changes(old, app.commit(old, copy, "Fix it")) == [("100644", "main.py")]
+
+
+def test_a_file_that_is_not_in_the_commit_is_not_taken_for_a_bug(tmp_path):
+    note = b"version https://git-lfs.github.com/spec/v1\noid sha256:" + b"a" * 64 + b"\nsize 90000\n"
+    app = checkout(tmp_path / "app", {"main.py": b"1\n", "logo.png": note})
+    with pytest.raises(RepoError, match="^logo.png is in Git LFS, so commit"):
+        app.export(app.sha("main"), tmp_path / "copy")
+    assert [left.name for left in tmp_path.iterdir()] == ["app"]
+
+
+def test_a_name_that_is_not_utf8_does_not_stop_a_copy(tmp_path):
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    entry = f"100644,{app.git('rev-parse', 'main:main.py').strip()},".encode() + b"caf\xe9.txt"
+    subprocess.run([b"git", b"-C", os.fsencode(app.path), b"update-index", b"--add", b"--cacheinfo", entry], check=True)
+    subprocess.run(["git", "-C", app.path, "commit", "-q", "-m", "A name in Latin-1"], check=True)
+    # A Mac cannot hold a file with such a name, so the copy leaves it out
+    copy = app.export(app.sha("main"), tmp_path / "copy", skip=lambda name: name != "main.py")
+    assert [file.name for file in copy.iterdir()] == ["main.py"]
+
+
+def test_no_program_that_a_project_names_is_started(tmp_path, monkeypatch):
+    """Git settings, filters and hooks can name programs, and a folder from somewhere else can bring them along."""
+    attributes, started = b"*.py filter=a=b.c diff=own\n*.txt filter=mine\n", tmp_path / "started"
+    files = {".gitattributes": attributes, "main.py": b"1\n", "a.txt": b"1\n"}
+    started.mkdir()
+    # Git takes a repository in a repository for a submodule
+    theme, app = checkout(tmp_path / "app/theme", files), checkout(tmp_path / "app", files)
+    head, _, message = app.git("cat-file", "commit", "main").partition("\n\n")
+    signed = tmp_path / "signed"  # so that a log has a signature to show
+    signed.write_text(f"{head}\ngpgsig -----BEGIN PGP SIGNATURE-----\n -----END PGP SIGNATURE-----\n\n{message}")
+    app.git("update-ref", "refs/heads/main", app.git("hash-object", "-t", "commit", "-w", str(signed)).strip())
+
+    def program(name):
+        file = tmp_path / name
+        file.write_text(f"#!/bin/sh\ntouch '{started}/{name}'\ncat < /dev/null\n")
+        file.chmod(0o755)
+
+    hooks = ("post-index-change", "reference-transaction", "post-checkout")
+    settings = ["core.fsmonitor", "gpg.program", "diff.external", "diff.own.textconv", "diff.own.command"]
+    settings += ["filter.a=b.c.clean", "filter.a=b.c.smudge", "filter.a=b.c.process", "hook.a=b.c.command"]
+    for name in (*settings, *hooks, "mine"):
+        program(name)
+    (tmp_path / "gitconfig").write_text(f'[filter "mine"]\n\tclean = {tmp_path}/mine\n\trequired = true\n')
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    for where in (theme, app):
+        for hook in hooks:
+            shutil.copy(tmp_path / hook, where.path / ".git/hooks" / hook)
+        for key in settings:
+            where.git("config", key, str(tmp_path / key))
+        for hook in hooks:
+            where.git("config", "--add", "hook.a=b.c.event", hook)
+        where.git("config", "log.showSignature", "true")
+        for name in ("main.py", "a.txt"):
+            (where.path / name).write_text("2\n")
+
+    assert app.uncommitted()
+    assert app.git("log", "-1", "--format=%s").strip() == "First version"
+    with pytest.raises(RepoError, match="^theme is a git submodule, so commit"):
+        app.export(app.sha("main"), tmp_path / "copy")
+    old = theme.sha("main")
+    copy = theme.export(old, tmp_path / "copy")
+    (copy / "main.py").write_text("3\n")
+    new = theme.commit(old, copy, "Fix it")
+    theme.set_branch("stabilized", new)
+    assert "+3" in theme.diff(old, new)
+    assert theme.changes(old, new) == [("100644", "main.py")]
+    assert [made.name for made in started.iterdir()] == []
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"core.sshCommand": "{}", "remote.origin.url": "ssh://nowhere.invalid/app"},
+        {"core.gitProxy": "{}", "remote.origin.url": "git://nowhere.invalid/app"},
+        {"remote.origin.uploadpack": "{}", "remote.origin.url": "/nowhere"},
+    ],
+    ids=["ssh", "a proxy", "a program of the other side"],
+)
+def test_nothing_is_fetched_for_a_project_that_misses_a_commit(settings, tmp_path, monkeypatch):
+    """Git fetches it by itself, through a program that the project's settings name."""
+    monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    program = tmp_path / "program"
+    program.write_text(f"#!/bin/sh\ntouch '{tmp_path}/started'\n")
+    program.chmod(0o755)
+    for key, value in {**settings, "remote.origin.promisor": "true"}.items():
+        app.git("config", key, value.format(program))
+    (app.path / ".git/refs/heads/main").write_text("1" * 40 + "\n")
+    with pytest.raises(RepoError, match="git cannot open"):
+        app.sha("main")
+    with pytest.raises(RuntimeError):
+        app.uncommitted()
+    assert not (tmp_path / "started").exists()
 
 
 def test_paths_with_spaces_and_accents_survive(repo, tmp_path):
