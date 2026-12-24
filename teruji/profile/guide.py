@@ -58,6 +58,7 @@ migrate: python manage.py migrate   # run in the app's container on an empty dat
 seed: python manage.py seed         # leave out if there is none
 env:                        # what the container needs. {db_url} becomes postgresql://user:password@host:5432/name
   DATABASE_URL: "{db_url}"  # or its parts, also in quotes: {db_host} {db_port} {db_user} {db_password} {db_name}
+  SECRET_KEY: made-up       # no real key or password in this file. The app has no internet, so a made-up one will do
 source: [apps, config]      # existing folders with the app's own code, including migrations
 prelude:                    # named steps such as logins. A test that mentions one by name gets it as its first step
   alice: {req: {/api/login: {post: {body: {application/json: {email: a@example.com, password: secret}}}}}}
