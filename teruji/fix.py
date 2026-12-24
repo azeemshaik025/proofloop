@@ -1,11 +1,10 @@
 """Fixes one bug: agents propose, code proves, a reviewer may block, and the smallest proven change is merged."""
 
 import json
-import math
 import re
 import shutil
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
 from teruji.agents import ModelError
@@ -122,9 +121,9 @@ def asked(loop: Loop, bug, role: str, call: Callable):
     return loop.trusted(once)
 
 
-def allowance(loop: Loop, spent: float = 0, share: float = math.inf) -> float:
+def allowance(loop: Loop, spent: float = 0) -> float:
     """The most that a conversation may cost in all: its own limit, or less if the run has less left."""
-    return min(loop.settings.fixer_usd, spent + min(share, loop.money_left()))
+    return min(loop.settings.fixer_usd, spent + loop.money_left())
 
 
 def cut_short(loop: Loop, answer) -> bool:
@@ -189,23 +188,42 @@ class Fixer:
         return loop.work / "attempts" / f"{attempt['bug_id']}-{attempt['fixer']}" / f"round{round_ or attempt['round']}"
 
     def propose(self, loop: Loop, bug, waiting: list, attempts: list) -> None:
+        """The fixers work side by side. Only this thread uses the store: its one connection is not for two at once."""
+        failure = loop.store.row("select * from results where id = ?", bug["result_id"])
         share = loop.money_left() / len(waiting)
+        said = []  # (attempt, answer, whether the fixer ended with it) for every call, also one that broke
 
-        def ask(attempt):
-            return attempt, asked(loop, bug, "fixer", lambda: self.ask_fixer(loop, bug, attempt, attempts, share))
+        def ask(attempt) -> None:
+            def once() -> None:
+                left = share - sum(answer.usd for a, answer, _ in said if a is attempt)
+                try:
+                    said.append((attempt, self.ask_fixer(loop, bug, attempt, attempts, failure, left), True))
+                except ModelError as exc:
+                    said.append((attempt, exc.answer, False))
+                    raise
 
-        with ThreadPoolExecutor(len(waiting)) as pool:
-            for attempt, answer in pool.map(ask, waiting):
+            loop.trusted(once)
+
+        try:
+            with ThreadPoolExecutor(len(waiting)) as pool:
+                fixers = [pool.submit(ask, attempt) for attempt in waiting]
+                wait(fixers)  # a person's stop ends this line, and the pool then waits until every fixer is over
+        finally:
+            for attempt, answer, last in said:
                 with loop.store.together():
                     charge(loop, bug, "fixer", answer)
-                    if not cut_short(loop, answer):
+                    if last and not cut_short(loop, answer):
                         loop.store.update("attempts", attempt["id"], **self.outcome(loop, bug, attempt, answer))
+        for fixer in fixers:
+            fixer.result()
 
-    def ask_fixer(self, loop: Loop, bug, attempt, attempts: list, share: float):
-        """Starts from a clean copy every time, so an interrupted round leaves nothing behind."""
+    def ask_fixer(self, loop: Loop, bug, attempt, attempts: list, failure, left: float):
+        """Starts from a clean copy every time, so an interrupted round leaves nothing behind.
+
+        `left` is what this call may cost, if the fixer's own limit allows that much.
+        """
         folder, evidence = self.folder(loop, attempt), self.folder(loop, attempt) / "evidence"
         shutil.rmtree(folder, ignore_errors=True)
-        failure = loop.store.row("select * from results where id = ?", bug["result_id"])
         earlier = [a for a in attempts if a["fixer"] == attempt["fixer"] and a["round"] < attempt["round"]]
         loop.repo.export(earlier[-1]["head"] if earlier else bug["head"], folder / "src")
         if unseen(loop, bug):
@@ -240,7 +258,7 @@ class Fixer:
             "fixer", prompt, FIXER.format(folders=folders, **told), FIX_SCHEMA,
             work=folder / "src", evidence=evidence, notes=folder, writable=self.writable, on_try=on_try,
             try_text=told["tool"],
-            max_turns=loop.settings.turns, max_usd=allowance(loop, spent, share), spent=spent,
+            max_turns=loop.settings.turns, max_usd=min(loop.settings.fixer_usd, spent + left), spent=spent,
             session=json.loads(earlier[-1]["session"])["id"] if earlier else None,
         )  # fmt: skip
 
