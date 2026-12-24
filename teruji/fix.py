@@ -29,7 +29,7 @@ see. Look for other places in the code that break the same rule.
 - Make the smallest change that does this, in the style of the code around it. Do not refactor, and do not change \
 behaviour that the rule does not cover.
 - A model change needs a migration.
-- Call try_change to {tries}. It takes a few seconds.
+- Call try_change to {tries}.
 
 Never special-case the values in the evidence. If the code cannot be fixed within the folders you may change, answer \
 `cannot_fix`. If the rule contradicts the app's documentation or itself, answer `rule_looks_wrong`. Both are good \

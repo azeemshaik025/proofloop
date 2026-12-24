@@ -106,6 +106,19 @@ def test_an_agent_that_gives_no_answer_in_time_costs_what_was_counted(ask, monke
     assert (answer.data, answer.problem, answer.usd, answer.capped) == (None, "no answer in 1 seconds", 0.5, False)
 
 
+def test_the_time_of_a_try_does_not_count_against_the_agent(ask, monkeypatch):
+    real, passed = time.monotonic, [0]
+    monkeypatch.setattr(agents, "time", SimpleNamespace(monotonic=lambda: real() + passed[0]))
+
+    def on_try():
+        passed[0] += 2 * agents.SECONDS  # building the app again can take long
+        return "It passes"
+
+    code = f"import time; input(); print({json.dumps({'event': 'try'})!r}, flush=True); input(); time.sleep(1.5); "
+    code += f"print({json.dumps({'event': 'result', **EMPTY, **DATA})!r})"
+    assert ask(DATA, code=code, on_try=on_try).data == {"a": 1}
+
+
 def test_a_call_that_is_counted_after_its_agent_is_over_is_charged_to_the_next_one(ask):
     first = ask(DATA, said=[{"millionths": 100_000}])
     ask.log.append(json.dumps({**json.loads(ask.log[0]), "millionths": 30_000}))

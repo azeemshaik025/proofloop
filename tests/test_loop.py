@@ -171,8 +171,13 @@ def test_a_late_answer_counts_only_when_nothing_else_ran():
     assert len(failed([f"hang{n}" for n in range(20)])) == 20 and len(calls) == 20 + 5
 
 
-@pytest.mark.parametrize(("stage", "hangs"), [("build", "build"), ("migrate", "run")])
-def test_a_step_of_the_app_that_never_ends_is_the_fault_of_the_app(tmp_path, monkeypatch, stage, hangs):
+@pytest.mark.parametrize(
+    ("stage", "hangs", "started", "seconds"),
+    [("build", "build", False, 1.5), ("build", "build", True, 1), ("migrate", "run", False, 1)],
+)
+def test_a_step_of_the_app_that_never_ends_is_the_fault_of_the_app(
+    tmp_path, monkeypatch, stage, hangs, started, seconds
+):  # fmt: skip
     # So a fix that brings it is rejected, and does not end the run
     (tmp_path / "docker").write_text(
         f'#!/bin/sh\necho "$@" >> {tmp_path}/calls\n'
@@ -181,12 +186,14 @@ def test_a_step_of_the_app_that_never_ends_is_the_fault_of_the_app(tmp_path, mon
     (tmp_path / "docker").chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
     monkeypatch.setitem(docker.__kwdefaults__, "timeout", 1)
+    monkeypatch.setattr("teruji.kit.FIRST_BUILD_SECONDS", 1.5)
     kit = object.__new__(Kit)
+    kit.started = started
     kit.name, kit.password, kit.app = "teruji-r1", "x", {"env": {}, "migrate": "./migrate"}
     kit.pack, kit.sql = SimpleNamespace(dir=tmp_path), lambda _: None
     with pytest.raises(AppWontStart) as caught:
         kit.build(tmp_path, "v1")
-    said = f"The `{stage}` step of the app did not end within 1 seconds. Its output:\nContinue? [y/N]"
+    said = f"The `{stage}` step of the app did not end within {seconds} seconds. Its output:\nContinue? [y/N]"
     assert (caught.value.stage, str(caught.value)) == (stage, said)
     assert stage == "build" or "rm -f teruji-r1-migrate-" in (tmp_path / "calls").read_text()
 
