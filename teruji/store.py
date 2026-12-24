@@ -6,8 +6,9 @@ import shutil
 import sqlite3
 import time
 from contextlib import contextmanager
-from importlib.metadata import version
 from pathlib import Path
+
+from teruji.version import version
 
 # The database of each folder of runs, under the number that the folder holds. The folder itself can come from somewhere
 # else, for example with a profile. This place cannot, and nobody empties it like a cache
@@ -193,7 +194,7 @@ class Store:
         self.db.execute(
             "insert into runs (id, pack, repo, base, head, settings, started, fix, version) "
             "values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (run_id, pack, repo, head, head, json.dumps(settings), time.time(), fix, version("teruji")),
+            (run_id, pack, repo, head, head, json.dumps(settings), time.time(), fix, version()),
         )
 
     def spent(self, run_id: str) -> float:
