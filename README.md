@@ -2,7 +2,7 @@
 
 Makes your code keep its promises.
 
-Teruji tests what your app promises, fixes what's broken, revalidates the fix and keeps the promise.
+Tests what your app promises, fixes and revalidates the broken pieces, and keeps the promise.
 
 For example:
 
