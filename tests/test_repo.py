@@ -174,6 +174,15 @@ def test_a_name_that_is_not_utf8_in_a_repository_stops_no_fix(file, lines, tmp_p
     assert not (app.path / "started").exists()
 
 
+def test_what_git_says_is_one_sentence_in_ours(tmp_path, monkeypatch):
+    git = tmp_path / "git"
+    git.write_text("#!/bin/sh\necho 'You have not agreed to the license.' >&2\nexit 69\n")
+    git.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(RepoError, match=r"agreed to the license\. Teruji tests only code"):
+        Repo(tmp_path).sha("main")
+
+
 def test_what_git_says_about_a_repository_need_not_be_utf8(tmp_path):
     app = checkout(tmp_path / "app", {"main.py": b"1\n"})
     with (app.path / ".git/config").open("ab") as config:
@@ -258,6 +267,159 @@ def test_nothing_is_fetched_for_a_project_that_misses_a_commit(settings, tmp_pat
     with pytest.raises(RuntimeError):
         app.uncommitted()
     assert not (tmp_path / "started").exists()
+
+
+def led_by_a_file(app, other):
+    app.mkdir()
+    (app / ".git").write_text(f"gitdir: {other}/.git\n")
+
+
+def led_by_a_link(app, other):
+    app.mkdir()
+    (app / ".git").symlink_to(other / ".git")
+
+
+def led_to_a_worktree(app, other):
+    app.mkdir()
+    subprocess.run(["git", "-C", other, "worktree", "add", "-q", other.parent / "feature"], check=True)
+    (app / ".git").write_text(f"gitdir: {other}/.git/worktrees/feature\n")
+
+
+def led_to_a_submodule(app, other):
+    led_by_a_file(app, other)
+    Repo(other).git("config", "core.worktree", str(other))
+
+
+def led_by_its_own_folder(app, other):
+    checkout(app, {"main.py": b"1\n"})
+    (app / ".git/commondir").write_text(f"{other}/.git\n")
+    (app / ".git/gitdir").write_text(f"{app}/.git\n")
+
+
+def with_borrowed_commits(app, other):
+    checkout(app, {"main.py": b"1\n"})
+    (app / ".git/objects/info/alternates").write_text(f"{other}/.git/objects\n")
+
+
+def with_a_link_for_all_commits(app, other):
+    checkout(app, {"main.py": b"1\n"})
+    shutil.rmtree(app / ".git/objects")
+    (app / ".git/objects").symlink_to(other / ".git/objects")
+
+
+def with_links_for_some_commits(app, other):
+    subprocess.run(["git", "init", "-q", app], check=True)
+    for folder in (other / ".git/objects").glob("??"):
+        (app / ".git/objects" / folder.name).symlink_to(folder)
+
+
+def with_links_that_cannot_be_listed(app, other):
+    subprocess.run(["git", "init", "-q", app], check=True)
+    for folder in (other / ".git/objects").glob("??"):
+        here = app / ".git/objects" / folder.name
+        here.mkdir()
+        for file in folder.iterdir():
+            (here / file.name).symlink_to(file)
+        here.chmod(0o111)
+
+
+def with_a_list_that_names_its_pack(app, other):
+    subprocess.run(["git", "init", "-q", app], check=True)
+    Repo(other).git("gc", "-q")
+    Repo(other).git("multi-pack-index", "write")
+    packs = other / ".git/objects/pack"
+    listed = next(packs.glob("*.idx")).name
+    for file in packs.glob("pack-*"):
+        file.rename(file.with_stem("shortened"))  # so that the path to it is as long as its old name
+    path = f"../../../../{packs.relative_to(other.parent)}/shortened.idx"
+    assert len(path) == len(listed)
+    text = (packs / "multi-pack-index").read_bytes().replace(listed.encode(), path.encode())
+    (app / ".git/objects/pack/multi-pack-index").write_bytes(text)
+
+
+@pytest.mark.parametrize(
+    "lead",
+    [
+        led_by_a_file,
+        led_by_a_link,
+        led_to_a_worktree,
+        led_to_a_submodule,
+        led_by_its_own_folder,
+        with_borrowed_commits,
+        with_a_link_for_all_commits,
+        with_links_for_some_commits,
+        with_links_that_cannot_be_listed,
+        with_a_list_that_names_its_pack,
+    ],
+)
+def test_the_code_of_another_project_is_not_read(lead, tmp_path):
+    """Git reads it where `.git`, or something in it, leads to another repository."""
+    other = checkout(tmp_path / "other", {"other.py": b"1\n"})
+    lead(tmp_path / "app", other.path)
+    for ref in (other.sha("main"), "HEAD"):
+        with pytest.raises(RepoError):
+            app = Repo(tmp_path / "app")
+            app.export(app.sha(ref), tmp_path / "copy")
+    with pytest.raises(RuntimeError):
+        Repo(tmp_path / "app").export(other.sha("main"), tmp_path / "copy")
+    assert not (tmp_path / "copy").exists()
+
+
+@pytest.mark.parametrize(
+    "made",
+    [
+        "clone -q {app} {new}",
+        "clone -q --depth=1 file://{app} {new}",
+        "clone -q --filter=blob:none file://{app} {new}",
+        "clone -q --bare {app} {new}",
+        "-C {app} worktree add -q {new}",
+        "-C {app} -c worktree.useRelativePaths=true worktree add -q {new}",
+        "-C {app} -c protocol.file.allow=always submodule add -q {app} new",
+        "-C {app} clone -q --separate-git-dir={app}/apart {app} {new}",
+    ],
+)
+def test_code_is_read_from_every_kind_of_project_that_git_makes(made, tmp_path):
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    app.git("config", "uploadpack.allowFilter", "true")
+    new = app.path / "new" if made.endswith(" new") else tmp_path / "new"
+    subprocess.run(["git", *(part.format(app=app.path, new=new) for part in made.split())], check=True)
+    # Nothing in such a git folder names the project, so the person names the git folder itself
+    project = Repo(app.path / "apart" if "separate" in made else new)
+    old = project.sha("HEAD")
+    copy = project.export(old, tmp_path / "copy")
+    assert (copy / "main.py").read_text() == "1\n" and not project.uncommitted()
+    (copy / "main.py").write_text("2\n")
+    project.set_branch("stabilized", project.commit(old, copy, "Fix it"))
+    assert project.changes(old, project.sha("stabilized")) == [("100644", "main.py")]
+
+
+def test_a_git_folder_that_is_kept_apart_is_read_when_it_is_named(tmp_path):
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    (app.path / ".git").rename(tmp_path / "apart")
+    (app.path / ".git").write_text(f"gitdir: {tmp_path}/apart\n")
+    with pytest.raises(RepoError, match=f"If you mean that one, name its folder: {tmp_path}/apart$"):
+        Repo(app.path).export(app.sha("main"), tmp_path / "copy")
+    assert Repo(tmp_path / "apart").export(app.sha("main"), tmp_path / "copy")
+
+
+def test_a_project_can_be_named_in_every_way_that_leads_to_it(tmp_path):
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    (tmp_path / "link").symlink_to(app.path)
+    for name in ("link", "app/.git", "app/../app", "APP"):  # a Mac takes a name in other letters too
+        if (tmp_path / name).exists():
+            assert Repo(tmp_path / name).export(app.sha("main"), tmp_path / f"copy of {name.replace('/', ' ')}")
+
+
+def test_a_folder_inside_a_project_does_not_stand_for_all_of_it(tmp_path):
+    """Git also looks in the folders above, and may find a repository that has nothing to do with this one."""
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    (app.path / "api").mkdir()
+    for step in ("not committed", "committed"):
+        with pytest.raises(RepoError, match=f"If you mean that one, name its folder: {app.path}$"):
+            Repo(app.path / "api").export(app.sha("main"), tmp_path / "copy")
+        (app.path / "api/main.py").write_text(step)
+        app.git("add", "-A")
+        app.git("commit", "-q", "-m", "Add an API")
 
 
 @pytest.mark.parametrize(
@@ -393,6 +555,37 @@ def test_a_branch_stays_where_another_one_is_only_a_name_for_it(named, tmp_path)
     with pytest.raises(RepoError, match="refs/heads/main is "):
         app.set_branch("stabilized", app.commit(old, tmp_path / "fix", "Fix it"))
     assert app.sha("main") == old
+
+
+def replaced(app, commit, parent):
+    app.git("replace", "--graft", commit, parent)
+
+
+def grafted(app, commit, parent):
+    (app.path / ".git/info").mkdir(exist_ok=True)
+    (app.path / ".git/info/grafts").write_text(f"{commit} {parent}\n")
+
+
+def in_a_graph(app, commit, parent):
+    app.git("-c", "core.commitGraph=true", "commit-graph", "write", "--reachable")
+    graph = app.path / ".git/objects/info/commit-graph"
+    known = graph.read_bytes()
+    # A commit stands there as its tree and then its parents, each as its place in the sorted list of all commits
+    place = known.index(bytes.fromhex(app.git("rev-parse", f"{commit}^{{tree}}").strip())) + 20
+    number = sorted(app.git("rev-list", "--all").split()).index(parent).to_bytes(4)
+    graph.chmod(0o644)
+    graph.write_bytes(known[:place] + number + known[place + 4 :])
+
+
+@pytest.mark.parametrize("told", [replaced, grafted, in_a_graph])
+def test_no_file_in_a_repository_hides_one_of_its_commits(told, tmp_path):
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    old = app.sha("main")
+    for change in ("first", "second", "third"):
+        (app.path / "main.py").write_text(change)
+        app.git("commit", "-qam", change)
+    told(app, app.sha("main~1"), old)
+    assert app.git("log", "--format=%s", f"{old}..main").split() == ["third", "second", "first"]
 
 
 def test_the_name_of_a_commit_is_never_an_option_for_git(repo, tmp_path):
