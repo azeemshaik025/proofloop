@@ -371,6 +371,19 @@ def test_fixers_that_work_side_by_side_leave_the_store_to_the_thread_of_the_run(
     assert state(loop)[0] == [("b", "merged", None)]
 
 
+def test_a_link_that_a_fixer_left_in_its_notes_stays_a_link_in_the_next_round(repo, tmp_path):
+    private = tmp_path / "private.txt"
+    private.write_text("not for a model")
+
+    def first(work):
+        (work / "app/main.py").write_text('BUGS = {"b": 1, "n": 1}')
+        (work.parent / "home/link").symlink_to(private)
+
+    loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1}, [first, {}])
+    assert loop.run() == "settled"
+    assert (loop.work / "attempts/1-1/round2/home/link").is_symlink()
+
+
 def test_what_the_key_container_counted_beyond_the_saved_costs_is_written_down_without_a_bug(repo, tmp_path):
     loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1}, [])
     # The first cost is from an earlier start of the run
