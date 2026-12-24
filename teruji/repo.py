@@ -1,10 +1,20 @@
 import io
 import os
+import shutil
 import subprocess
 import tarfile
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
+
+# The settings of a project can name programs, and a folder from somewhere else can bring its own. None of them runs
+QUIET = ["-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}", "-c", "log.showSignature=false"]
+# A commit or file that is missing is not fetched: git does that by itself, with the programs from the same settings
+ALONE = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
+# Every file as the commit has it, whatever a project or a person has set for archives, line ends and filters
+AS_IT_IS = "* -export-ignore -export-subst -text -filter -ident !working-tree-encoding\n"
+LFS = b"version https://git-lfs.github.com/spec/"  # how the text begins that a commit has in place of such a file
 
 
 class RepoError(RuntimeError):
@@ -28,8 +38,8 @@ class Repo:
     def git(self, *args: str, env: dict | None = None, text: bool = True):
         try:
             done = subprocess.run(
-                ["git", "-C", str(self.path), *args],
-                env={**os.environ, **(env or {})},
+                ["git", "-C", str(self.path), *QUIET, *args],
+                env={**os.environ, **ALONE, **(env or {})},
                 capture_output=True,
                 text=text,
             )
@@ -66,7 +76,18 @@ class Repo:
         if self.git("rev-parse", "--is-bare-repository").strip() == "true":
             return False
         left_out = [f":(exclude,literal){p.resolve()}" for p in but if p.resolve().is_relative_to(self.path)]
-        return bool(self.git("--no-optional-locks", "status", "--porcelain", "--", ".", *left_out))
+        status = ["status", "--porcelain", "--ignore-submodules=dirty", "--", ".", *left_out]
+        return bool(self.without_programs("--no-optional-locks", *status))
+
+    def without_programs(self, *args: str) -> str:
+        """`git` without filters and hooks. A person's own are off too: Git LFS runs what a project's settings name."""
+        try:
+            found = self.git("config", "-z", "--name-only", "--get-regexp", r"^(filter|hook)\.").split("\0")
+        except RuntimeError:  # there are none
+            found = []
+        off = {name if name.startswith("filter.") else f"{name.rpartition('.')[0]}.enabled" for name in found if name}
+        # `-c` ends a name at its first `=`, and the name of a filter can hold one
+        return self.git(*(f"--config-env={name}=NOTHING" for name in off), *args, env={"NOTHING": ""})
 
     def contains(self, sha: str, ref: str) -> bool:
         """Whether `ref` is `sha` or one of its ancestors."""
@@ -75,37 +96,56 @@ class Repo:
     def export(self, sha: str, dest: Path, skip: Callable[[str], bool] = lambda name: False) -> Path:
         """Every file of a commit, except names to `skip`. `dest` appears only when it is complete."""
         dest.parent.mkdir(parents=True, exist_ok=True)
-        partial = Path(tempfile.mkdtemp(prefix=".partial-", dir=dest.parent))
-        partial.chmod(0o755)
-        with tempfile.TemporaryDirectory() as tmp:
-            # A project can tell `git archive` to leave out or change files. These attributes win over the project's.
-            plain = Repo.create(Path(tmp) / "plain")
-            (plain.path / "info").mkdir(exist_ok=True)
-            (plain.path / "info/attributes").write_text("* -export-ignore -export-subst\n")
-            objects = self.git("rev-parse", "--path-format=absolute", "--git-path", "objects").strip()
-            env = {"GIT_ALTERNATE_OBJECT_DIRECTORIES": objects}
+        with self.plain() as (plain, env):
+            # As bytes, because the name of a file need not be UTF-8
+            for entry in plain.git("ls-tree", "-r", "-z", sha, env=env, text=False).split(b"\0"):
+                if entry.startswith(b"160000 "):
+                    folder = entry.partition(b"\t")[2].decode(errors="replace")
+                    raise RepoError(
+                        f"{folder} is a git submodule, so commit {sha[:12]} has none of its files. "
+                        "Teruji cannot test a project with submodules yet"
+                    )
             packed = plain.git("archive", "--format=tar", sha, env=env, text=False)
         try:
             with tarfile.open(fileobj=io.BytesIO(packed)) as tar:
-                tar.extractall(partial, [m for m in tar if not skip(Path(m.name).name)], filter="data")
+                files = [m for m in tar if not skip(Path(m.name).name)]
+                for m in files:
+                    if m.isfile() and m.size < 1024 and tar.extractfile(m).read(len(LFS)) == LFS:
+                        raise RepoError(
+                            f"{m.name} is in Git LFS, so commit {sha[:12]} has only a note in its place. "
+                            "Teruji cannot test a project with such files yet"
+                        )
+                partial = Path(tempfile.mkdtemp(prefix=".partial-", dir=dest.parent))
+                partial.chmod(0o755)
+                tar.extractall(partial, files, filter="data")
         except tarfile.FilterError as exc:
+            shutil.rmtree(partial)
             # Such a file would let the app's build, or a fix, reach outside the copy
             raise RepoError(
                 f"commit {sha[:12]} cannot be copied: {exc}. Make that link point inside the project, and commit"
             ) from None
         return partial.rename(dest)
 
-    def commit(self, parent: str | None, tree: Path, message: str) -> str:
+    @contextmanager
+    def plain(self) -> Iterator[tuple["Repo", dict[str, str]]]:
+        """A repository of our own that changes no file, and what makes git work there with the objects of this one."""
         with tempfile.TemporaryDirectory() as tmp:
-            env = {"GIT_INDEX_FILE": f"{tmp}/index"}
-            git_dir = self.git("rev-parse", "--absolute-git-dir").strip()
-            self.git("--git-dir", git_dir, "--work-tree", str(tree.resolve()), "add", "-A", "-f", ".", env=env)
-            tree_sha = self.git("write-tree", env=env).strip()
+            plain = Repo.create(Path(tmp) / "plain")
+            (plain.path / "info").mkdir(exist_ok=True)
+            (plain.path / "info/attributes").write_text(AS_IT_IS)  # these win over the project's
+            objects = self.git("rev-parse", "--path-format=absolute", "--git-path", "objects").strip()
+            own = {"GIT_DIR": str(plain.path), "GIT_INDEX_FILE": f"{plain.path}/index"}
+            yield plain, {**own, "GIT_OBJECT_DIRECTORY": objects}
+
+    def commit(self, parent: str | None, tree: Path, message: str) -> str:
+        with self.plain() as (plain, env):
+            plain.git("--work-tree", str(tree.resolve()), "add", "-A", "-f", ".", env=env)
+            tree_sha = plain.git("write-tree", env=env).strip()
         parents = ["-p", parent] if parent else []
         return self.git("commit-tree", tree_sha, *parents, "-m", message).strip()
 
     def set_branch(self, name: str, sha: str) -> None:
-        self.git("update-ref", f"refs/heads/{name}", sha)
+        self.without_programs("update-ref", f"refs/heads/{name}", sha)
 
     def changes(self, old: str, new: str) -> list[tuple[str, str]]:
         """(mode after the change, path) for every changed file. Renames count as a delete and an add."""
@@ -113,4 +153,4 @@ class Repo:
         return [(out[i].split()[1], out[i + 1]) for i in range(0, len(out) - 1, 2)]
 
     def diff(self, old: str, new: str) -> str:
-        return self.git("diff", "--no-ext-diff", old, new)
+        return self.git("diff", "--no-ext-diff", "--no-textconv", old, new)
