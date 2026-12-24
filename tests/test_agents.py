@@ -1,10 +1,12 @@
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from teruji.agents import KEY_FILE, Agents
+from teruji.kit import docker
 
 pytestmark = pytest.mark.docker
 
@@ -54,6 +56,21 @@ print(json.dumps({
 """
 
 
+WRITES = r"""
+import json, pathlib
+
+def write(path):
+    try:
+        pathlib.Path(path).write_text("changed")
+        return True
+    except OSError:
+        return False
+
+paths = {"source": "/work/app/new.py", "home": "/home/agent/x", "notes": "/home/agent/.claude/x"}
+print(json.dumps({name: write(path) for name, path in paths.items()}))
+"""
+
+
 @pytest.fixture(scope="module")
 def agents():
     if not KEY_FILE.is_file():
@@ -63,9 +80,9 @@ def agents():
 
 
 @pytest.fixture
-def folders():
+def folders(request):
     # Docker's VM sees the home folder but not the system's temporary folder
-    base = Path(__file__).parents[1] / "state/test-agents"
+    base = Path(__file__).parents[1] / "state" / request.node.name
     subprocess.run(["rm", "-rf", base], check=True)
     for name in ("work/app", "evidence", "notes/home"):
         (base / name).mkdir(parents=True)
@@ -96,3 +113,18 @@ def test_what_an_agent_can_reach(agents, folders):
     }
     assert (folders / "work/app/new.py").read_text() == "changed"
     assert (folders / "work/README.md").read_text() == "An app\n"
+
+
+def test_an_agent_reads_and_writes_as_the_person_who_runs_teruji(folders, monkeypatch):
+    """On Linux a container sees who owns a file. No model is called, so the key is made up."""
+    key = folders / "key"
+    key.write_text("sk-ant-made-up")
+    key.chmod(0o600)
+    monkeypatch.setattr("teruji.agents.KEY_FILE", key)
+    with Agents("agent-person") as agents:
+        assert docker("exec", f"{agents.name}-key", "cat", "/key").stdout == "sk-ant-made-up"
+        work, notes = folders / "work", folders / "notes/home"
+        command = agents.command("teruji-person", work, ["app"], folders / "evidence", notes)
+        done = subprocess.run([*command[:-3], "python", "-c", WRITES], capture_output=True, text=True, timeout=90)
+    assert json.loads(done.stdout or done.stderr) == {"source": True, "home": True, "notes": True}
+    shutil.rmtree(folders)  # without sudo: what the agent wrote belongs to the person

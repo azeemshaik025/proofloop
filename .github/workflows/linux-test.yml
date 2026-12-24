@@ -1,0 +1,29 @@
+name: Linux test
+
+# Teruji's containers on Linux. Runs when someone pushes to this branch, and nowhere else.
+on:
+  push:
+    branches: [linux-test]
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: id -u && docker version
+      - run: uv sync --locked
+      - run: uv run teruji try
+      - run: uv run pytest -m docker -n 2
+        if: ${{ !cancelled() }}
+        env: # the tests make commits
+          GIT_AUTHOR_NAME: ci
+          GIT_AUTHOR_EMAIL: ci@example.com
+          GIT_COMMITTER_NAME: ci
+          GIT_COMMITTER_EMAIL: ci@example.com
