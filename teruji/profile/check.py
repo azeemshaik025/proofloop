@@ -7,6 +7,7 @@ import secrets
 import shlex
 import shutil
 import time
+from collections import Counter
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 from http import HTTPStatus
@@ -22,7 +23,7 @@ from teruji.store import Store
 from teruji.tools import ready
 
 VERDICTS = {"app": "the app is wrong", "docs": "the docs are out of date"}
-MARKDOWN = re.compile(r"^(?:(#{1,6})[ \t]+(.+?)[ \t#]*|(\S.*)\n([=-])\4{2,}[ \t]*)$", re.M)
+MARKDOWN = re.compile(r"^(?:(#{1,6})[ \t]+(.*[^ \t#\n]|.)[ \t#]*|(\S.*)\n([=-])\4{2,}[ \t]*)$", re.M)
 UNDERLINED = re.compile(r"^()()(\S.*)\n([=\-~^\"'`*+#:.])\4{2,}[ \t]*$", re.M)  # reStructuredText
 FENCED = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?(?:^[ \t]*\1[`~]*[ \t]*$|\Z)", re.M | re.S)  # code in Markdown
 SETTINGS = re.compile(r"\A---[ \t]*\n.*?^---[ \t]*$", re.M | re.S)  # at the top of a page, for the site it is on
@@ -33,7 +34,7 @@ CODE = re.compile(
     re.M,
 )
 TOLD = re.compile(r"^([ \t]*)\.\. (?:note|warning|important|tip|hint|caution|danger|attention|error|seealso)::", re.M)
-LITERAL = re.compile(r"^([ \t]*)(?!\.\. )(\S.*?)??[ \t]*::[ \t]*" + BLOCK, re.M)
+LITERAL = re.compile(r"^([ \t]*+)(?!\.\. )(?:(\S.*?)(?<![ \t])[ \t]*)??::[ \t]*" + BLOCK, re.M)
 INCLUDE = re.compile(r"^[ \t]*\.\. include::[ \t]*(\S+)[ \t]*$", re.M)
 NOTHING = "|-: =~^\"'`*+#._"  # the frame of a table, a line across the page, the line over a heading
 ITEM = r"\s*(?:[-*+]|#\.|\d+[.)])\s+"
@@ -122,11 +123,14 @@ def sections(text: str, rst: bool = False, under: str = "") -> dict[str, str]:
     parts: dict[str, str] = {}
     levels: dict[str, float] = {}
     signs: list[str] = []  # reStructuredText has no fixed order of underlines: the first one seen is the top level
+    met: Counter[str] = Counter()
     name, level, start = "the beginning", float("inf"), 0
     for match in [*headings, None]:
         body = text[start : match.start() if match else len(text)].strip()
+        title = name
         while name in parts:
-            name += " (again)"
+            met[title] += 1
+            name = f"{title} ({met[title] + 1})"
         if body or start:
             parts[name], levels[name] = body, level
         if match:
@@ -394,7 +398,7 @@ def differences(broken: dict[str, dict]) -> list[str]:
         said = re.search(r"^- api spec: (?:.*?validation error: )?(?:Error: )?(.*)", about["shown"], re.M)
         if "api spec" not in about["validators"] or not said:
             continue
-        sent = re.findall(r"^- ([A-Z]+) ([^\s?]+)\S*(?: .*?)? -> (\d{3})\b", about["shown"], re.M)
+        sent = re.findall(r"^- ([A-Z]+) ([^\s?]++)\S*(?: .*?)? -> (\d{3})\b", about["shown"], re.M)
         method, path, status = sent[-1] if sent else ("", id, "")
         if status >= "500":
             continue

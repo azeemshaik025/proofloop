@@ -102,7 +102,7 @@ def cmd_check(args) -> int:
         these, one = ("this sentence", "it") if count == 1 else (f"these {count} sentences", "one of them")
         print(f"\nNo promise quotes {these}. Does {one} promise something that a request can show?")
         for part, left in done.unquoted.items():
-            print(f"\n{part} ({len(left)})\n" + "\n".join(f"- {sentence}" for sentence in left))
+            print(f"\n{part} ({some(len(left), 'sentence')})\n" + "\n".join(f"- {sentence}" for sentence in left))
     for title, names in (
         (
             "A chosen page takes text from these files, and that text is not read with the page. If one of them says "
