@@ -15,6 +15,7 @@ from teruji.store import Store
 RERUNS = 4
 ESTIMATE_RUNS = 20
 NO_FIXER = "no fixer is configured"
+LOOKS_WRONG = "the promise looks wrong"  # how the reason starts when the fixer says so
 STOP = Event()  # set when the person stops Teruji, so that nothing is tried again
 
 

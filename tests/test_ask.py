@@ -191,6 +191,6 @@ def test_the_key_container_is_told_what_the_run_may_still_spend(start):
 
 
 def test_a_model_without_a_price_starts_nothing(start):
-    with pytest.raises(SetupError, match="does not know what claude-opus-9 costs"):
+    with pytest.raises(SetupError, match="does not know what claude-opus-9 costs, so it cannot hold a cost limit"):
         start({"fixer": "claude-opus-9"})
     assert start({"fixer": "claude-haiku-4-5-20251001"})
