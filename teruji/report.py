@@ -246,7 +246,10 @@ def failed_test(store: Store, bug) -> list[str]:
     spent = store.row("select coalesce(sum(usd), 0) as usd from costs where bug_id = ?", bug["id"])["usd"]
     if spent:
         out.append(f"  - Cost: ${spent:.2f}")
-    for a in store.rows("select * from attempts where bug_id = ? order by id", bug["id"]):
+    attempts = store.rows("select * from attempts where bug_id = ? order by id", bug["id"])
+    if bug["state"] == "merged" and not attempts:
+        out.append("  - Passes since the fix for another test")
+    for a in attempts:
         detail = " ".join((a["reason"] or a["summary"] or "").split())
         out.append(f"  - Attempt {a['fixer']}.{a['round']}: {a['state']}{'. ' + short(detail, 300) if detail else ''}")
     return [*out, f"  - Evidence: {bug['evidence']}"]

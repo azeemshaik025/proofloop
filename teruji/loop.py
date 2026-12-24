@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 
-from teruji.labels import passes_needed
+from teruji.labels import TOO_RARE_PASSES, passes_needed
 from teruji.store import Store
 
 RERUNS = 4
@@ -78,12 +78,12 @@ class Loop:
     def step(self) -> None:
         """One unit of work. Whatever a crash interrupts is chosen again by the next call."""
         try:
-            if limit := self.limit_reached():
-                self.finish(limit)
-            elif bug := self.store.row("select * from bugs where run_id = ? and state = 'open'", self.run_id):
-                self.work_on(bug)
-            elif failure := self.unexplained_failure():
+            if failure := self.unexplained_failure():  # before the limits, so that the report has every failed test
                 self.open_bug(failure)
+            elif limit := self.limit_reached():
+                self.finish(limit)
+            elif bugs := self.open_bugs():
+                self.work_on(bugs[0])
             elif picks := self.picks():
                 self.measure(self.head, picks, "clean", stop_on_failure=True)
             elif unsearched := self.unsearched():
@@ -118,24 +118,28 @@ class Loop:
         # Costs are whole millionths of a dollar. Without the rounding, their sum can miss the limit by a hair
         return round(self.settings.max_usd - self.store.spent(self.run_id), 6)
 
+    def open_bugs(self) -> list:
+        return self.store.rows("select * from bugs where run_id = ? and state = 'open' order by id", self.run_id)
+
     def parked(self) -> set[str]:
         rows = self.store.rows("select scenario from bugs where run_id = ? and state = 'parked'", self.run_id)
         return {r["scenario"] for r in rows}
 
     def unexplained_failure(self):
-        """A failure on the current commit that has no bug yet. `others` ran while this commit was being proven."""
+        """A failure on the current commit that has no bug yet. `others` ran while this commit was being proven, and
+        `others-old` while a fix for it was."""
         rows = self.store.rows(
-            "select * from results where run_id = ? and head = ? and purpose in ('clean', 'others', 'search') "
-            "and not passed order by id",
+            "select * from results where run_id = ? and head = ? "
+            "and purpose in ('clean', 'others', 'others-old', 'search') and not passed order by id",
             self.run_id, self.head,
         )  # fmt: skip
-        parked = self.parked()
-        return next((r for r in rows if r["scenario"] not in parked), None)
+        known = self.parked() | {bug["scenario"] for bug in self.open_bugs()}
+        return next((r for r in rows if r["scenario"] not in known), None)
 
     def unstudied(self):
         """A merged fix that nobody has looked around yet."""
         return self.store.row(
-            "select * from bugs where run_id = ? and state = 'merged' "
+            "select * from bugs where run_id = ? and id in (select bug_id from attempts where state = 'merged') "
             "and id not in (select bug_id from suggestions) order by id",
             self.run_id,
         )
@@ -231,10 +235,34 @@ class Loop:
                     waiting.cancel()
 
     def outcomes(self, bug, purpose: str) -> list[bool]:
-        rows = self.store.rows("select passed from results where bug_id = ? and purpose = ?", bug["id"], purpose)
+        rows = self.store.rows(
+            "select passed from results where bug_id = ? and purpose = ? and head = ?", bug["id"], purpose, bug["head"]
+        )
         return [bool(r["passed"]) for r in rows]
 
+    def follow(self, bug) -> bool:
+        """For a bug from before a fix for another one. Did that fix this one too?"""
+        rows = self.store.rows(
+            "select id, passed from results where run_id = ? and head = ? and scenario = ? order by id",
+            self.run_id, self.head, bug["scenario"],
+        )  # fmt: skip
+        if failed := next((r["id"] for r in rows if not r["passed"]), None):
+            self.store.update("bugs", bug["id"], head=self.head, result_id=failed, label=None)
+            return True
+        if not bug["label"]:
+            return False  # how often it failed says how many passes it needs
+        # Nobody wrote a fix for it, so a rate that is only an estimate is not enough to say that it is gone
+        needed = bug["passes"] if bug["label"] == "always" else TOO_RARE_PASSES
+        if missing := max(0, needed - len(rows)):
+            purpose = "search" if bug["scenario"] in self.hidden else "clean"
+            self.measure(self.head, [bug["scenario"]] * missing, purpose, stop_on_failure=True)
+        else:
+            self.store.update("bugs", bug["id"], state="merged")
+        return True
+
     def work_on(self, bug) -> None:
+        if bug["head"] != self.head and self.follow(bug):
+            return
         if bug["label"]:
             if self.fix:
                 self.fix(self, bug)
