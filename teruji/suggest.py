@@ -6,6 +6,8 @@ import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import yaml
+
 from teruji.agents import SUMMARY
 from teruji.check import falsifiable, unnoticed
 from teruji.fix import allowance, asked, charge
@@ -101,8 +103,10 @@ class Suggester:
         for scenario in known:
             if scenario.rule == bug["rule"]:
                 shutil.copy(scenario.path, evidence / "examples")
-        for name in ("rules.yaml", "app.yaml"):
-            shutil.copy(self.pack.dir / name, evidence / name)
+        shutil.copy(self.pack.dir / "rules.yaml", evidence)
+        # Nothing else of app.yaml, because `env` can hold a real key
+        logins = {"prelude": self.pack.app.get("prelude") or {}}
+        (evidence / "app.yaml").write_text(yaml.safe_dump(logins, sort_keys=False, allow_unicode=True))
 
     def examine(self, loop: Loop, paths: list[Path], known: list[Scenario]) -> list[dict]:
         # Read here, because the threads below must not share the store's connection
