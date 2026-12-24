@@ -1,4 +1,5 @@
 import argparse
+import json
 import secrets
 import tempfile
 from pathlib import Path
@@ -206,7 +207,8 @@ def cmd_write(args) -> int:
         return 1
     ready(print)
     print(f"\nIf this stops early, add --resume {name} to go on without paying again for what is done.")
-    with Agents(name, {"profiler": args.model}) as agents:
+    spent = json.loads((work / SAVED).read_text())["spent"] if args.resume else 0
+    with Agents(name, {"profiler": args.model}, max_usd=args.max_usd - spent) as agents:
         done, answers = draft(
             agents, source, args.out, work, lambda pack: Kit(pack, name, work / "runs"), args.max_usd, found, kind,
             workers=args.workers,

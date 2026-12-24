@@ -1,6 +1,7 @@
 """Every model call goes through `Agents.ask`. Another SDK would replace this file and `agent/`."""
 
 import json
+import math
 import os
 import queue
 import secrets
@@ -11,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from teruji.agent import keyproxy
 from teruji.kit import SetupError, contained, docker
 from teruji.loop import STOP
 
@@ -20,6 +22,7 @@ MODELS = dict.fromkeys(("fixer", "reviewer", "suggester"), MODEL)
 READ = ["Read", "Grep", "Glob"]
 WRITE = [*READ, "Edit", "Write"]
 SECONDS = 1500
+STOPPED = "Teruji was stopped"
 
 SUMMARY = {
     "type": "object",
@@ -42,7 +45,7 @@ class Answer:
 
 
 class ModelError(SetupError):
-    """The model API failed, or Teruji was stopped. `answer` holds what the call cost until then."""
+    """A conversation broke off, or Teruji was stopped. `answer` holds what it cost until then."""
 
     def __init__(self, message: str, answer: Answer) -> None:
         self.answer = answer
@@ -59,11 +62,18 @@ def check_key(without: str = "") -> None:
 
 
 class Agents:
-    def __init__(self, run_id: str, models: dict[str, str] | None = None) -> None:
+    def __init__(self, run_id: str, models: dict[str, str] | None = None, *, max_usd: float) -> None:
+        """`max_usd` is what the run may still spend. The key container counts every call and refuses more."""
         check_key()
         self.name = f"teruji-{run_id}-agents"
         self.models = {**MODELS, **(models or {})}
+        if strange := sorted({m for m in self.models.values() if not keyproxy.known(m)}):
+            raise SetupError(
+                f"Teruji does not know what {' and '.join(strange)} costs, so it cannot hold a money limit with it. "
+                f"The models it knows: {', '.join(keyproxy.PRICES)}"
+            )
         self.secret = secrets.token_hex(16)
+        self.lock, self.busy, self.charged = threading.Lock(), set(), set()
         self.close()
         label = ["--label", f"teruji={self.name}"]
         # On Linux a container sees who owns a file, so an agent has the user number of the person who runs Teruji
@@ -76,9 +86,13 @@ class Agents:
         # this computer could call it
         docker("network", "create", *label, f"{self.name}-out")
         mount = f"type=bind,src={KEY_FILE},dst=/key,readonly"
+        # Rounded up: when the key container refuses a call, the costs that the run wrote down have reached its limit
+        limit = math.ceil(round(max_usd * 1_000_000, 3))
         docker(
             "run", "-d", "--name", f"{self.name}-key", *label, *contained(), "--network", f"{self.name}-out",
-            "--mount", mount, "-e", "TERUJI_SECRET", self.image, "python", "/opt/keyproxy.py",
+            "--mount", mount, "-e", "TERUJI_SECRET", "-e", f"TERUJI_LIMIT={limit}",
+            "--log-driver", "json-file",  # `cost` reads what it counted from its log, whatever this Docker's default is
+            self.image, "python", "/opt/keyproxy.py",
             env={"TERUJI_SECRET": self.secret},  # not in the command, which every user of this computer can read
         )  # fmt: skip
         docker("network", "connect", "--alias", "models", self.name, f"{self.name}-key")
@@ -118,6 +132,21 @@ class Agents:
             self.image, "python", "-u", "/opt/runner.py",
         ]  # fmt: skip
 
+    def cost(self, container: str) -> tuple[float, bool]:
+        """What an agent that is over cost, and whether the key container refused it a call.
+
+        It is charged for every call that the key container counted, that no running agent made and that nobody
+        was charged for yet. The call of an agent that was removed in the middle of it is among them: the key
+        container counts it when its answer ends.
+        """
+        with self.lock:
+            calls = [json.loads(line) for line in docker("logs", f"{self.name}-key").stdout.splitlines()]
+            self.busy.discard(container)
+            new = [n for n, call in enumerate(calls) if call["caller"] not in self.busy and n not in self.charged]
+            self.charged.update(new)
+        refused = any("refused" in calls[n] for n in new if calls[n]["caller"] == container)
+        return sum(calls[n].get("millionths", 0) for n in new) / 1_000_000, refused
+
     def ask(
         self, role: str, prompt: str, system: str, schema: dict, *, work: Path, evidence: Path, notes: Path,
         max_turns: int, max_usd: float, writable: list[str] | None = None,
@@ -140,6 +169,7 @@ class Agents:
             "max_turns": max_turns, "max_usd": left,  # the SDK does not count what a resumed session spent before
         }  # fmt: skip
         container = f"{self.name}-{role}-{os.urandom(4).hex()}"
+        self.busy.add(container)
         process = subprocess.Popen(
             self.command(container, work, writable or [], evidence, home),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -161,11 +191,12 @@ class Agents:
                         raise
 
         threading.Thread(target=read, daemon=True).start()
-        result, last, deadline = None, "", time.monotonic() + SECONDS
+        result, last, problem, deadline = None, "", "", time.monotonic() + SECONDS
         try:
             with (notes / "transcript.jsonl").open("a") as transcript:
                 transcript.write(json.dumps({"event": "job", **job}) + "\n")
-                process.stdin.write(json.dumps({**job, "secret": self.secret}) + "\n")
+                # The key container counts a call for the name behind the secret
+                process.stdin.write(json.dumps({**job, "secret": f"{self.secret}:{container}"}) + "\n")
                 process.stdin.flush()
                 while (line := waited()) is not None:
                     transcript.write(line)
@@ -182,26 +213,34 @@ class Agents:
                     elif event["event"] in ("broken", "stderr"):
                         last = event.get("error") or event.get("line") or last
         except queue.Empty:
-            # The real cost is unknown, so count the most it can have been
-            if STOP.is_set():
-                problem = "Teruji was stopped"
-                raise ModelError(problem, Answer(None, problem, left, max_usd, 0, session, model)) from None
-            return Answer(None, f"no answer in {SECONDS} seconds", left, max_usd, 0, session, model)
+            problem = STOPPED if STOP.is_set() else f"no answer in {SECONDS} seconds"
         except BrokenPipeError:
             pass
+        except BaseException:
+            self.busy.discard(container)  # nobody learns what it cost: the next agent that ends is charged
+            raise
         finally:
             docker("rm", "-f", container, check=False)
             process.wait()
+        # What the agent's own program says it cost is not used: the key container sees every call
+        usd, refused = self.cost(container)
+        turns, session = (result["turns"], result["session"]) if result else (0, session)
+        used = {"usd": usd, "total_usd": spent + usd, "turns": turns, "session": session, "model": model}
+        if problem == STOPPED:
+            raise ModelError(problem, Answer(None, problem, **used))
+        if refused:
+            return Answer(None, "the money is used up, so the key container refuses calls", **used, capped=True)
+        if problem:
+            return Answer(None, problem, **used)
         if result is None:
-            raise SetupError(f"the {role} did not start or lost its connection: {last[-500:]}")
-        total = result["usd"] or 0
-        used = {"usd": max(0, total - spent), "total_usd": total, "turns": result["turns"]}
+            problem = f"the {role} did not start or lost its connection: {last[-500:]}"
+            raise ModelError(problem, Answer(None, problem, **used))
         # The agent program reports a failed call as a success with an error, and without a status if nothing answered
         if result["api_error"] or (result["is_error"] and result["outcome"] == "success"):
             problem = f"the model API failed ({result['api_error'] or 'no answer'}): {str(result['text'])[:300]}"
-            raise ModelError(problem, Answer(None, problem, **used, session=result["session"], model=model))
+            raise ModelError(problem, Answer(None, problem, **used))
         done = result["outcome"] == "success" and isinstance(result["data"], dict)
         problem = "" if done else f"{result['outcome']}: {result['errors'] or result['text']}"[:500]
         data = result["data"] if done else None
         capped = result["outcome"] == "error_max_budget_usd"
-        return Answer(data, problem, **used, session=result["session"], model=model, capped=capped)
+        return Answer(data, problem, **used, capped=capped)

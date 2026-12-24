@@ -1,6 +1,8 @@
+import json
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from fakes import make_loop
@@ -17,15 +19,29 @@ def stop():
     STOP.clear()
 
 
-def test_a_stopped_teruji_ends_a_conversation_at_once_and_counts_the_most_it_can_have_cost(stop, tmp_path, monkeypatch):
+def test_a_stopped_teruji_ends_a_conversation_at_once_and_counts_what_the_key_container_counted(
+    stop, tmp_path, monkeypatch
+):
     removed = tmp_path / "removed"
     waits = (
         "import pathlib, sys, time\nsys.stdin.readline()\nwhile not pathlib.Path(sys.argv[1]).exists(): time.sleep(.05)"
     )
     asked = object.__new__(Agents)  # without Docker and a key
     asked.models, asked.name, asked.secret = {"fixer": "a-model"}, "teruji-r1-agents", "of-this-run"
-    asked.command = lambda *a: [sys.executable, "-c", waits, str(removed)]
-    monkeypatch.setattr(agents, "docker", lambda *command, **how: removed.write_text(" ".join(command)))
+    asked.lock, asked.busy, asked.charged = threading.Lock(), set(), set()
+    counted = []  # what the key container wrote down
+
+    def command(container, *folders):
+        counted.append(json.dumps({"caller": container, "millionths": 250_000}))
+        return [sys.executable, "-c", waits, str(removed)]
+
+    def docker(*command, **how):
+        if command[0] == "rm":
+            removed.write_text(" ".join(command))
+        return SimpleNamespace(stdout="\n".join(counted))
+
+    asked.command = command
+    monkeypatch.setattr(agents, "docker", docker)
     threading.Timer(0.3, stop).start()
     began = time.monotonic()
     with pytest.raises(ModelError, match="^Teruji was stopped$") as caught:
@@ -35,7 +51,7 @@ def test_a_stopped_teruji_ends_a_conversation_at_once_and_counts_the_most_it_can
         )  # fmt: skip
     assert time.monotonic() - began < 5  # and not the 1500 seconds that a conversation may take
     assert removed.read_text().startswith("rm -f teruji-r1-agents-fixer-")
-    assert (caught.value.answer.usd, caught.value.answer.total_usd) == (2.0, 3.0)
+    assert (caught.value.answer.usd, caught.value.answer.total_usd) == (0.25, 1.25)
 
 
 def test_nothing_is_tried_again_after_teruji_was_stopped(stop, repo, tmp_path):
