@@ -94,6 +94,11 @@ def test_a_model_that_cannot_be_reached_is_not_the_agents_failure(ask, broken):
     assert caught.value.answer.usd == 0.5
 
 
+def test_who_has_a_wrong_key_learns_where_it_is(ask):
+    with pytest.raises(ModelError, match=f"Invalid API key.*{agents.KEY_FILE}"):
+        ask({**DATA, "is_error": True, "data": None, "api_error": 403, "text": "Invalid API key"})
+
+
 def test_a_model_that_declines_ends_this_agent_and_not_the_run(ask):
     answer = ask({**DATA, "is_error": True, "data": None, "stop": "refusal", "text": "API Error: flagged"})
     assert (answer.data, answer.usd, answer.capped) == (None, 0.5, False)
