@@ -19,7 +19,7 @@ import yaml
 
 from teruji.kit.compare import differences
 from teruji.kit.proxy import STEP, Proxy
-from teruji.loop import BadBuild
+from teruji.loop import STOP, BadBuild
 from teruji.pack import Pack, PackError, Scenario, spec_problems, step_problems
 from teruji.store import alive
 
@@ -29,6 +29,7 @@ TOOLS = Path(__file__).parents[2] / ".cache/bin"
 CACHE = Path.home() / ".cache/teruji"  # in the home folder, because Colima shares no other with containers
 START_SECONDS = 60
 SCENARIO_SECONDS = 60
+ANSWER_SECONDS = 30  # for one request
 CRASH_PATTERNS = ["Traceback (most recent call last)", "Internal Server Error"]
 DATABASES = {"postgresql"}
 SERVICES: set[str] = set()  # what else can run next to an app
@@ -65,6 +66,11 @@ class Result:
     @property
     def passed(self) -> bool:
         return not self.failures
+
+    @property
+    def late(self) -> bool:
+        """Whether an answer did not come in time, which can also be the fault of a busy computer."""
+        return any(f["validator"] == "time" for f in self.failures)
 
     def traffic(self) -> list[dict]:
         return json.loads((Path(self.evidence) / "traffic.json").read_text())
@@ -176,6 +182,8 @@ class Kit:
             raise SetupError(f"{runn} is not installed")
         self.runn = str(Path(found).resolve())
         self.lock = threading.Lock()
+        self.turns, self.busy, self.single = threading.Condition(), 0, 0
+        self.hangs: set[tuple] = set()  # what was late also when it ran alone
         self.started = False  # whether a build of this app has started once
         sweep()
         self.close()
@@ -308,8 +316,8 @@ class Kit:
     def _running(self, name: str) -> bool:
         return docker("inspect", "-f", "{{.State.Running}}", name, check=False).stdout.strip() == "true"
 
-    def connect(self, app: str, timeout: float = 30) -> HTTPConnection:
-        return Local(self.gate_port, app, self.app["port"], timeout)
+    def connect(self, app: str, timeout: float | None = None) -> HTTPConnection:
+        return Local(self.gate_port, app, self.app["port"], timeout or ANSWER_SECONDS)
 
     def _wait_until_healthy(self, app: str) -> None:
         deadline = time.monotonic() + START_SECONDS
@@ -339,6 +347,36 @@ class Kit:
 
     def run(self, scenario: Scenario, build: Build, tamper: tuple[str, str] | None = None) -> Result:
         """One scenario on a fresh database and a fresh app process."""
+        with self._turn():
+            result = self._once(scenario, build, tamper)
+        this = (scenario.id, build.image, tamper)
+        if self._unsure(result, this):
+            with self._turn(alone=True):
+                if self._unsure(result, this):
+                    result = self._once(scenario, build, tamper)
+                    if result.late:
+                        self.hangs.add(this)
+        return result
+
+    def _unsure(self, result: Result, this: tuple) -> bool:
+        """Whether a test may be late only because others ran beside it. If 5 were late alone too, it is the app."""
+        return result.late and this not in self.hangs and len(self.hangs) < 5 and not STOP.is_set()
+
+    @contextmanager
+    def _turn(self, alone: bool = False):
+        """Runs go side by side. One that goes alone waits for them, and holds back the next ones."""
+        with self.turns:
+            self.single += alone
+            self.turns.wait_for(lambda: not (self.busy if alone else self.single))
+            self.busy += 1
+        try:
+            yield
+        finally:
+            with self.turns:
+                self.busy, self.single = self.busy - 1, self.single - alone
+                self.turns.notify_all()
+
+    def _once(self, scenario: Scenario, build: Build, tamper: tuple[str, str] | None) -> Result:
         started = time.monotonic()
         with self.fresh(build) as (database, app):
             out = self.out / f"{scenario.id}-{app[-8:]}"
@@ -393,8 +431,12 @@ class Kit:
                 raise SetupError("the app is running but could not be reached")
             logs = docker("logs", "--tail", "400", app, check=False)
             log = logs.stdout + logs.stderr
+            late = [r for r in proxy.records if r.get("error", "").startswith("TimeoutError")]
+            if late:  # then runn has judged a 502 that the proxy made up
+                waited = f"gave no answer in {ANSWER_SECONDS} seconds"
+                failures = [{"validator": "time", "message": f"{r['method']} {r['path']} {waited}"} for r in late]
             if not tamper:
-                failures += self._crashes(proxy.records, log, app)
+                failures += self._crashes([r for r in proxy.records if r not in late], log, app)
                 failures += [
                     {"validator": "side effects", "message": f"{r['method']} {r['path']} was rejected with "
                      f"{r['status']} but changed {', '.join(r['changed'])}"}
@@ -420,7 +462,7 @@ class Kit:
                 cwd=out, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SCENARIO_SECONDS,
             )  # fmt: skip
         except subprocess.TimeoutExpired:
-            return [{"validator": "scenario", "message": f"no result after {SCENARIO_SECONDS} seconds"}]
+            return [{"validator": "time", "message": f"no result after {SCENARIO_SECONDS} seconds"}]
         except OSError as exc:
             raise SetupError(f"runn: {exc}") from None
         if done.returncode == 0:

@@ -36,6 +36,9 @@ class App(BaseHTTPRequestHandler):
                 if free:
                     sql("insert into notes (text) values ('claimed')")
                 return (200, {"ok": True}) if free else (409, {"error": "taken"})
+            case "/slow":
+                time.sleep(3)
+                return 200, {"ok": True}
             case "/off-spec":
                 return 200, {"id": "seven"}
             case "/crash":

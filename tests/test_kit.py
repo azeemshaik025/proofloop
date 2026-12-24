@@ -41,7 +41,7 @@ OPENAPI = {
         "/off-spec": {"get": operation({"type": "object", "properties": {"id": {"type": "integer"}}})},
         "/away": {"get": operation(OK, "302")},
         **{p: {"get": operation(OK, "500")} for p in ("/crash", "/hidden-crash", "/exit", "/outside", "/health")},
-        **{p: {"get": operation({})} for p in ("/host", "/etag", "/nothing")},
+        **{p: {"get": operation({})} for p in ("/host", "/etag", "/nothing", "/slow")},
     },
 }
 
@@ -67,6 +67,7 @@ STEPS = {
     "crash": {"proof": get("/crash", "current.res.status == 500")},
     "hidden-crash": {"proof": get("/hidden-crash")},
     "exit": {"proof": get("/exit", "current.res.status == 502")},
+    "slow": {"proof": get("/slow")},
     "claim": {"proof": {"exec": CLAIM, "test": "count(fromJSON(current.stdout).statuses, {# == 200}) == 1"}},
     "no-body": {"proof": {"req": {"/leaky": {"post": {"body": None}}}, "test": "current.res.status == 422"}},
     "outside": {"proof": get("/outside", "current.res.body.ok == false")},
@@ -142,6 +143,14 @@ def test_each_validator_catches_its_failure(kit, build, name, validator, message
     result = play(kit, build, name)
     assert any(f["validator"] == validator and message in f["message"] for f in result.failures), result.failures
     assert (Path(result.evidence) / "app.log").exists()
+
+
+def test_an_answer_that_is_late_every_time_counts(kit, build, monkeypatch):
+    assert play(kit, build, "slow").passed
+    monkeypatch.setattr("teruji.kit.ANSWER_SECONDS", 1)
+    result = play(kit, build, "slow")
+    assert result.failures == [{"validator": "time", "message": "GET /slow gave no answer in 1 seconds"}]
+    assert len(kit.hangs) == 1
 
 
 def test_a_post_without_a_body_is_sent(kit, build):

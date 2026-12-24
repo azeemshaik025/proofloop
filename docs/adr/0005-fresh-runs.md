@@ -15,6 +15,8 @@ Tests that share a database pass or fail because of what ran before them.
 
 Every run also checks that responses match the OpenAPI file, that nothing crashed, and that a 4xx response changed nothing in the database.
 
+Tests run side by side, so on a busy computer they can slow each other down. If an answer doesn't come within 30 seconds, the test runs once more while no other test runs, and only that result counts. If 5 tests were late even then, the app is slow and not the computer, so from then on a late answer counts at once.
+
 Tests that send simultaneous requests call a helper, `race`. No other runn `exec` step is allowed.
 
 ## Consequences
