@@ -1,6 +1,6 @@
 # 8. How a fix is proven
 
-Date: 2026-12-22. Status: accepted.
+Date: 2026-12-22. Status: accepted. A sixth check is in [record 24](0024-notice-a-false-answer.md).
 
 ## Context
 

@@ -23,8 +23,8 @@ Why it is built this way is in the [decision records](docs/adr/). A change to on
 
 A pack is the folder with your promises and their tests. In its files, a promise is a `rule` and a test is a `scenario`.
 
-- Code decides. An AI may propose a fix or a test, or block a fix. It never decides that something passed.
-- The AI that fixes a bug never sees the pack's files, the hidden tests or the app's git history.
+- Code decides. [The model](README.md#what-it-costs-and-where-your-code-goes) may propose a fix or a test, or block a fix. It never decides that something passed.
+- The session that fixes a bug never sees the pack's files, the hidden tests or the app's git history.
 - The loop (`teruji/loop.py`) does not know about HTTP, Docker or databases. That belongs in the kit (`teruji/kit/`).
 - A broken setup stops the run. It is never reported as a bug in the app.
 - Expected results come from the docs of the app under test, never from its code.
@@ -36,6 +36,6 @@ A pack is the folder with your promises and their tests. In its files, a promise
 
 ## Open a pull request
 
-Fork the repository, make your change there, and open a pull request. Keep it to one change, with a test that fails without it. Write one-line commit messages that name the effect. If AI wrote the code, read it and run it before you ask for a review.
+Fork the repository, make your change there, and open a pull request. Keep it to one change, with a test that fails without it. Write one-line commit messages that name the effect. If a coding agent wrote the code, read it and run it before you ask for a review.
 
 Contributions are licensed under the [MIT License](LICENSE). Everyone here follows the [code of conduct](CODE_OF_CONDUCT.md). Report security problems [in private](SECURITY.md).
