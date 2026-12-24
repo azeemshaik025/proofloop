@@ -1,3 +1,5 @@
+import json
+
 import pytest
 import yaml
 from fakes import FakeKit, make_fixing_loop
@@ -68,6 +70,25 @@ def test_a_failure_that_a_fix_brought_in_is_told_apart(repo, tmp_path, pack):
     text = report(loop.store, "r1")
     assert text.index("rule--new.yml") < text.index("rule--old.yml") < text.index("rule--fine.yml")
     assert "passed before the fixes of this run" in text
+
+
+def test_no_session_gets_the_values_that_the_app_runs_with(repo, tmp_path, pack):
+    app = yaml.safe_load((pack.dir / "app.yaml").read_text())
+    login = {"req": {"/login": {"post": {"body": None}}}}
+    app |= {"env": {"KEY": "made-up-7261"}, "seed": "KEY=made-up-7261 seed", "prelude": {"ann": login}}
+    (pack.dir / "app.yaml").write_text(yaml.safe_dump(app))
+    loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1}, [{}, writes(new="/new")])
+    got, ask = {}, agents.ask
+
+    def seen(role, *said, **options):
+        files = [p for name in ("work", "evidence", "notes") for p in options[name].rglob("*") if p.is_file()]
+        got[role] = json.dumps(said) + "".join(p.read_text() for p in files)
+        return ask(role, *said, **options)
+
+    agents.ask, loop.suggest = seen, Suggester(agents, Pack(pack.dir))
+    loop.run()
+    assert got.keys() == {"fixer", "reviewer", "suggester"} and "/login" in got["suggester"]
+    assert not [role for role, text in got.items() if "made-up-7261" in text]
 
 
 def test_unusable_suggestions_go_back_once_and_are_then_dropped(repo, tmp_path, pack):
