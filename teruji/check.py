@@ -4,14 +4,20 @@ import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import yaml
+
 from teruji.kit import Kit, Result
 from teruji.pack import Pack, Scenario
 
 WORKERS = 5
+# A falsified run is asked only whether the scenario still passes: nothing compares it with the API description or
+# looks at the tables. So these keys of app.yaml cannot change how it ends
+UNFALSIFIED = ("openapi", "ignore_tables", "docs")
 
 
 def falsifiable(result: Result) -> list[tuple[str, str]]:
-    """Each way to falsify the proof steps of a clean run: the status, and the body when there is one."""
+    """Each way to falsify the proof steps of a clean run: the status, and the body with the headers when there is
+    a body."""
     found = []
     for record in result.traffic():
         if (record["step"] or "").startswith("proof"):
@@ -19,6 +25,13 @@ def falsifiable(result: Result) -> list[tuple[str, str]]:
             if record["status"] < 300 and record["body"] is not None and not record["race"]:
                 found.append((record["step"], "body"))
     return sorted(set(found))
+
+
+def unnoticed(how: tuple[str, str]) -> str:
+    """What a scenario did not notice, for the one who wrote it."""
+    step, what = how
+    false = f"the status of {step} is false" if what == "status" else f"the body and the headers of {step} are false"
+    return f"still passes when {false}"
 
 
 def crashed(result: Result) -> bool:
@@ -56,18 +69,24 @@ def check(
             "and {db_name}"
         )
         return report
-    if tables != kit.snapshot(build):
-        report["problems"].append("two resets gave different data")
+    again = kit.snapshot(build)
+    if differ := sorted(t for t in tables | again if tables.get(t) != again.get(t)):
+        report["problems"].append(f"two resets gave different data: {', '.join(differ)}")
     settled = set() if settled is None else settled
-    files = [pack.dir / name for name in ("app.yaml", pack.app["openapi"], "Dockerfile")]
-    setup = "".join(p.read_text() for p in files if p.is_file())
+
+    def text(name: str) -> str:
+        return (pack.dir / name).read_text() if (pack.dir / name).is_file() else ""
+
+    setup = text("app.yaml") + text(pack.app["openapi"]) + text("Dockerfile")
+    proof = yaml.safe_dump({k: v for k, v in pack.app.items() if k not in UNFALSIFIED}) + text("Dockerfile")
     keys = {s: digest(setup + s.path.read_text()) for s in (*pack.scenarios, *pack.hidden)}
+    proven = {s: digest(proof + s.path.read_text()) for s in keys}
     everything = [s for s, key in keys.items() if key + version not in settled]
 
     def tampered(job: tuple[Scenario, tuple[str, str]]) -> str | None:
         scenario, how = job
         passed = kit.run(scenario, build, tamper=how).passed
-        return f"{scenario.id}: still passes when the {how[1]} of {how[0]} is false" if passed else None
+        return f"{scenario.id}: {unnoticed(how)}" if passed else None
 
     with ThreadPoolExecutor(workers) as pool:
         results = dict(zip(everything, pool.map(lambda s: kit.run(s, build), everything), strict=True))
@@ -78,10 +97,11 @@ def check(
                 report["broken"].append(
                     {"scenario": scenario.id, "validators": validators, "shown": shown, "crashed": crashed(result)}
                 )
-        jobs = [(s, how) for s, r in results.items() if r.passed and keys[s] not in settled for how in falsifiable(r)]
+        jobs = [(s, how) for s, r in results.items() if r.passed and proven[s] not in settled for how in falsifiable(r)]
         weak = list(pool.map(tampered, jobs))
     report["weak"] = [w for w in weak if w]
     unsure = {s for (s, _), w in zip(jobs, weak, strict=True) if w}
-    settled |= {key for s, r in results.items() if r.passed and s not in unsure for key in (keys[s], keys[s] + version)}
+    done = [s for s, r in results.items() if r.passed and s not in unsure]
+    settled |= {key for s in done for key in (proven[s], keys[s] + version)}
     report["runs"] = len(everything) + len(jobs)
     return report

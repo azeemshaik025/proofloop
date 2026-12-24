@@ -40,6 +40,18 @@ def test_a_login_step_cannot_do_what_a_step_of_a_scenario_cannot(tmp_path):
         book(tmp_path, {"proof": PROOF | {"desc": "as alice"}}, {"alice": {"dump": {"expr": "1", "out": "/etc/x"}}})
 
 
+def test_a_header_value_keeps_its_quotes(tmp_path):
+    etag = "{{ steps.first.res.headers.Etag[0] }}"
+    headers = {"If-Match": '"abc"', "If-None-Match": etag, "X-Name": "'abc'", "Accept": "text/plain", "X-Count": 5}
+    request = {"/x": {"get": {"body": None, "headers": headers}}}
+    sent = book(tmp_path, {"proof": PROOF | {"req": request}})["steps"]["proof"]["req"]["/x"]["get"]["headers"]
+    # runn takes the quotes off '"abc"' but not off '"abc" ', and sends no space
+    assert sent == {"If-Match": '"abc" ', "If-None-Match": etag + " ", "X-Name": "'abc' ", "Accept": "text/plain"} | {
+        "X-Count": 5,
+        "X-Teruji-Step": "proof",
+    }
+
+
 def test_runn_does_not_follow_a_redirect(tmp_path):
     assert book(tmp_path, {"proof": PROOF})["runners"]["req"]["notFollowRedirect"] is True
 

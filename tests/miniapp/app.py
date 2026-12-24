@@ -47,6 +47,12 @@ class App(BaseHTTPRequestHandler):
                 os._exit(3)
             case "/away":
                 return 302, {"to": "/health"}
+            case "/host":
+                return 200, {"host": self.headers.get("Host")}
+            case "/etag":
+                return 200, {"got": self.headers.get("If-Match")}
+            case "/nothing":
+                return 200, {}
             case "/outside":
                 try:
                     socket.create_connection(("1.1.1.1", 443), timeout=2)
@@ -63,6 +69,8 @@ class App(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(out)))
         if status == 302:
             self.send_header("Location", body["to"])
+        if self.path == "/etag":
+            self.send_header("ETag", '"abc"')
         self.end_headers()
         self.wfile.write(out)
 

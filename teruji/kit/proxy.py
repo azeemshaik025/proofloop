@@ -9,6 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 STEP = "X-Teruji-Step"
 RACE = "X-Teruji-Race"
 HOP = {"connection", "keep-alive", "transfer-encoding", "content-length", "host", STEP.lower(), RACE.lower()}
+# These say how to read the body. With a false one, every test that reads the body would seem to notice
+READ = {"content-type", "content-encoding"}
 
 
 def decode(raw: bytes):
@@ -19,7 +21,8 @@ def decode(raw: bytes):
 
 
 def falsify(value):
-    """Change every value while keeping its type."""
+    """Change every value while keeping its type. An empty list or object gets a value, so that a test which
+    expects nothing in it can notice."""
     match value:
         case bool():
             return not value
@@ -30,7 +33,7 @@ def falsify(value):
         case list():
             return [falsify(v) for v in value[1:]] if value else ["falsified"]
         case dict():
-            return {k: falsify(v) for k, v in value.items()}
+            return {k: falsify(v) for k, v in value.items()} or {"falsified": "falsified"}
     return "falsified"
 
 
@@ -116,6 +119,7 @@ class Proxy:
                 status = 200 if status >= 400 else 404
             else:
                 body = json.dumps(falsify(decode(body))).encode()
+                replied = [(name, value if name.lower() in READ else falsify(value)) for name, value in replied]
         try:
             request.send_response_only(status)
             for name, value in replied:

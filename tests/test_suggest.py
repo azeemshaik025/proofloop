@@ -88,7 +88,7 @@ def test_unusable_suggestions_go_back_once_and_are_then_dropped(repo, tmp_path, 
     loop.kit, loop.suggest = FakeKit(blind={"rule--blind"}), Suggester(agents, pack)
     assert loop.run() == "settled"
     asked = agents.asked[-1][1]
-    for problem in ("same requests as rule--two", "name is taken", "id of one rule", "file name", "is false"):
+    for problem in ("same requests as rule--two", "name is taken", "id of one rule", "file name", "are false"):
         assert problem in asked
     assert [p.stem for p in (pack.dir / "discovered").iterdir()] == ["rule--good"]
     assert "same requests" in cases(loop)["rule--copy"]["problem"]
