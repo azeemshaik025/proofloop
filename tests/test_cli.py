@@ -17,6 +17,7 @@ import pytest
 
 from teruji import agents, cli, demo
 from teruji.agents import MODELS
+from teruji.pack import Pack
 from teruji.repo import Repo
 from teruji.store import SCHEMA, Store
 
@@ -260,6 +261,108 @@ def test_no_command_uses_files_in_the_folder_of_runs_that_teruji_did_not_save(sa
             "folder: put `--state` and that folder right after `teruji`\n"
         ), given
         assert {path: path.is_file() and path.read_bytes() for path in state.rglob("*")} == before
+
+
+KEPT = (  # what a run with fixes keeps, below its own folder
+    "report.md", "src/0123456789ab/app.py", "evidence/bin/race", "evidence/a-1/app.log",
+    "attempts/1-1/round1/change.diff", "attempts/1-1/round1/src/app.py", "attempts/1-1/round1/home/settings.json",
+    "attempts/1-1/round1/review1/evidence/app.log", "attempts/1-1/round1/review1/home/settings.json",
+    "attempts/1-1/round2/.partial-x/app.py", "suggestions/1/work/repo/app.py", "suggestions/1/work/cases/more.yml",
+    "suggestions/1/evidence/app.log", "suggestions/1/home/settings.json",
+)  # fmt: skip
+
+
+@pytest.fixture
+def kept(running):
+    """A run that was stopped, with files in each folder that a run can have."""
+    repo, call = running
+    assert call() == 0
+    store = Store(repo.path / "state")
+    run_id = store.row("select id from runs")["id"]
+    store.update("runs", run_id, outcome="time limit")
+    for name in KEPT:
+        (file := repo.path / "state" / run_id / name).parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("kept")
+    return repo.path / "state", run_id
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "", "report.md", "src", "src/0123456789ab", "evidence", "evidence/bin/race", "evidence/a-1", "attempts",
+        "attempts/1-1/round1", "attempts/1-1/round1/change.diff", "attempts/1-1/round1/src",
+        "attempts/1-1/round1/home", "attempts/1-1/round1/review1/home", "suggestions/1", "suggestions/1/work",
+        "suggestions/1/home", "suggestions/1/evidence/app.log",
+    ],
+)  # fmt: skip
+def test_a_saved_run_with_a_link_in_it_does_not_go_on(name, kept, tmp_path, monkeypatch, capsys):
+    """Teruji reads, writes and deletes there. A link takes that to a file or folder of the person's own."""
+    state, run_id = kept
+    link, mine = state / run_id / name, tmp_path / "mine"
+    link.rename(mine)
+    link.symlink_to(mine)
+
+    def there():
+        return {p: p.read_bytes() for p in (mine, *mine.rglob("*")) if p.is_file()}
+
+    before = there()
+    for command in (["run", "--resume", run_id], ["report", run_id]):
+        monkeypatch.setattr(sys, "argv", ["teruji", "--state", str(state), *command])
+        assert cli.main() == 2 and capsys.readouterr().err.startswith(f"teruji: {name or link} is a link")
+    assert there() == before
+
+
+def test_a_saved_run_goes_on_with_the_links_of_the_project_and_of_an_agent(kept, monkeypatch, capsys):
+    state, run_id = kept
+    for name in KEPT:
+        if set(Path(name).parts[:-1]) & {"src", ".partial-x", "home", "work"}:
+            (state / run_id / name).with_name("link").symlink_to("/somewhere/in/the/container")
+    for command in (["run", "--resume", run_id], ["report", run_id]):
+        monkeypatch.setattr(sys, "argv", ["teruji", "--state", str(state), *command])
+        assert cli.main() == 0 and capsys.readouterr().err == ""
+
+
+def test_a_report_takes_the_place_of_a_link_and_does_not_follow_it(running, tmp_path, monkeypatch):
+    repo, call = running
+    (mine := tmp_path / "mine").write_text("mine")
+    finish = cli.run_pack
+
+    def run_pack(store, run_id, pack, repo, work, *rest):
+        finish(store, run_id, pack, repo, work, *rest)
+        (work / "report.md").symlink_to(mine)
+
+    monkeypatch.setattr(cli, "run_pack", run_pack)
+    assert call() == 0 and mine.read_text() == "mine"
+    (saved,) = repo.path.glob("state/*/report.md")
+    assert not saved.is_symlink() and saved.read_text().startswith("# Run ")
+
+
+def test_a_new_run_does_not_start_in_a_folder_that_is_there(running, monkeypatch):
+    repo, call = running
+    Store(repo.path / "state")
+    monkeypatch.setattr(cli.time, "strftime", lambda form: "1224-1200-")
+    monkeypatch.setattr(cli.secrets, "token_hex", lambda n: "ab12")
+    (repo.path / "state/1224-1200-ab12").mkdir(parents=True)
+    monkeypatch.setattr(cli, "run_pack", MagicMock())
+    assert call() == 2 and not cli.run_pack.called
+
+
+def test_approve_writes_through_no_link(tmp_path, monkeypatch, capsys):
+    (mine := tmp_path / "mine").write_text("mine")
+    shutil.copytree(ROOT / "packs/blog", pack := tmp_path / "pack")
+    (pack / "pack.lock").unlink(missing_ok=True)
+    (pack / "pack.lock").symlink_to(mine)
+    monkeypatch.setattr(cli, "ready", MagicMock())
+    monkeypatch.setattr(cli, "Kit", MagicMock())
+    monkeypatch.setattr(cli, "check", lambda *given: {"broken": [], "guesses": [], "problems": [], "weak": []})
+    approve = ["teruji", "--state", str(tmp_path / "state"), "approve", str(pack), "--source", str(tmp_path), "--yes"]
+    monkeypatch.setattr(sys, "argv", approve)
+    assert cli.main() == 0 and mine.read_text() == "mine"
+    assert not (pack / "pack.lock").is_symlink() and Pack(pack).changed_since_lock() == []
+    (tmp_path / "state/check/bin").mkdir(parents=True)
+    (tmp_path / "state/check/bin/race").symlink_to(mine)
+    cli.Kit.reset_mock()
+    assert cli.main() == 2 and "bin/race is a link" in capsys.readouterr().err and not cli.Kit.called
 
 
 def test_a_stopped_run_keeps_its_results_and_says_how_to_go_on(running, monkeypatch, capsys):

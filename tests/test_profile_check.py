@@ -5,6 +5,7 @@ import shlex
 import shutil
 import time
 from contextlib import nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -1107,6 +1108,20 @@ def test_a_check_stops_at_runs_that_teruji_did_not_save(repo, commit, folder, ap
     with pytest.raises(StoreError, match=f"does not know the files in {folder / 'runs'}"):
         check_profile(folder, repo)
     assert not (folder / ".state").exists()
+
+
+def test_what_another_command_removes_meanwhile_does_not_stop_this_one(folder, monkeypatch):
+    (folder / ".state/runs/price-1a2b").mkdir(parents=True)
+    is_link = Path.is_symlink
+
+    def seen(path):
+        if path == folder / ".state":  # its folders are listed by now, and none of them is open yet
+            shutil.rmtree(folder / ".state/runs")
+        return is_link(path)
+
+    monkeypatch.setattr(Path, "is_symlink", seen)
+    later(folder, ["price"])
+    assert not (folder / ".state/runs").exists()
 
 
 def test_a_folder_that_does_not_show_what_is_in_it_is_refused(folder):

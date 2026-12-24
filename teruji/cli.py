@@ -37,10 +37,18 @@ CODES = (
 )
 
 
+# In a saved run these may have links of their own: copies of the project, and what an agent wrote in its container
+OTHERS = (
+    "src/*", "attempts/*/*/src", "attempts/*/*/.partial-*", "attempts/*/*/home", "attempts/*/*/*/home",
+    "suggestions/*/work", "suggestions/*/home",
+)  # fmt: skip
+
+
 def saved(state: Path, run_id: str):
     """The runs of a folder, and the one that was asked for."""
     store = Store(state) if database(state) else None
     if store and (run := store.row("select * from runs where id = ?", run_id)):
+        no_links(state / run_id, OTHERS)
         return store, run
     newest = [r["id"] for r in store.rows("select id from runs order by started desc limit 3")] if store else []
     there = f"there is no run {run_id} in {state.resolve()}. The newest there: {', '.join(newest)}"
@@ -108,6 +116,7 @@ def cmd_run(args) -> int:
     store.reopen(run_id, settings)
     print(f"run {run_id}", flush=True)
     work, models = args.state / run_id, {r: getattr(args, r) for r in MODELS}
+    work.mkdir(exist_ok=bool(args.resume))  # a new run never goes on with files that somebody else put there
     searched = json.loads(store.row("select settings from runs where id = ?", run_id)["settings"]).get(
         "hidden_passes", 1
     )
@@ -124,7 +133,7 @@ def cmd_run(args) -> int:
     finally:
         store.end(run_id, outcome)
     text = report(store, run_id)
-    work.mkdir(parents=True, exist_ok=True)  # a run that was stopped at once has made nothing yet
+    (work / "report.md").unlink(missing_ok=True)  # it may be a link by now, which must not be followed
     (work / "report.md").write_text(text)
     print(text)
     if signalled:
@@ -243,6 +252,7 @@ def cmd_report(args) -> int:
 
 def cmd_approve(args) -> int:
     pack = Pack(args.pack)
+    no_links(args.state / "check")
     ready(say)
     Store(args.state)  # so that a run knows this folder later
     with Kit(pack, f"check-{secrets.token_hex(2)}", args.state / "check") as kit:
