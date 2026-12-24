@@ -566,7 +566,7 @@ def test_a_server_error_is_a_bug_without_a_question(repo, commit, folder, app, m
     monkeypatch.setattr("sys.argv", ["teruji", "profile", "check", str(folder), "--repo", str(repo.path)])
     assert main() == 0
     text = capsys.readouterr().out
-    assert "1 promise that the app breaks with a server error" in text and "as a person confirmed" not in text
+    assert "1 promise that the app breaks with a server error or no answer" in text and "a person confirmed" not in text
 
 
 def test_server_errors_in_some_tests_leave_a_question_about_the_others(repo, commit, folder, app, monkeypatch, capsys):

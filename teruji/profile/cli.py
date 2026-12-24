@@ -145,9 +145,9 @@ def cmd_check(args) -> int:
             print(f"\n{table}:\n" + "\n".join(f"- {request} ({test})" for request, test in sorted(requests.items())))
     if done.decided:
         print("\nTHE APP IS WRONG, so nobody is asked about these. They are in a person's own words, or the person")
-        print("accepted the test, or the app answered with a server error. Read each one again. Correct a test that")
-        print("expects something nobody said, and take it out if the error only comes from what the container lacks,")
-        print("such as the internet.")
+        print("accepted the test, or the app answered with a server error or not in time. Read each one again. Correct")
+        print("a test that expects something nobody said, and take it out if the error or the wait only comes from")
+        print("what the container lacks, such as the internet.")
         show(done.decided)
     if done.ask:
         ask(done.ask, done.room, folder)
@@ -171,8 +171,8 @@ def cmd_check(args) -> int:
     if wrong:
         print(f"- {some(len(wrong), 'promise')} that the app breaks, as a person confirmed")
     if done.crashed:
-        print(f"- {some(len(done.crashed), 'promise')} that the app breaks with a server error. That is always a bug,")
-        print(f"  so nobody was asked: {', '.join(done.crashed)}")
+        print(f"- {some(len(done.crashed), 'promise')} that the app breaks with a server error or no answer. That is")
+        print(f"  always a bug, so nobody was asked: {', '.join(done.crashed)}")
     if done.wrote:
         print(f"- {some(len(done.wrote), 'promise')} where the app refused a request and still changed data. That")
         print(f"  counts as a bug, so nobody was asked: {', '.join(done.wrote)}")
@@ -216,8 +216,8 @@ def ask(about: dict[str, dict], room: int, folder: Path) -> None:
     show(about)
     for id, entry in about.items():
         if entry["crashes"]:
-            print(f"\n{some(entry['crashes'], 'more test')} of {id} got a server error. That is always a bug, so give")
-            print("them a promise file of their own. Otherwise an answer about the others could hide it.")
+            print(f"\n{some(entry['crashes'], 'more test')} of {id} got a server error or no answer. That is always a")
+            print("bug, so give them a promise file of their own. Otherwise an answer about the others could hide it.")
 
 
 def show(promises: dict[str, dict]) -> None:

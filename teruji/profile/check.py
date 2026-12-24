@@ -80,7 +80,7 @@ class Checked:
     room: int = MOST  # how many of them may be asked before the next run
     waits: list[str] = field(default_factory=list)  # disagreements that are asked after the next run
     decided: dict[str, dict] = field(default_factory=dict)  # broken for certain, so nobody is asked
-    crashed: list[str] = field(default_factory=list)  # those of them where every failing test got a server error
+    crashed: list[str] = field(default_factory=list)  # those of them with only server errors or no answers
     suggested: list[str] = field(default_factory=list)  # tests from a run, for a person to accept
     waiting: int = 0  # tests without steps. Nothing runs before all have some
     changed: list[str] = field(default_factory=list)  # parts of the docs, since the profile was last ready

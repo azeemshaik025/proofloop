@@ -48,14 +48,15 @@ def unnoticed(how: tuple[str, str]) -> str:
 
 
 def crashed(result: Result) -> bool:
-    """Whether the app answered a proof step with a server error, after every step before it had worked."""
+    """Whether the app answered a proof step with a server error or not in time, after every step before had worked."""
     proof, setup = [], []
     for record in result.traffic():
         (proof if (record["step"] or "").startswith("proof") else setup).append(record)
     worked = all(r["status"] < 500 for r in setup) and all(
         f.get("step", "proof").startswith("proof") for f in result.failures
     )
-    return worked and any(r["status"] >= 500 and "error" not in r for r in proof)
+    late = "TimeoutError"  # other errors of the proxy say that the app was not there
+    return worked and any(r["status"] >= 500 and r.get("error", late).startswith(late) for r in proof)
 
 
 def digest(text: str) -> str:
