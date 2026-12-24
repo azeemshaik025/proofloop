@@ -257,7 +257,7 @@ def draft(
     else:
         session, spent, prompt = None, 0.0, first_prompt(found, kind, withheld := hidden_from_ai(repo))
         if withheld:
-            say(f"Not shown to the AI: {withheld}")
+            say(f"Not shown to the model: {withheld}")
         (folder / "pack/promises").mkdir(parents=True)
         evidence.mkdir()
         shutil.copytree(repo, folder / "repo", ignore=lambda _, names: {n for n in names if secret(n)})

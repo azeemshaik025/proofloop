@@ -156,9 +156,10 @@ def test_a_stopped_draft_goes_on_where_it_was(source, tmp_path, monkeypatch):
 def test_the_agent_does_not_see_secrets_but_the_app_is_built_with_them(source, tmp_path, monkeypatch):
     for name in (".env", ".env.example", "docs/.env.production"):
         (source / name).write_text("KEY=1")
-    agent, built = Profiler(RULE), []
+    agent, built, said = Profiler(RULE), [], []
     monkeypatch.setattr(draft, "examine", lambda kit_for, out, src, *rest: built.append(src) or ("", {}))
-    draft.draft(agent, source, tmp_path / "out", tmp_path / "work", None, 5, FOUND, "api-backend", lambda line: None)
+    draft.draft(agent, source, tmp_path / "out", tmp_path / "work", None, 5, FOUND, "api-backend", said.append)
+    assert "Not shown to the model: .env, docs/.env.production" in said
     seen = {p.name for p in (tmp_path / "work/folder/repo").rglob(".env*")}
     assert seen == {".env.example"} and "has .env, docs/.env.production." in agent.prompts[0]
     assert built == [source]
@@ -403,6 +404,7 @@ def test_money_is_spent_only_after_a_yes(backend, tmp_path, monkeypatch, capsys)
     args = ["write", backend.path, tmp_path / "out", "--without", "redis"]
     assert run(monkeypatch, *args) == 1
     assert f"{SEEN}. Is that right, and shall the model write a profile for it?" in ASKED[-1]
+    assert "paid with your Anthropic API key and sends your code to Anthropic" in " ".join(ASKED[-1].split())
     capsys.readouterr()
     with pytest.raises(SystemExit):
         run(monkeypatch, "write", "--help")
@@ -578,7 +580,9 @@ def test_the_paid_writer_is_not_in_the_list_of_commands(monkeypatch, capsys):
     for args, has in ((["--help"], False), (["write", "--help"], True)):
         with pytest.raises(SystemExit):
             run(monkeypatch, *args)
-        assert bool(re.search(r"^\s+write\b|usage: teruji profile write", capsys.readouterr().out, re.M)) == has
+        text = capsys.readouterr().out
+        assert bool(re.search(r"^\s+write\b|usage: teruji profile write", text, re.M)) == has
+        assert "AI" not in text  # the terminal says "the model"
 
 
 def test_the_guide_prints_the_whole_skill_and_its_parts(monkeypatch, capsys):
