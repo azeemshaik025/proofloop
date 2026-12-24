@@ -12,8 +12,8 @@ It reads one commit, the last one unless `--ref` names another, from an exported
 
 An OpenAPI file written from the code is never the source of a promise. Promises come from the docs.
 
-`look` skips `.env` files and links. The AI of `write` gets a copy without files such as `.env` and `.env.production`, and `write` prints which ones it held back. Files such as `.env.example` stay, because they say what the app needs.
+`look` skips `.env` files and links. The AI of `write` gets a copy without files such as `.env` and `.env.production`, and `write` prints which ones it held back. In the sessions that write a fix, review it and suggest tests, such files look empty. Files such as `.env.example` stay, because they say what the app needs.
 
 ## Consequences
 
-A secret committed in a file with another name still reaches the AI. The app itself is built from the full project. What the person's own agent reads is up to that agent ([record 19](0019-own-agent-writes.md)).
+A secret committed in a file with another name still reaches the AI. The app itself is built from the full project, so it works as before, but the AI cannot fix a bug whose cause is in a file that it cannot read. What the person's own agent reads is up to that agent ([record 19](0019-own-agent-writes.md)).

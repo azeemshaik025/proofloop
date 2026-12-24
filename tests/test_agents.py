@@ -173,6 +173,27 @@ print(json.dumps({name: write(path) for name, path in paths.items()}))
 """
 
 
+SECRETS = r"""
+import json, os, pathlib
+
+def works(call, *paths):
+    try:
+        call(*paths)
+        return True
+    except OSError:
+        return False
+
+files = [p for p in pathlib.Path("/work").rglob("*") if not p.is_dir()]
+pathlib.Path("/work/app/main.py").write_text("x = 2\\n")
+print(json.dumps({
+    "read": [str(p) for p in files if "made-up-7261" in p.read_text()],
+    "delete": works(os.remove, "/work/app/.env.test"),
+    "replace": works(os.replace, "/work/app/main.py", "/work/app/.env.test"),
+    "add": works(os.mkdir, "/work/app/.envs/new"),
+}))
+"""
+
+
 @pytest.fixture(scope="module")
 def agents():
     if not KEY_FILE.is_file():
@@ -237,6 +258,19 @@ def test_an_agent_reads_and_writes_as_the_person_who_runs_teruji(folders, made_u
         done = subprocess.run([*command[:-3], "python", "-c", WRITES], capture_output=True, text=True, timeout=90)
     assert json.loads(done.stdout or done.stderr) == {"source": True, "home": True, "notes": True}
     shutil.rmtree(folders)  # without sudo: what the agent wrote belongs to the person
+
+
+def test_an_agent_cannot_read_secrets_and_its_fix_keeps_them(repo, folders, made_up_key):
+    work = folders / "work"
+    for name in (".env.test", "app/.env.test", "app/.envs/production", 'app/a",b/.env.test'):
+        (work / name).parent.mkdir(exist_ok=True)
+        (work / name).write_text("KEY=made-up-7261")
+    before = repo.commit(repo.sha("main"), work, "Commit secrets")
+    with Agents("agent-secrets", max_usd=1) as agents:
+        command = agents.command("teruji-secrets", work, ["app"], folders / "evidence", folders / "notes/home")
+        done = subprocess.run([*command[:-3], "python", "-c", SECRETS], capture_output=True, text=True, timeout=90)
+    assert json.loads(done.stdout or done.stderr) == {"read": [], "delete": False, "replace": False, "add": False}
+    assert [path for _, path in repo.changes(before, repo.commit(before, work, "Fix"))] == ["app/main.py"]
 
 
 def test_what_a_killed_teruji_left_of_its_agents_is_removed_when_the_next_one_starts(made_up_key, monkeypatch):
