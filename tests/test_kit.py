@@ -322,6 +322,24 @@ def test_a_project_without_a_dockerfile_uses_the_one_in_the_pack(pack, tmp_path)
         assert play(kit, kit.build(src, "v1"), "good").failures == []
 
 
+def test_a_build_starts_no_program_that_the_project_names(kit, tmp_path):
+    """Ordinary files of a commit make the copy look like a repository to git, with settings that name programs."""
+    started, src = tmp_path / "started", shutil.copytree(MINIAPP, tmp_path / "src")
+    files = {
+        "HEAD": "ref: refs/heads/main\n",
+        "refs/heads/main": "1" * 40 + "\n",  # a commit that is not there, so git goes to fetch it
+        "objects/keep": "",
+        "config": "[core]\n\trepositoryformatversion = 1\n\tbare = false\n\tworktree = .\n"
+        '[extensions]\n\tpartialClone = origin\n[remote "origin"]\n\turl = .\n\tpromisor = true\n'
+        f'\tuploadpack = "touch {started}; false"\n',
+    }
+    for name, text in files.items():
+        (src / name).parent.mkdir(parents=True, exist_ok=True)
+        (src / name).write_text(text)
+    assert play(kit, kit.build(src, "prepared"), "good").failures == []
+    assert not started.exists()
+
+
 def test_a_dead_database_is_a_setup_error_and_nothing_is_left_behind(pack, tmp_path):
     kit = Kit(pack, "kit-dead", tmp_path)
     try:

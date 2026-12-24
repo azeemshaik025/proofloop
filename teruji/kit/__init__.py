@@ -74,7 +74,9 @@ def docker(
 ) -> subprocess.CompletedProcess:
     """`env` holds variables for the command itself. `-e NAME` gives one to a container without showing its value."""
     try:
-        own = os.environ | env if env else None
+        # Before a build Docker asks git about the folder, and git starts the programs that a repository's settings
+        # name. Ordinary files of a project make its copy look like a repository
+        own = os.environ | (env or {}) | {"BUILDX_GIT_INFO": "0", "BUILDX_GIT_LABELS": "0"}
         done = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, env=own)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise SetupError(f"docker {args[0]}: {exc}") from None
