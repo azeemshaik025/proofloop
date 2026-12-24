@@ -145,12 +145,32 @@ class Repo:
         return self.git("commit-tree", tree_sha, *parents, "-m", message).strip()
 
     def set_branch(self, name: str, sha: str) -> None:
-        self.without_programs("update-ref", f"refs/heads/{name}", sha)
+        """Git writes the branch, and a line in its log and in the log of HEAD, wherever a link or a name leads."""
+        ways = f"refs/heads/{name}", f"logs/refs/heads/{name}", "logs/HEAD"
+        places = self.git("rev-parse", *(arg for way in ways for arg in ("--git-path", way))).splitlines()
+        for way, place in zip(ways, places, strict=True):
+            spot = self.path / place
+            for _ in way.split("/"):
+                if spot.is_symlink():
+                    raise RepoError(
+                        f"{spot} is a link, and git would write where it leads, so Teruji does not move "
+                        f"the branch `{name}`. Remove the link"
+                    )
+                spot = spot.parent
+        # `--no-deref`, so that a branch that only names another one becomes a branch of its own
+        self.without_programs("update-ref", "--no-deref", f"refs/heads/{name}", self.sha(sha))
 
     def changes(self, old: str, new: str) -> list[tuple[str, str]]:
         """(mode after the change, path) for every changed file. Renames count as a delete and an add."""
-        out = self.git("diff-tree", "-r", "-z", "--no-renames", old, new).split("\0")
+        old, new = self.sha(old), self.sha(new)  # a name from a saved run could be an option for git
+        with self.plain() as (plain, env):
+            out = plain.git("diff-tree", "-r", "-z", "--no-renames", old, new, env=env).split("\0")
         return [(out[i].split()[1], out[i + 1]) for i in range(0, len(out) - 1, 2)]
 
     def diff(self, old: str, new: str) -> str:
-        return self.git("diff", "--no-ext-diff", "--no-textconv", old, new)
+        """Every changed line, as the files of the two commits have it, whatever a project or a person has set."""
+        old, new = self.sha(old), self.sha(new)
+        # `--text`, because git says only that a file differs when it holds a zero byte
+        options = "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", "--text"
+        with self.plain() as (plain, env):
+            return plain.git("diff", *options, old, new, env=env, text=False).decode(errors="replace")
