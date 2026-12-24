@@ -1,5 +1,6 @@
 import hashlib
 import re
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,6 +11,7 @@ KINDS = {"api-backend"}
 MIN_HIDDEN = 2
 FILE_KEYS = {"desc", "labels", "vars", "steps"}
 STEP_KEYS = {"desc", "req", "db", "exec", "test", "bind"}
+PLAIN = {f"tag:yaml.org,2002:{t}" for t in ("map", "seq", "str", "int", "float", "bool", "null", "timestamp", "merge")}
 PERSON, PROMISES = "person", "promises.md"  # the source of a rule that no doc holds, and the file with their words
 
 
@@ -43,6 +45,59 @@ def squash(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def named_steps(steps) -> bool:
+    return isinstance(steps, dict) and all(isinstance(n, str) and isinstance(s, dict) for n, s in steps.items())
+
+
+def step_problems(name: str, step: dict) -> list[str]:
+    """What would let a step reach more than the app: runn has other kinds of step, and a name ends up in a shell."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        return [f"step {name!r}: a name has only letters, digits, `_` and `-`"]
+    found = [f"step {name}: unknown key `{k}`" for k in step.keys() - STEP_KEYS]
+    if "exec" in step and not (
+        isinstance(step["exec"], dict)
+        and step["exec"].get("command") == "race"
+        and step["exec"].keys() == {"command", "stdin"}
+    ):
+        found.append(f"step {name}: `exec` may only run `race` with `stdin`")
+    return found
+
+
+def spec_problems(path: Path) -> list[str]:
+    """What could make a reader of the OpenAPI file fetch something else, from this computer: a `$ref` that leaves it.
+
+    runn reads the file itself, so what it may understand in another way than this check is refused as well.
+    """
+    if not path.is_file():
+        return []  # `problems` says that it is missing
+    try:
+        todo = [yaml.compose(path.read_text(), Loader=yaml.CSafeLoader)]
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        return [f"{path.name}: {exc}"]
+    found, outside, seen = set(), set(), set()
+    while todo:
+        node = todo.pop()
+        if node is None or id(node) in seen:  # an anchor can put a part inside itself
+            continue
+        seen.add(id(node))
+        if node.tag not in PLAIN:
+            found.add(f"`{node.tag.replace('tag:yaml.org,2002:', '!!')}` is not plain data")
+        if isinstance(node, yaml.MappingNode):
+            keys = Counter(key.value for key, _ in node.value if isinstance(key, yaml.ScalarNode))
+            found |= {f"the key `{key}` is there twice" for key, times in keys.items() if times > 1}
+            outside |= {
+                value.value
+                for key, value in node.value
+                if key.value == "$ref" and isinstance(value, yaml.ScalarNode) and not value.value.startswith("#")
+            }
+            todo += [part for pair in node.value for part in pair]
+        elif isinstance(node, yaml.SequenceNode):
+            todo += node.value
+    if outside:
+        found.add(f"a `$ref` must start with `#`. These leave the file: {', '.join(sorted(outside)[:3])}")
+    return [f"{path.name}: {p}" for p in sorted(found)]
+
+
 def file_problems(path: Path, rules: dict) -> list[str]:
     try:
         data = read_yaml(path)
@@ -55,16 +110,10 @@ def file_problems(path: Path, rules: dict) -> list[str]:
     if not (isinstance(labels, list) and len(labels) == 1 and labels[0] in rules):
         found.append("`labels` must hold the id of one rule")
     steps = data.get("steps")
-    if not isinstance(steps, dict) or not all(isinstance(s, dict) for s in steps.values()):
+    if not named_steps(steps):
         return [f"{path.name}: {p}" for p in [*found, "`steps` must be a mapping of named steps"]]
     for name, step in steps.items():
-        found += [f"step {name}: unknown key `{k}`" for k in step.keys() - STEP_KEYS]
-        if "exec" in step and not (
-            isinstance(step["exec"], dict)
-            and step["exec"].get("command") == "race"
-            and step["exec"].keys() == {"command", "stdin"}
-        ):
-            found.append(f"step {name}: `exec` may only run `race` with `stdin`")
+        found += step_problems(name, step)
         if name.startswith("proof") and not ("test" in step and ("req" in step or "exec" in step)):
             found.append(f"step {name}: a proof step needs a request and a `test`")
     if not any(name.startswith("proof") for name in steps):
@@ -121,6 +170,12 @@ class Pack:
                 found.append(f"app.yaml: needs `{key}`")
         if "openapi" in self.app and not (self.dir / self.app["openapi"]).is_file():
             found.append(f"app.yaml: {self.app['openapi']} is missing")
+        found += spec_problems(self.dir / str(self.app.get("openapi")))
+        prelude = self.app.get("prelude") or {}
+        if not named_steps(prelude):
+            found.append("app.yaml: `prelude` must be a mapping of named steps")
+        else:
+            found += [f"app.yaml: {p}" for name, step in prelude.items() for p in step_problems(name, step)]
         for rule in self.rules:
             shown = sum(s.rule == rule for s in self.scenarios)
             hidden = sum(s.rule == rule for s in self.hidden)
