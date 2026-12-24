@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from teruji import agents
-from teruji.agents import Agents, ModelError
+from teruji.agents import COVERED, Agents, ModelError
 from teruji.kit import SetupError
 
 # `usd` is what the agent's own program says it cost. Teruji takes the cost from the key container
@@ -166,6 +166,26 @@ def test_an_agent_may_write_only_inside_its_copy_of_the_code(tmp_path):
     for entry in refused:
         with pytest.raises(SetupError, match="`source` in app.yaml"):
             mounts("app", entry)
+
+
+def test_files_that_may_hold_secrets_are_covered_and_the_agent_is_told(tmp_path, ask):
+    names = [".env", ".env.example", "app/.env.local", "app/.envs/.production/.env", 'a",b/.env.test', "app/main.py"]
+    for name in names:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("KEY=made-up")
+    (tmp_path / "app/.env.link").symlink_to("main.py")
+    fake = object.__new__(Agents)
+    fake.name, fake.user, fake.image = "x", 1000, "x"
+    command = fake.command("c", tmp_path, ["app"], tmp_path / "evidence", tmp_path / "home")
+    nothing = "type=bind,src=/dev/null"
+    assert [part for part in command if "dst=/work/" in part][1:] == [
+        f'{nothing},"dst=/work/.env",readonly',
+        f'{nothing},"dst=/work/a"",b/.env.test",readonly',
+        f'{nothing},"dst=/work/app/.env.local",readonly',
+        'type=tmpfs,"dst=/work/app/.envs",readonly',
+    ]
+    ask(DATA)
+    assert json.loads((tmp_path / "job.json").read_text())["system"].endswith(COVERED)
 
 
 @pytest.fixture

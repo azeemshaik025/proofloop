@@ -23,6 +23,12 @@ READ = ["Read", "Grep", "Glob"]
 WRITE = [*READ, "Edit", "Write"]
 SECONDS = 1500
 STOPPED = "Teruji was stopped"
+EXAMPLES = (".example", ".sample", ".template", ".dist")  # a .env file with such an ending holds no secrets
+# Without the names of the files: they are the words of the project, and this is said as Teruji
+COVERED = (
+    "\n\nA file or folder whose name starts with .env may hold secrets. If it looks empty to you, it is not: the app "
+    "runs with its real content, and you cannot change it."
+)
 
 SUMMARY = {
     "type": "object",
@@ -59,6 +65,20 @@ def check_key(without: str = "") -> None:
             "https://platform.claude.com/settings/keys, save it in that file with nothing else in it, and run this "
             f"again. Teruji does not read ANTHROPIC_API_KEY.{without}"
         )
+
+
+def secret(name: str) -> bool:
+    """Such as .env and .env.production, but not .env.example, which says what the app needs."""
+    return name.startswith(".env") and not name.endswith(EXAMPLES)
+
+
+def withheld(work: Path) -> list[Path]:
+    """The files and folders of a copy that no model may read. Not what is inside such a folder, and no links."""
+    found: list[Path] = []
+    for path in sorted(work.rglob(".env*")):
+        if secret(path.name) and not path.is_symlink() and not any(folder in path.parents for folder in found):
+            found.append(path)
+    return [path.relative_to(work) for path in found]
 
 
 class Agents:
@@ -125,10 +145,18 @@ class Agents:
                     f"a model may not write to {p!r} in {work}: it must be an existing folder or file there, no link, "
                     "and have no comma or colon in its name. For a fix, these names are `source` in app.yaml"
                 )
+
+        def cover(p: Path) -> str:
+            """Not left out of the copy, because the app is built from it, and the fix is committed from it."""
+            empty = "type=tmpfs" if (copy / p).is_dir() else "type=bind,src=/dev/null"
+            name = str(p).replace('"', '""')  # Docker reads a line of CSV, and a name can have a comma or a quote
+            return f'{empty},"dst=/work/{name}",readonly'
+
         mounts = [
             f"type=bind,src={copy},dst=/work,readonly",
             f"type=bind,src={evidence.resolve()},dst=/evidence,readonly",
             *(f"type=bind,src={copy / p},dst=/work/{p}" for p in writable),
+            *(cover(p) for p in withheld(copy)),
             f"type=bind,src={home.resolve()},dst=/home/agent/.claude",
         ]
         env = {
@@ -175,6 +203,8 @@ class Agents:
             return Answer(None, "no money left", 0, spent, 0, session, model, capped=True)
         home = notes / "home"
         home.mkdir(parents=True, exist_ok=True)
+        if withheld(work):
+            system += COVERED
         job = {
             "model": model, "prompt": prompt, "system": system, "schema": schema, "session": session,
             "tools": WRITE if writable else READ, "can_try": bool(on_try), "try_text": try_text,

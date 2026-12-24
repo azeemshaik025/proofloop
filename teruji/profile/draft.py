@@ -7,7 +7,7 @@ from pathlib import Path
 
 import yaml
 
-from teruji.agents import SUMMARY, Agents, Answer, ModelError
+from teruji.agents import SUMMARY, Agents, Answer, ModelError, secret
 from teruji.check import WORKERS, check
 from teruji.kit import AppWontStart, Kit
 from teruji.pack import PROMISES, Pack, PackError, read_yaml, squash
@@ -17,7 +17,6 @@ from teruji.profile.detect import Found, spec
 ROUNDS = 5
 TURNS = 200
 SHOWN = 40
-EXAMPLES = (".example", ".sample", ".template", ".dist")
 SAVED = "draft.json"  # what it takes to go on with a draft
 RUNS = "runs"  # where the runs of a profile are kept, beside its pack
 LEAST = {"tests": 1, "hidden": 2}
@@ -66,11 +65,6 @@ def drafting(found: Found) -> list[str]:
             "the difference is a bug that the tests must find."
         )
     return list(asked.values())
-
-
-def secret(name: str) -> bool:
-    """Such as .env and .env.production, but not .env.example, which says what the app needs."""
-    return name.startswith(".env") and not name.endswith(EXAMPLES)
 
 
 def hidden_from_ai(repo: Path) -> str:
