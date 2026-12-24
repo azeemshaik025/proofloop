@@ -22,7 +22,7 @@ A fix must then pass `max(5, ceil(ln(0.05) / ln(1 - f)))` times.
 | 1 in 10 | 29 |
 | 1 in 20 | 59 |
 
-If none of the 20 runs fail, the bug is too rare to prove. Its fix must still pass 59 times, and it is parked as "unproven", not kept.
+If none of the 20 runs fail, the bug is too rare to prove a fix. So no model is asked for one, and the report says in how many runs the test failed.
 
 ## Consequences
 

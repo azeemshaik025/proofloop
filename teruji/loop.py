@@ -252,7 +252,15 @@ class Loop:
                 self.measure(bug["head"], [bug["scenario"]] * missing, "estimate", bug_id=bug["id"])
                 return
             rate = estimate.count(False) / len(estimate)
-            self.store.update("bugs", bug["id"], label="sometimes", failure_rate=rate, passes=passes_needed(rate))
+            found = {"label": "sometimes", "failure_rate": rate, "passes": passes_needed(rate)}
+            if not rate:  # a fix for it could never be kept, so no model is paid to write one
+                failed, runs = self.store.row(
+                    "select sum(not passed), count(*) from results where run_id = ? and head = ? and scenario = ?",
+                    self.run_id, bug["head"], bug["scenario"],
+                )  # fmt: skip
+                seldom = f"it failed in {failed} of {runs} runs, but in none of the last {len(estimate)}"
+                found |= {"state": "parked", "reason": f"{seldom}, so no fix could be proven"}
+            self.store.update("bugs", bug["id"], **found)
 
     def park(self, bug, reason: str) -> None:
         self.store.update("bugs", bug["id"], state="parked", reason=reason)

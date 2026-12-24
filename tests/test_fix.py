@@ -236,6 +236,15 @@ def test_a_reviewer_that_never_answers_blocks(repo, tmp_path):
     assert [role for role, *_ in agents.asked] == ["fixer", "reviewer", "reviewer"]
 
 
+def test_a_failure_that_never_comes_back_does_not_keep_a_hidden_one_from_its_fixer(repo, tmp_path):
+    loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1, "x": 1}, [{}], names="b", workers=1)
+    loop.step()
+    loop.kit.run = lambda scenario, build, tamper=None, run=loop.kit.run: run(scenario, {**build, "b": 0}, tamper)
+    assert loop.run() == "settled"
+    assert [(scenario, state) for scenario, state, _ in state(loop)[0]] == [("b", "parked"), ("x", "merged")]
+    assert [role for role, *_ in agents.asked] == ["fixer", "reviewer"]
+
+
 def test_a_fix_for_a_bug_too_rare_to_measure_is_not_merged(repo, tmp_path):
     loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1}, [{}])
     while not loop.store.row("select * from bugs"):

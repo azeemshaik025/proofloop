@@ -239,7 +239,7 @@ def failed_test(store: Store, bug) -> list[str]:
     out = [f"- {bug['scenario']}{hidden}: {plain(bug['failures'])}"]
     if not bug["label"]:
         out.append("  - Not confirmed yet")
-    elif bug["label"] == "sometimes":
+    elif bug["label"] == "sometimes" and bug["failure_rate"]:
         out.append(f"  - Fails in {bug['failure_rate']:.0%} of its runs")
     if bug["reason"] and bug["reason"] != NO_FIXER:
         out.append(f"  - Not fixed: {bug['reason']}")
