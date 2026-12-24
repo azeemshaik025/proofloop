@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from fakes import FakeKit, app, make_fixing_loop, make_loop
 
-from teruji.kit import Build, Kit, Result, docker
+from teruji.kit import AppWontStart, Build, Kit, Result, docker
 from teruji.loop import ESTIMATE_RUNS, RERUNS
 from teruji.report import report
 from teruji.store import Store
@@ -140,7 +140,7 @@ def test_a_docker_that_hangs_is_reported_without_the_values_that_the_app_runs_wi
     loop = make_loop(repo, tmp_path, repo.sha("main"))
     start = ["run", "--rm", "--name", "teruji-r1-migrate-1", "-e", "KEY=made-up-7261", "image"]
     loop.kit.build = lambda *_: docker(*start, timeout=0.2)
-    assert loop.run() == "stopped: SetupError: docker run teruji-r1-migrate-1 did not end within 0.2 seconds"
+    assert loop.run() == "stopped: TooSlow: docker run teruji-r1-migrate-1 did not end within 0.2 seconds"
     saved = [p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()]
     assert b"made-up-7261" not in b"".join([*saved, report(loop.store, "r1").encode()])
 
@@ -169,6 +169,26 @@ def test_a_late_answer_counts_only_when_nothing_else_ran():
     assert len(calls) > 20 + 1
     calls.clear(), kit.hangs.clear()
     assert len(failed([f"hang{n}" for n in range(20)])) == 20 and len(calls) == 20 + 5
+
+
+@pytest.mark.parametrize(("stage", "hangs"), [("build", "build"), ("migrate", "run")])
+def test_a_step_of_the_app_that_never_ends_is_the_fault_of_the_app(tmp_path, monkeypatch, stage, hangs):
+    # So a fix that brings it is rejected, and does not end the run
+    (tmp_path / "docker").write_text(
+        f'#!/bin/sh\necho "$@" >> {tmp_path}/calls\n'
+        f'case $1 in {hangs}) echo "Continue? [y/N]"; exec sleep 9;; inspect) echo true;; esac\n'
+    )
+    (tmp_path / "docker").chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    monkeypatch.setitem(docker.__kwdefaults__, "timeout", 1)
+    kit = object.__new__(Kit)
+    kit.name, kit.password, kit.app = "teruji-r1", "x", {"env": {}, "migrate": "./migrate"}
+    kit.pack, kit.sql = SimpleNamespace(dir=tmp_path), lambda _: None
+    with pytest.raises(AppWontStart) as caught:
+        kit.build(tmp_path, "v1")
+    said = f"The `{stage}` step of the app did not end within 1 seconds. Its output:\nContinue? [y/N]"
+    assert (caught.value.stage, str(caught.value)) == (stage, said)
+    assert stage == "build" or "rm -f teruji-r1-migrate-" in (tmp_path / "calls").read_text()
 
 
 def test_an_app_that_does_not_start_stops_the_run_in_its_own_words(repo, tmp_path):

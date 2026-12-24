@@ -44,6 +44,14 @@ class SetupError(Exception):
     """Docker, PostgreSQL or runn is not working. Says nothing about the app."""
 
 
+class TooSlow(SetupError):
+    """A command of Docker that was stopped after its time. `printed` is what it said until then."""
+
+    def __init__(self, what: str, seconds: float, printed: str) -> None:
+        self.late, self.printed = f"did not end within {seconds:g} seconds", printed
+        super().__init__(f"{what} {self.late}")
+
+
 class AppWontStart(BadBuild):
     def __init__(self, stage: str, log: str, said: str = "") -> None:
         self.stage, self.log = stage, log
@@ -85,10 +93,11 @@ def docker(
         # name. Ordinary files of a project make its copy look like a repository
         own = os.environ | (env or {}) | {"BUILDX_GIT_INFO": "0", "BUILDX_GIT_LABELS": "0"}
         done = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, env=own)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         # Not its own words: they are the whole command, with the values that the app runs with
         what = f"docker {args[0]} {dict(pairwise(args)).get('--name', '')}".strip()
-        raise SetupError(f"{what} did not end within {timeout:g} seconds") from None
+        printed = b"".join(filter(None, (exc.stdout, exc.stderr))).decode(errors="replace")
+        raise TooSlow(what, timeout, printed) from None
     except OSError as exc:
         raise SetupError(f"docker {args[0]}: {exc}") from None
     if check and done.returncode:
@@ -264,7 +273,7 @@ class Kit:
         own = self.pack.dir / "Dockerfile"  # written for a project that has none
         file = ["-f", str(own)] if own.is_file() else []
         label = ["--label", f"teruji={self.name}"]
-        done = docker("build", "-q", *file, *label, "-t", build.image, str(src), check=False)
+        done = self._step("build", "build", "-q", *file, *label, "-t", build.image, str(src))
         if done.returncode:
             raise AppWontStart("build", done.stderr, "Docker could not build the image of the app")
         self.sql(f'drop database if exists "{build.template}" with (force)')
@@ -272,7 +281,7 @@ class Kit:
         for stage in ("migrate", "seed"):
             if command := self.app.get(stage):
                 name = f"{self.name}-{stage}-{secrets.token_hex(4)}"
-                done = docker(*self._start(name, build, build.template, "--rm"), "sh", "-c", command, check=False)
+                done = self._step(stage, *self._start(name, build, build.template, "--rm"), "sh", "-c", command)
                 if done.returncode:
                     self.check_setup()
                     raise AppWontStart(stage, done.stdout + done.stderr)
@@ -280,6 +289,16 @@ class Kit:
             with self.fresh(build):
                 self.started = True
         return build
+
+    def _step(self, stage: str, *command: str) -> subprocess.CompletedProcess:
+        """Runs code of the project. That it never ends is the fault of the project, and a fix can bring it."""
+        try:
+            return docker(*command, check=False)
+        except TooSlow as exc:
+            if name := dict(pairwise(command)).get("--name"):
+                docker("rm", "-f", name, check=False)  # the container goes on after the command that started it
+            self.check_setup()
+            raise AppWontStart(stage, exc.printed, f"The `{stage}` step of the app {exc.late}") from None
 
     def drop(self, build: Build) -> None:
         docker("rmi", "-f", build.image, check=False)
