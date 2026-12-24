@@ -119,9 +119,7 @@ class Exam:
 
     def __init__(self, copies: list[Copy], pack: Pack, app: Path, work: Path) -> None:
         self.copies, self.pack, self.app, self.work = {c.id: c for c in copies}, pack, app, work.resolve()
-        self.work.mkdir(parents=True, exist_ok=True)
-        self.store_path = self.work / "teruji.db"
-        Store(self.store_path)  # created here, because two runs that create it at once lock each other out
+        Store(self.work)  # first, because runs begin in an empty folder
 
     def run_id(self, copy: Copy, n: int) -> str:
         """Says nothing about the bug, because it is in paths and host names that an agent could see."""
@@ -184,7 +182,7 @@ class Exam:
         def one(job: tuple[Copy, int]) -> None:
             copy, n = job
             run_id = self.run_id(copy, n)
-            work, store = self.work / run_id, Store(self.store_path)
+            work, store = self.work / run_id, Store(self.work)
             if (work / "grade.json").exists():
                 return
             spent = store.row("select coalesce(sum(usd), 0) as usd from costs")["usd"]
@@ -224,7 +222,7 @@ class Exam:
 
     def results(self) -> tuple[list[dict], list[tuple[str, int]]]:
         """One row per finished run, and the runs that started and did not finish."""
-        store, found, unfinished = Store(self.store_path), [], []
+        store, found, unfinished = Store(self.work), [], []
         started = {r["id"] for r in store.rows("select id from runs")}
         for copy, n in ((c, n) for n in range(1, 100) for c in self.copies.values()):
             run_id = self.run_id(copy, n)

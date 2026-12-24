@@ -16,7 +16,7 @@ from teruji.pack import Pack, PackError
 from teruji.profile import check, guide
 from teruji.profile.check import accept, answer, check_profile, later, promise, sections, sentences
 from teruji.repo import Repo
-from teruji.store import Store
+from teruji.store import Store, StoreError
 
 STEPS = {"proof": {"req": {"/a": {"get": {"body": None}}}, "test": "current.res.status in [200, 403, 404]"}}
 DOCS = "# Shop\n\nHello.\n\n## Orders\n\nAn order has a price.\n\n## Refunds\n\nA refund needs a reason.\n"
@@ -130,6 +130,7 @@ def test_a_profile_that_agrees_with_the_app_is_locked(repo, commit, folder, app)
     done = check_profile(folder, repo)
     assert done.ready and (done.promises, done.tests) == (2, 6)
     assert done.unquoted == {"docs.md: Shop": ["Hello."]} and done.changed == []
+    assert not (folder / "runs").exists()  # only a run makes it
     Pack(folder / "pack").require_lock()
 
 
@@ -501,7 +502,7 @@ def say(folder, *names, verdict="app"):
 
 def finish_run(state):
     state.mkdir(parents=True, exist_ok=True)
-    store = Store(state / "teruji.db")
+    store = Store(state)
     store.start_run(f"r{time.time()}", "pack", "repo", "base", {})
     store.db.execute("update runs set finished = ?", (time.time(),))
 
@@ -1040,7 +1041,7 @@ def test_no_command_touches_a_folder_that_is_no_profile(command, tmp_path, monke
     [
         "", "app.yaml", "promises", "promises/price.yml", "promises.md", "answers.json", "later.json", "accepted",
         "declined", "pack", "pack/app.yaml", "pack/scenarios", "pack/discovered", ".state", ".state/src", ".state/runs",
-        ".state/memory.json", "runs", "runs/teruji.db",
+        ".state/memory.json", "runs", "runs/number",
     ],
 )  # fmt: skip
 def test_a_link_in_a_profile_is_refused_before_anything_is_touched(name, repo, commit, folder, app, tmp_path):
@@ -1095,8 +1096,17 @@ def test_a_project_may_have_links_of_its_own(repo, commit, folder, app, tmp_path
     commit()
     assert check_profile(folder, repo).ready
     assert next((folder / ".state/src").glob("*/CLAUDE.md")).is_symlink()  # the copy stays until the next check
+    Store(folder / "runs")
     shutil.copytree(folder / ".state/src", folder / "runs/1224-1800-ab12/src", symlinks=True)
     assert check_profile(folder, repo).ready
+
+
+def test_a_check_stops_at_runs_that_teruji_did_not_save(repo, commit, folder, app):
+    """They came along with the profile, and the check would ask them when the last run was."""
+    (folder / "runs/1224-1800-ab12").mkdir(parents=True)
+    with pytest.raises(StoreError, match=f"does not know the files in {folder / 'runs'}"):
+        check_profile(folder, repo)
+    assert not (folder / ".state").exists()
 
 
 def test_a_folder_that_does_not_show_what_is_in_it_is_refused(folder):

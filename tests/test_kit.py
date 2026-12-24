@@ -19,7 +19,7 @@ from teruji.check import falsifiable
 from teruji.kit import PYTHON, AppWontStart, Kit, SetupError, docker, remove
 from teruji.loop import Loop
 from teruji.pack import Pack
-from teruji.store import Store
+from teruji.store import Store, database
 
 pytestmark = pytest.mark.docker
 MINIAPP = Path(__file__).parent / "miniapp"
@@ -275,7 +275,7 @@ def test_what_a_killed_teruji_left_is_removed_when_the_next_one_starts(pack, tmp
             remove(f"teruji-{name}")
 
 
-def test_a_killed_run_keeps_its_results_takes_its_containers_with_it_and_goes_on_later(repo, pack, tmp_path):
+def test_a_killed_run_keeps_its_results_takes_its_containers_with_it_and_goes_on_later(repo, pack, tmp_path, databases):
     repo.set_branch("main", repo.commit(None, MINIAPP, "The app"))
     folder = shutil.copytree(pack.dir, tmp_path / "pack")
     for path in (folder / "scenarios").iterdir():
@@ -283,11 +283,15 @@ def test_a_killed_run_keeps_its_results_takes_its_containers_with_it_and_goes_on
             path.unlink()
     Pack(folder).lock()
     state = tmp_path / "state"
-    teruji = [sys.executable, "-m", "teruji.cli", "--state", str(state), "run"]
+    script = (
+        "import pathlib, sys\nfrom teruji import cli, store\n"
+        f"store.DATABASES = pathlib.Path({str(databases)!r})\nsys.exit(cli.main())"
+    )
+    teruji = [sys.executable, "-c", script, "--state", str(state), "run"]
 
     def results():
         try:
-            with closing(sqlite3.connect(f"file:{state / 'teruji.db'}?mode=ro", uri=True)) as db:
+            with closing(sqlite3.connect(f"file:{database(state)}?mode=ro", uri=True)) as db:
                 return db.execute("select count(*) from results").fetchone()[0]
         except sqlite3.OperationalError:  # the run has not made it yet
             return 0
@@ -354,7 +358,7 @@ def test_a_dead_database_is_a_setup_error_and_nothing_is_left_behind(pack, tmp_p
 
 def test_a_database_that_dies_during_a_run_is_not_reported_as_a_bug(repo, pack, tmp_path):
     head = repo.commit(None, MINIAPP, "The app")
-    store, good = Store(tmp_path / "teruji.db"), [s for s in pack.scenarios if s.id == "good"]
+    store, good = Store(tmp_path / "runs"), [s for s in pack.scenarios if s.id == "good"]
     store.start_run("r1", "pack", str(repo.path), head, {"passes": 500, "workers": 2})
     with Kit(pack, "kit-dies", tmp_path / "out") as kit:
         loop = Loop(store, "r1", kit, repo, good, tmp_path / "work")

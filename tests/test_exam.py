@@ -60,6 +60,7 @@ def test_a_run_that_breaks_is_continued_once_and_finished_runs_are_kept(tmp_path
     copies = [Copy(f"ok-{n}", "harmless", [("main.py", "x = 1", f"y = {n}")]) for n in range(3)]
     exam = Exam(copies, SimpleNamespace(dir=tmp_path), tmp_path / "app", tmp_path / "exam")
     exam.pause, calls = 0, []
+    exam.repo(None, "clean")  # `--verify` leaves files in the folder before the first run
 
     names = {exam.run_id(c, n): f"{c.id}-{n}" for c in copies for n in (1, 2)}
     assert not any(c.id in run_id for c in copies for run_id in names)

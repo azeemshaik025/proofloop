@@ -473,7 +473,16 @@ def test_without_docs_an_agent_can_ask_but_nothing_is_paid_for(backend, tmp_path
 def test_there_must_be_a_draft_to_go_on_with(backend, tmp_path, monkeypatch, capsys):
     args = ["write", backend.path, tmp_path / "out", "--resume", "profile-0000"]
     assert run(monkeypatch, *args, answer="y") == 2
-    assert "there is no draft to go on with" in capsys.readouterr().err
+    assert "there is no draft to go on with" in capsys.readouterr().err and not (tmp_path / "state").exists()
+
+
+def test_a_draft_goes_on_only_where_teruji_saved_it(backend, tmp_path, monkeypatch, capsys):
+    started = tmp_path / "state/profile-0000"
+    (started / "src").mkdir(parents=True)
+    (started / draft.SAVED).write_text('{"spent": 0}')
+    assert run(monkeypatch, "write", backend.path, tmp_path / "out", "--resume", started.name, answer="y") == 2
+    said = capsys.readouterr()
+    assert f"Teruji does not know the files in {tmp_path / 'state'}." in said.err and said.out == ""
 
 
 def test_a_folder_without_git_is_explained(tmp_path, monkeypatch, capsys):
@@ -544,8 +553,9 @@ def test_without_a_terminal_nothing_waits_for_an_answer(backend, tmp_path, comma
     name, *more = command
     args = [sys.executable, "-m", "teruji.cli", "profile", name, str(backend.path), *more, "--without", "redis"]
     silent, open_end = os.pipe()  # nobody writes into it, and it stays open
+    home = {**os.environ, "HOME": str(tmp_path)}  # not the one of the person who starts the tests
     try:
-        done = subprocess.run(args, stdin=silent, cwd=tmp_path, capture_output=True, text=True, timeout=60)
+        done = subprocess.run(args, stdin=silent, cwd=tmp_path, env=home, capture_output=True, text=True, timeout=60)
     finally:
         os.close(silent)
         os.close(open_end)

@@ -20,6 +20,7 @@ from teruji.profile.detect import Found, detect, in_words
 from teruji.profile.draft import SAVED, draft, listed, secret
 from teruji.repo import Repo
 from teruji.report import some
+from teruji.store import Store
 from teruji.tools import ready
 
 say = partial(print, flush=True)  # what reads the output of a long command must see each line at once
@@ -267,6 +268,7 @@ def cmd_write(args) -> int:
     work = args.state / name
     if args.resume and not (work / SAVED).is_file():
         raise PackError(f"there is no draft to go on with in {work}")
+    Store(args.state)  # refuses a folder that Teruji does not know, before a draft in it is read
     source = work / "src" if args.resume else repo.export(repo.sha(args.ref), work / "src")
     found, kind, fine = look(source, args)
     if not fine:

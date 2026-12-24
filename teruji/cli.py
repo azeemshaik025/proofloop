@@ -24,7 +24,7 @@ from teruji.profile.check import changed
 from teruji.profile.draft import no_links
 from teruji.repo import Repo, RepoError
 from teruji.report import exit_code, report, state_for, to_fix
-from teruji.store import Store, StoreError
+from teruji.store import Store, StoreError, database
 from teruji.suggest import Suggester
 from teruji.tools import ready
 
@@ -39,7 +39,7 @@ CODES = (
 
 def saved(state: Path, run_id: str):
     """The runs of a folder, and the one that was asked for."""
-    store = Store(state / "teruji.db") if (state / "teruji.db").is_file() else None
+    store = Store(state) if database(state) else None
     if store and (run := store.row("select * from runs where id = ?", run_id)):
         return store, run
     newest = [r["id"] for r in store.rows("select id from runs order by started desc limit 3")] if store else []
@@ -91,6 +91,7 @@ def cmd_run(args) -> int:
                 "the branch `stabilized` has fixes from an earlier run that are not in this commit. To keep them, "
                 "merge it. If you already squashed them in, or do not want them, delete it: git branch -D stabilized"
             )
+        database(args.state)  # refuses a folder that Teruji does not know, before anyone gets a key for it
     pack.require_lock()
     if fix:
         repo.require_own_branch("stabilized")
@@ -100,8 +101,7 @@ def cmd_run(args) -> int:
     if args.resume:
         store.update("runs", run_id, fix=fix)
     else:
-        args.state.mkdir(parents=True, exist_ok=True)
-        store = Store(args.state / "teruji.db")
+        store = Store(args.state)
         if repo.uncommitted(args.state, profile_of(pack.dir) or pack.dir):
             say("Some changes are not committed, so they are not tested.")
         store.start_run(run_id, str(pack.dir), str(repo.path), base, asdict(Settings(**settings)), fix)
@@ -114,7 +114,7 @@ def cmd_run(args) -> int:
     total = len(pack.scenarios) + (len(pack.hidden) if searched else 0)
     outcome = signalled = None
     try:
-        with watching(args.state / "teruji.db", run_id, total):
+        with watching(args.state, run_id, total):
             run_pack(store, run_id, pack, repo, work, models, fix, not args.no_suggest)
     except KeyboardInterrupt as stop:
         outcome, signalled = "interrupted", stop
@@ -159,7 +159,7 @@ def progress(store: Store, run_id: str, total: int) -> str:
 
 
 @contextmanager
-def watching(path: Path, run_id: str, total: int, every: float = 1, quiet: float = 30):
+def watching(state: Path, run_id: str, total: int, every: float = 1, quiet: float = 30):
     """One line that a person sees changing. A file or another program gets only the report on stdout.
 
     What reads a run without a terminal, such as CI, still has to see that it is alive: stderr gets the line
@@ -168,7 +168,7 @@ def watching(path: Path, run_id: str, total: int, every: float = 1, quiet: float
     person, done = sys.stdout.isatty(), Event()
 
     def show() -> None:
-        store = Store(path)  # a connection of its own, because the run saves its steps on the other one
+        store = Store(state)  # a connection of its own, because the run saves its steps on the other one
         last = None
         while not done.wait(every if person else quiet):
             line = progress(store, run_id, total)
@@ -194,6 +194,7 @@ def cmd_try(args) -> int:
         check_key(" To only find the bug, leave out --fix: that needs no key.")
     ready(say)
     folder = CACHE / "try" / time.strftime("%m%d-%H%M%S")
+    Store(folder)  # first, because runs begin in an empty folder
     pack, repo = demo.make(folder)
     say(
         "The sample app is a blog API. Its docs promise that only the author and editors can see a draft.\n"
@@ -243,6 +244,7 @@ def cmd_report(args) -> int:
 def cmd_approve(args) -> int:
     pack = Pack(args.pack)
     ready(say)
+    Store(args.state)  # so that a run knows this folder later
     with Kit(pack, f"check-{secrets.token_hex(2)}", args.state / "check") as kit:
         found = check(kit, pack, Path(args.source))
     broken = {b["scenario"]: b for b in found["broken"]}

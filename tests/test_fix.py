@@ -322,7 +322,7 @@ def test_killed_at_every_save_while_fixing(repo, tmp_path, name, before, part):
     head = app(repo, tmp_path, {name: 1}, name="start")
     done = 0
     for n in range(part, 200, 4):
-        run_id, store = f"kill{n}", Store(tmp_path / "teruji.db")
+        run_id, store = f"kill{n}", Store(tmp_path / "runs")
         loop, agents = make_fixing_loop(repo, tmp_path / f"t{n}", {name: 1}, [{name: 1, "n": 1}, {}],
                                         run_id=run_id, store=store, workers=1)  # fmt: skip
         fix, left = loop.fix, n
@@ -347,12 +347,12 @@ def test_killed_at_every_save_while_fixing(repo, tmp_path, name, before, part):
         except Killed:
             done += 1
         # A repeated agent call must get the same answer as the one that was lost
-        proposed = Store(tmp_path / "teruji.db").rows(
+        proposed = Store(tmp_path / "runs").rows(
             "select a.* from attempts a join bugs b on b.id = a.bug_id where b.run_id = ? and a.state != 'new'", run_id
         )
         agents.turns = [{name: 1, "n": 1}, {}][len(proposed) :]
         again = make_loop(repo, tmp_path / f"t{n}", head, FakeKit(), fix=fix, run_id=run_id,
-                          store=Store(tmp_path / "teruji.db"), hidden="xy", workers=1)  # fmt: skip
+                          store=Store(tmp_path / "runs"), hidden="xy", workers=1)  # fmt: skip
         assert again.run() == "settled"
         rows = again.store.rows(
             "select a.state from attempts a join bugs b on b.id = a.bug_id where b.run_id = ? order by a.id", run_id
