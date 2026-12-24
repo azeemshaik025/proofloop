@@ -38,6 +38,40 @@ def test_commit_records_edits_deletes_and_links(repo, tmp_path):
     assert repo.sha("main") == old
 
 
+@pytest.mark.parametrize("end", [b"", b" // \0", " // \xdc".encode("latin-1")])
+def test_a_difference_shows_every_changed_line(end, tmp_path):
+    repo = checkout(tmp_path / "shop", {"main.js": b"let a = 1\n", ".gitattributes": b"*.js -diff\n"})
+    old = repo.sha("main")
+    tree = repo.export(old, tmp_path / "copy")
+    (tree / "main.js").write_bytes(b"let a = 2" + end + b"\n")
+    assert "\n-let a = 1\n+let a = 2" in repo.diff(old, repo.commit(old, tree, "Change it"))
+
+
+@pytest.mark.parametrize("of", ["person", "project"])
+def test_no_setting_changes_how_a_difference_reads(of, tmp_path, monkeypatch):
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    config = tmp_path / "gitconfig" if of == "person" else app.path / ".git/config"
+    config.write_text((config.read_text() if config.exists() else "") + "[color]\n\tui = always\n")
+    if of == "person":
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    old = app.sha("main")
+    copy = app.export(old, tmp_path / "copy")
+    (copy / "main.py").write_text("2\n")
+    assert app.diff(old, app.commit(old, copy, "Fix it")).endswith("\n-1\n+2\n")
+
+
+def test_a_difference_is_between_the_files_that_the_copies_hold(tmp_path):
+    """`git replace` shows another file or folder in the place of a real one."""
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    old = app.sha("main")
+    copy = app.export(old, tmp_path / "copy")
+    (copy / "main.py").write_text("2\n")
+    new = app.commit(old, copy, "Fix it")
+    app.git("replace", app.git("rev-parse", f"{old}^{{tree}}").strip(), app.git("rev-parse", f"{new}^{{tree}}").strip())
+    assert app.changes(old, new) == [("100644", "main.py")]
+    assert app.diff(old, new).endswith("\n-1\n+2\n")
+
+
 def test_a_link_that_leaves_the_project_is_refused_in_one_sentence(repo, tmp_path):
     tree = repo.export(repo.sha("main"), tmp_path / "copy")
     os.symlink("/etc/passwd", tree / "app/users")
@@ -158,6 +192,9 @@ def test_no_program_that_a_project_names_is_started(tmp_path, monkeypatch):
     new = theme.commit(old, copy, "Fix it")
     theme.set_branch("stabilized", new)
     assert "+3" in theme.diff(old, new)
+    app.git("config", "diff.submodule", "diff")  # git then looks into the repository inside, with its settings
+    (tmp_path / "nothing").mkdir()
+    assert "theme" in app.diff(app.commit(None, tmp_path / "nothing", "Nothing"), app.sha("main"))
     assert theme.changes(old, new) == [("100644", "main.py")]
     assert [made.name for made in started.iterdir()] == []
 
@@ -186,6 +223,52 @@ def test_nothing_is_fetched_for_a_project_that_misses_a_commit(settings, tmp_pat
     with pytest.raises(RuntimeError):
         app.uncommitted()
     assert not (tmp_path / "started").exists()
+
+
+@pytest.mark.parametrize(
+    "link",
+    ["logs/refs/heads/stabilized", "logs/refs/heads", "logs", "logs/HEAD", "refs/heads/stabilized", "refs/heads"],
+)
+def test_a_branch_is_written_only_inside_the_repository(link, tmp_path):
+    """Git writes the branch, and a line about it, wherever a link in its folder leads."""
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    app.git("symbolic-ref", "HEAD", "refs/heads/stabilized")  # git then writes that line into the log of HEAD too
+    place, outside = app.path / ".git" / link, tmp_path / "outside"
+    if place.is_dir():
+        place.rename(outside)
+    else:
+        place.unlink(missing_ok=True)
+        outside.write_text("mine\n")
+    place.parent.mkdir(parents=True, exist_ok=True)
+    place.symlink_to(outside)
+
+    def held():
+        return {str(file): file.read_bytes() for file in [outside, *outside.rglob("*")] if file.is_file()}
+
+    before = held()
+    with pytest.raises(RepoError, match=f"{link} is a link"):
+        app.set_branch("stabilized", app.sha("main"))
+    assert held() == before
+
+
+def test_a_branch_that_names_another_one_does_not_move_it(tmp_path):
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    old = app.sha("main")
+    (tmp_path / "fix").mkdir()
+    new = app.commit(old, tmp_path / "fix", "Fix it")
+    app.git("symbolic-ref", "refs/heads/stabilized", "refs/heads/main")
+    app.set_branch("stabilized", new)
+    assert (app.sha("main"), app.sha("stabilized")) == (old, new)
+
+
+def test_the_name_of_a_commit_is_never_an_option_for_git(repo, tmp_path):
+    old, option = repo.sha("main"), f"--output={tmp_path}/written"
+    steps = [lambda: repo.changes(option, old), lambda: repo.changes(old, option)]
+    steps += [lambda: repo.diff(option, old), lambda: repo.diff(old, option), lambda: repo.set_branch("main", "-d")]
+    for step in steps:
+        with pytest.raises(RepoError):
+            step()
+    assert not (tmp_path / "written").exists() and repo.sha("main") == old
 
 
 def test_paths_with_spaces_and_accents_survive(repo, tmp_path):
