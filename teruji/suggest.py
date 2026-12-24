@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from teruji.agents import SUMMARY
-from teruji.check import falsifiable
+from teruji.check import falsifiable, unnoticed
 from teruji.fix import allowance, asked, charge
 from teruji.kit.steps import STEPS
 from teruji.loop import Loop
@@ -132,9 +132,9 @@ class Suggester:
                 if not f.get("step", "proof").startswith("proof"):
                     return {**case, "problem": f"step {f['step']} fails, so nothing is proven: {f['message'][:500]}"}
             if first.passed:
-                for step, what in falsifiable(first):
-                    if run(head, tamper=(step, what)).passed:
-                        return {**case, "problem": f"still passes when the {what} of {step} is false"}
+                for how in falsifiable(first):
+                    if run(head, tamper=how).passed:
+                        return {**case, "problem": unnoticed(how)}
                 return {**case, "now": 0, "before": 0}
             case["shown"] = loop.kit.describe(first.evidence)
             case["now"] = 1 + sum(not run(head).passed for _ in range(RUNS - 1))

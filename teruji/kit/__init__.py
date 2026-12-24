@@ -121,7 +121,11 @@ def runbook(scenario: Path, app: dict, url: str, dsn: str, openapi: str | None) 
     for name, step in steps.items():
         for methods in (step.get("req") or {}).values():
             for method, request in methods.items():
-                request["headers"] = {**(request.get("headers") or {}), STEP: name}
+                # runn takes the quotes off a value that starts and ends with one, as an ETag does. Not when a
+                # space follows, and it does not send the space
+                given = (request.get("headers") or {}).items()
+                kept = {k: f"{v} " if isinstance(v, str) and v.endswith(('"', "'", "}}")) else v for k, v in given}
+                request["headers"] = {**kept, STEP: name}
                 if request.get("body") is None and method.lower() in ("post", "put", "patch"):
                     request["body"] = {"text/plain": ""}  # runn wants a media type even for no body
         if "exec" in step:
@@ -136,6 +140,21 @@ def runbook(scenario: Path, app: dict, url: str, dsn: str, openapi: str | None) 
         **({"vars": book["vars"]} if "vars" in book else {}),
         "steps": steps,
     }
+
+
+class Local(HTTPConnection):
+    """Reaches the app through the gate, and calls it by the name that it has for a person who runs it on their
+    own computer. An app that is told its own address would not know the name of its container."""
+
+    def __init__(self, gate: int, app: str, port: int, timeout: float) -> None:
+        super().__init__("127.0.0.1", gate, timeout=timeout)
+        self.set_tunnel(app, port)
+        self.name = "localhost" if port == 80 else f"localhost:{port}"
+
+    def putrequest(self, method: str, url: str, skip_host: bool = False, skip_accept_encoding: bool = False) -> None:
+        super().putrequest(method, url, skip_host=True, skip_accept_encoding=skip_accept_encoding)
+        if not skip_host:
+            self.putheader("Host", self.name)
 
 
 class Kit:
@@ -283,9 +302,7 @@ class Kit:
         return docker("inspect", "-f", "{{.State.Running}}", name, check=False).stdout.strip() == "true"
 
     def connect(self, app: str, timeout: float = 30) -> HTTPConnection:
-        conn = HTTPConnection("127.0.0.1", self.gate_port, timeout=timeout)
-        conn.set_tunnel(app, self.app["port"])
-        return conn
+        return Local(self.gate_port, app, self.app["port"], timeout)
 
     def _wait_until_healthy(self, app: str) -> None:
         deadline = time.monotonic() + START_SECONDS

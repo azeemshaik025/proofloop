@@ -151,6 +151,46 @@ def test_new_code_runs_every_scenario_but_falsifies_none_again(folder):
     assert runs == [6, 0, 3] and len(tampered) == 3
 
 
+@pytest.mark.parametrize(
+    ("file", "change", "falsified"),
+    [
+        # Nothing compares a falsified run with the API description or looks at its tables
+        ("app.yaml", {"ignore_tables": ["cache"]}, 0),
+        ("app.yaml", {"docs": ["README.md"]}, 0),
+        ("app.yaml", {"openapi": "api.yml"}, 0),
+        ("openapi.yml", "openapi: 3.0.3", 0),
+        ("app.yaml", {"env": {"MODE": "test"}}, 3),
+        ("app.yaml", {"migrate": "y"}, 3),
+        ("app.yaml", {"crash_patterns": ["panic"]}, 3),
+        ("Dockerfile", "FROM scratch", 3),
+    ],
+)
+def test_a_changed_profile_falsifies_every_scenario_again_only_if_that_could_end_differently(
+    folder, file, change, falsified
+):
+    record = {"step": "proof", "status": 404, "body": None, "race": False}
+    noticing = SimpleNamespace(passed=True, traffic=lambda: [record])
+    kit = SimpleNamespace(
+        build=lambda *_: None,
+        snapshot=lambda _: {"t": "x"},
+        run=lambda scenario, build, tamper=None: SimpleNamespace(passed=False) if tamper else noticing,
+    )
+    settled = set()
+    assert check(kit, Pack(folder), folder, settled)["runs"] == 6
+    (folder / "api.yml").write_text((folder / "openapi.yml").read_text())
+    if isinstance(change, dict):
+        change = yaml.safe_dump(yaml.safe_load((folder / file).read_text()) | change)
+    (folder / file).write_text(change)
+    assert check(kit, Pack(folder), folder, settled)["runs"] == 3 + falsified
+
+
+def test_tables_that_two_resets_fill_differently_are_named(folder):
+    resets = iter([{"posts": "a", "cache": "b", "stamps": "c"}, {"posts": "a", "cache": "x", "visits": "y"}])
+    passed = SimpleNamespace(passed=True, traffic=list)
+    kit = SimpleNamespace(build=lambda *_: None, snapshot=lambda _: next(resets), run=lambda *_: passed)
+    assert check(kit, Pack(folder), folder)["problems"] == ["two resets gave different data: cache, stamps, visits"]
+
+
 def test_an_app_that_keeps_its_data_elsewhere_is_noticed(folder):
     kit = SimpleNamespace(build=lambda *_: None, snapshot=lambda _: {})
     assert "keeps its data somewhere else" in check(kit, Pack(folder), folder)["problems"][0]

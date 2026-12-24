@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from teruji.kit import Local
 from teruji.kit.proxy import RACE, STEP, Proxy, falsify
 from teruji.kit.race import race
 
@@ -30,25 +31,37 @@ class App(BaseHTTPRequestHandler):
             "/empty": (204, b""),
             "/leak": (422, b'{"errors": {}}'),
             "/clean": (404, b""),
+            "/host": (200, self.headers.get("Host", "").encode()),
         }
         status, out = answers[self.path]
         self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("ETag", '"abc"')
         if status != 204:
             self.send_header("Content-Length", str(len(out)))
         self.end_headers()
         self.wfile.write(out)
+
+    def do_CONNECT(self):  # as the gate of the kit answers
+        self.send_response(200)
+        self.end_headers()
 
     def log_message(self, *args):
         pass
 
 
 @pytest.fixture
-def app():
+def port():
     App.tables = {}
     server = ThreadingHTTPServer(("127.0.0.1", 0), App)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield lambda: HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+    yield server.server_port
     server.shutdown()
+
+
+@pytest.fixture
+def app(port):
+    return lambda: HTTPConnection("127.0.0.1", port, timeout=5)
 
 
 def post(proxy, path, body=None, **headers):
@@ -95,13 +108,32 @@ def test_falsifies_only_the_named_step(app):
         }
 
 
+def test_a_falsified_body_comes_with_falsified_headers_and_can_still_be_read(app):
+    with Proxy(app, tamper=("proof", "body")) as proxy:
+        conn = HTTPConnection(urlsplit(proxy.url).netloc, timeout=5)
+        conn.request("POST", "/echo", "x", {STEP: "proof"})
+        answer = conn.getresponse()
+        assert (answer.getheader("ETag"), answer.getheader("Content-Type")) == ('"abc" falsified', "application/json")
+        assert json.loads(answer.read())["got"] == "x falsified"
+        conn.request("POST", "/echo", "x", {STEP: "setup"})
+        assert conn.getresponse().getheader("ETag") == '"abc"'
+
+
+@pytest.mark.parametrize(("listens", "name"), [(3000, b"localhost:3000"), (80, b"localhost")])
+def test_the_app_is_called_as_on_a_persons_own_computer(port, listens, name):
+    with Proxy(lambda: Local(port, "kit-1-app-ab12cd34", listens, 5)) as proxy:
+        assert post(proxy, "/host") == (200, name)
+
+
 def test_falsify_changes_every_value():
-    assert falsify({"a": [1, 2], "b": [], "c": False, "d": None}) == {
+    assert falsify({"a": [1, 2], "b": [], "c": False, "d": None, "e": {}}) == {
         "a": [3],
         "b": ["falsified"],
         "c": True,
         "d": "falsified",
+        "e": {"falsified": "falsified"},
     }
+    assert falsify({}) == {"falsified": "falsified"}
 
 
 def test_race_sends_every_copy(app):

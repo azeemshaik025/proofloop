@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from teruji.check import falsifiable
 from teruji.kit import PYTHON, AppWontStart, Kit, SetupError, docker, remove
 from teruji.loop import Loop
 from teruji.pack import Pack
@@ -40,6 +41,7 @@ OPENAPI = {
         "/off-spec": {"get": operation({"type": "object", "properties": {"id": {"type": "integer"}}})},
         "/away": {"get": operation(OK, "302")},
         **{p: {"get": operation(OK, "500")} for p in ("/crash", "/hidden-crash", "/exit", "/outside", "/health")},
+        **{p: {"get": operation({})} for p in ("/host", "/etag", "/nothing")},
     },
 }
 
@@ -70,6 +72,19 @@ STEPS = {
     "outside": {"proof": get("/outside", "current.res.body.ok == false")},
     "away": {"proof": get("/away", "current.res.status == 302")},
     "env": {"proof": post("/notes", {"text": "{{ env.LEAK }}"}, "current.res.status == 422")},
+    "quotes": {
+        "first": get("/etag"),
+        "proof": {
+            "req": {"/etag": {"get": {"body": None, "headers": {"If-Match": "{{ steps.first.res.headers.Etag[0] }}"}}}},
+            "test": "current.res.body.got == '\"abc\"'",
+        },
+    },
+    "host": {"proof": get("/host", 'current.res.body.host == "localhost:9000"')},
+    "empty": {"proof": get("/nothing", "current.res.status == 200 && len(current.res.body) == 0")},
+    "empty-unread": {"proof": get("/nothing")},
+    "header": {"proof": get("/etag", "current.res.status == 200 && current.res.headers.Etag[0] == '\"abc\"'")},
+    "blind": {"proof": get("/health", "current.res.status < 500")},
+    "status-only": {"proof": get("/health")},
 }
 
 
@@ -141,6 +156,33 @@ def test_the_app_cannot_reach_the_internet(kit, build):
 
 def test_a_redirect_is_not_followed(kit, build):
     assert play(kit, build, "away").failures == []
+
+
+def test_a_header_value_arrives_with_its_quotes(kit, build):
+    assert play(kit, build, "quotes").failures == []
+
+
+def test_the_app_is_called_as_on_a_persons_own_computer(kit, build):
+    assert play(kit, build, "host").failures == []
+
+
+@pytest.mark.parametrize(
+    ("name", "unnoticed"),
+    [
+        # A proof that the right answer is empty, and a proof that reads a header
+        ("empty", []),
+        ("header", []),
+        # These notice nothing, or only the status
+        ("blind", [("proof", "body"), ("proof", "status")]),
+        ("status-only", [("proof", "body")]),
+        ("empty-unread", [("proof", "body")]),
+    ],
+)
+def test_what_a_scenario_does_not_notice(kit, build, name, unnoticed):
+    scenario = next(s for s in kit.pack.scenarios if s.id == name)
+    clean = kit.run(scenario, build)
+    assert clean.failures == []
+    assert [how for how in falsifiable(clean) if kit.run(scenario, build, tamper=how).passed] == unnoticed
 
 
 def test_a_scenario_cannot_read_the_persons_variables(kit, build, monkeypatch):
