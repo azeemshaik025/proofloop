@@ -146,6 +146,34 @@ def test_stops_paying_when_the_agent_changes_nothing(source, tmp_path, monkeypat
     assert not ready and len(answers) == 2
 
 
+def test_a_link_from_the_model_is_not_followed(source, tmp_path, monkeypatch):
+    """The model works in a container, and Teruji reads what it wrote on the computer."""
+    (tmp_path / "private.txt").write_text("SECRET")
+
+    class Linker(Profiler):
+        def ask(self, *args, work, **options):
+            answer = super().ask(*args, work=work, **options)
+            link = work / "pack/repo.md"
+            link.unlink() if link.is_symlink() else link.symlink_to(tmp_path / "private.txt")
+            return answer
+
+    agent = Linker(RULE, RULE)
+    ready, _ = drafted(source, tmp_path, monkeypatch, agent, [("", {}), ("", {})])
+    assert not (tmp_path / "out/repo.md").exists() and ready
+    assert "repo.md is a link" in agent.prompts[1] and str(tmp_path) not in agent.prompts[1]
+
+
+def test_a_draft_does_not_go_where_a_link_leads(source, tmp_path, monkeypatch):
+    for folder in ("mine/scenarios", "out"):
+        (tmp_path / folder).mkdir(parents=True)
+    (tmp_path / "mine/scenarios/a.yml").write_text("1")
+    (tmp_path / "out/pack").symlink_to(tmp_path / "mine")
+    agent = Profiler(RULE)
+    with pytest.raises(PackError, match="^pack is a link"):
+        drafted(source, tmp_path, monkeypatch, agent, [("", {})])
+    assert agent.prompts == []
+
+
 def test_a_stopped_draft_goes_on_where_it_was(source, tmp_path, monkeypatch):
     ready, _ = drafted(source, tmp_path, monkeypatch, Profiler(RULE, None), [("Fix it.", {})])
     assert not ready

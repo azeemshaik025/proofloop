@@ -21,6 +21,7 @@ from teruji.loop import STOP, Loop, Settings
 from teruji.pack import Pack, PackError, profile_of
 from teruji.profile import cli as profile
 from teruji.profile.check import changed
+from teruji.profile.draft import no_links
 from teruji.repo import Repo, RepoError
 from teruji.report import exit_code, report, state_for, to_fix
 from teruji.store import Store, StoreError
@@ -51,6 +52,9 @@ def saved(state: Path, run_id: str):
 
 def open_pack(path: Path | str) -> Pack:
     """A profile has no pack to run before its check has passed: the check writes it anew, and locks it last."""
+    beside = Path(path).absolute().parent
+    if (beside / "promises").is_dir():
+        no_links(beside)
     if (folder := profile_of(Path(path))) and not (Path(path) / "pack.lock").is_file():
         raise PackError(
             f"the profile in {folder} has not passed its check yet. Your agent finishes it with `teruji profile check`"

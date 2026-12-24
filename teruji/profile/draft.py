@@ -19,6 +19,7 @@ TURNS = 200
 SHOWN = 40
 EXAMPLES = (".example", ".sample", ".template", ".dist")
 SAVED = "draft.json"  # what it takes to go on with a draft
+RUNS = "runs"  # where the runs of a profile are kept, beside its pack
 LEAST = {"tests": 1, "hidden": 2}
 ANY = dict.fromkeys(
     ("get", "put", "post", "delete", "options", "head", "patch", "trace"),
@@ -91,6 +92,25 @@ def described(app: dict, profile: dict) -> dict:
     stack = {k: v or guessed.get(k) for k, v in profile["stack"].items()}
     own = ("memory", "crash_patterns")  # a guess from the language, so what the profile says is better
     return {**profile, "stack": stack, **{k: v for k, v in app.items() if k not in profile or k in own}}
+
+
+def no_links(folder: Path) -> None:
+    """Refuses a profile with a link in it, before Teruji reads, writes or deletes where that leads."""
+
+    def unreadable(exc: OSError) -> None:
+        raise PackError(f"cannot look for links in {exc.filename}: {exc.strerror}")
+
+    # ponytail: a link that is made while a command runs is not seen
+    for where, folders, files in folder.walk(on_error=unreadable):
+        for path in (where, *(where / name for name in files)):  # a link to a folder is among the files
+            if path.is_symlink():
+                name = path if path == folder else path.relative_to(folder)
+                raise PackError(
+                    f"{name} is a link. A profile has none, because Teruji writes and deletes in it. "
+                    "Put the file or folder itself there, or take the link out"
+                )
+        if where in (folder / ".state/src", folder / RUNS):
+            folders.clear()  # copies of the project, which may have links of its own
 
 
 def read_promises(folder: Path) -> tuple[dict[str, dict], list[str], list[str]]:
@@ -256,6 +276,7 @@ def draft(
     """
     folder, evidence = work / "folder", work / "evidence"
     out.mkdir(parents=True, exist_ok=True)
+    no_links(out)
     profile, answers, saved = found.profile(kind), [], work / SAVED
     if saved.is_file():
         session, spent, prompt = *json.loads(saved.read_text()).values(), ""
@@ -296,6 +317,7 @@ def draft(
             return False, answers
         before = written
         try:
+            no_links(folder / "pack")
             expand(folder / "pack", repo, out, profile)
             must, broken = examine(kit_for, out, repo, settled, found.spec_from_code, workers)
         except PackError as exc:
