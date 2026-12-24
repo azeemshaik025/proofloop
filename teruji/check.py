@@ -1,6 +1,7 @@
 """Checks a pack against the running app before anyone approves it."""
 
 import hashlib
+import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from itertools import batched
@@ -9,13 +10,16 @@ from pathlib import Path
 import yaml
 
 from teruji.kit import Kit, Result
-from teruji.pack import Pack, Scenario
+from teruji.pack import Pack, Scenario, read_yaml
 
 WORKERS = 5
 PART = 4  # scenarios for each worker, before what passed is kept. In smaller parts the workers wait more often
 # A falsified run is asked only whether the scenario still passes: nothing compares it with the API description or
 # looks at the tables. So these keys of app.yaml cannot change how it ends
 UNFALSIFIED = ("openapi", "ignore_tables", "docs")
+# A `test` that starts by demanding the status fails at every false one, unless something that binds weaker than `&&`
+# makes up for it: `||`, `or`, `?`, `|` or `;`
+DEMANDS_STATUS = re.compile(r"\s*current\.res\.status\s*(==\s*\d{3}|>=\s*400)\s*(&&(?!.*\bor\b)[^|?;]*)?", re.S)
 
 
 def falsifiable(result: Result) -> list[tuple[str, str]]:
@@ -28,6 +32,12 @@ def falsifiable(result: Result) -> list[tuple[str, str]]:
             if record["status"] < 300 and record["body"] is not None and not record["race"]:
                 found.append((record["step"], "body"))
     return sorted(set(found))
+
+
+def demands_status(scenario: Scenario, step: str) -> bool:
+    """Whether the step surely notices a false status, so that nobody has to try one."""
+    written = read_yaml(scenario.path)["steps"].get(step, {})  # the steps of the prelude are not in this file
+    return bool(DEMANDS_STATUS.fullmatch(str(written.get("test"))))
 
 
 def unnoticed(how: tuple[str, str]) -> str:
@@ -105,7 +115,13 @@ def check(
                         {"scenario": scenario.id, "validators": validators, "shown": shown, "crashed": crashed(result)}
                     )
             passed = [s for s, r in results.items() if r.passed]
-            jobs = [(s, how) for s in passed if proven[s] not in settled for how in falsifiable(results[s])]
+            jobs = [
+                (s, how)
+                for s in passed
+                if proven[s] not in settled
+                for how in falsifiable(results[s])
+                if how[1] == "body" or not demands_status(s, how[0])
+            ]
             weak = list(pool.map(tampered, jobs))
             report["weak"] += [w for w in weak if w]
             unsure = {s for (s, _), w in zip(jobs, weak, strict=True) if w}
