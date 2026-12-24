@@ -12,7 +12,7 @@ from importlib.metadata import version
 from pathlib import Path
 from threading import Event, Thread
 
-from teruji import demo
+from teruji import demo, page
 from teruji.agents import MODELS, Agents, check_key
 from teruji.check import check
 from teruji.fix import Fixer
@@ -123,8 +123,10 @@ def cmd_run(args) -> int:
     total = len(pack.scenarios) + (len(pack.hidden) if searched else 0)
     outcome = signalled = None
     try:
-        with watching(args.state, run_id, total):
-            run_pack(store, run_id, pack, repo, work, models, fix, not args.no_suggest)
+        with page.keeping(args.state, run_id, work):
+            say(f"Follow it in a browser: {(work / 'report.html').resolve().as_uri()}")
+            with watching(args.state, run_id, total):
+                run_pack(store, run_id, pack, repo, work, models, fix, not args.no_suggest)
     except KeyboardInterrupt as stop:
         outcome, signalled = "interrupted", stop
     except Exception as exc:
@@ -132,6 +134,7 @@ def cmd_run(args) -> int:
         raise
     finally:
         store.end(run_id, outcome)
+        page.write(store, run_id, work)
     text = report(store, run_id)
     (work / "report.md").unlink(missing_ok=True)  # it may be a link by now, which must not be followed
     (work / "report.md").write_text(text)
