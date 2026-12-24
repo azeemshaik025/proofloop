@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from teruji.agent import keyproxy
-from teruji.kit import SetupError, contained, docker
+from teruji.kit import SetupError, contained, docker, owner
 from teruji.loop import STOP
 
 KEY_FILE = Path(os.environ.get("TERUJI_KEY_FILE", "~/.config/teruji/anthropic-key")).expanduser()
@@ -81,7 +81,7 @@ class Agents:
         self.image = f"teruji-agent:{self.user}"
         folder = str(Path(__file__).parent / "agent")
         docker("build", "-q", "-t", self.image, "--build-arg", f"USER_ID={self.user}", folder)
-        docker("network", "create", "--internal", *label, self.name)
+        docker("network", "create", "--internal", *label, "--label", f"teruji.owner={owner()}", self.name)
         # The key container's way to the model. On Docker's own network, every container and every build of
         # this computer could call it
         docker("network", "create", *label, f"{self.name}-out")

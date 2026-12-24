@@ -1,5 +1,6 @@
 import contextlib
 import json
+import platform
 import shutil
 import subprocess
 from pathlib import Path
@@ -7,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from teruji.agents import KEY_FILE, SUMMARY, Agents
-from teruji.kit import SetupError, docker
+from teruji.kit import SetupError, docker, remove, sweep
 
 pytestmark = pytest.mark.docker
 
@@ -236,6 +237,28 @@ def test_an_agent_reads_and_writes_as_the_person_who_runs_teruji(folders, made_u
         done = subprocess.run([*command[:-3], "python", "-c", WRITES], capture_output=True, text=True, timeout=90)
     assert json.loads(done.stdout or done.stderr) == {"source": True, "home": True, "notes": True}
     shutil.rmtree(folders)  # without sudo: what the agent wrote belongs to the person
+
+
+def test_what_a_killed_teruji_left_of_its_agents_is_removed_when_the_next_one_starts(made_up_key, monkeypatch):
+    name = "teruji-agent-left-agents"
+
+    def left():
+        found = (["ps", "-aq"], ["network", "ls", "-q"])
+        return "".join(docker(*command, "--filter", f"label=teruji={name}").stdout for command in found)
+
+    killed = subprocess.Popen(["sleep", "600"])  # stands for a Teruji that works
+    monkeypatch.setattr("teruji.agents.owner", lambda: f"{platform.node()}/{killed.pid}")
+    try:
+        assert Agents("agent-left", max_usd=1).name == name
+        sweep()
+        assert left()  # its Teruji still works
+        killed.kill()
+        killed.wait()
+        sweep()
+        assert left() == ""
+    finally:
+        killed.kill()
+        remove(name)
 
 
 def test_only_the_agents_of_a_run_can_call_its_key_container(folders, made_up_key):
