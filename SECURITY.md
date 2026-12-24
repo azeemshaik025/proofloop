@@ -15,6 +15,6 @@ Teruji runs code that [the model](README.md#what-it-costs-and-where-your-code-go
 
 ## Known limits
 
-- Agents and apps run in containers on your Docker machine. That is weaker than a separate virtual machine, so do not point Teruji at code you would not run yourself.
+- Agents and apps run in containers on your Docker machine. That is weaker than a separate virtual machine, so do not point Teruji at code you would not run yourself. If somebody else wrote the profile, only use it if you trust them. It says how your app is built and started.
 - Your app's image is built from its Dockerfile with internet access, like any `docker build`.
 - Saved runs, in `~/.teruji/<project>/runs`, hold full requests and responses, including the test users' tokens. Look through them before you share them.
