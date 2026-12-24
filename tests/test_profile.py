@@ -434,11 +434,11 @@ class Spent(BaseException):  # not an error, so that `main` does not report it a
 ASKED = []  # what `run` asked the person
 
 
-def run(monkeypatch, *args, answer="n"):
+def run(monkeypatch, *args, answer="n", agents=None):
     def spend(*_, **__):
         raise Spent
 
-    monkeypatch.setattr(cli, "Agents", spend)
+    monkeypatch.setattr(cli, "Agents", agents or spend)
     monkeypatch.setattr(cli, "ready", lambda say: None)
     monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: True))
     monkeypatch.setattr("builtins.input", lambda question: ASKED.append(question) or answer)
@@ -510,6 +510,28 @@ def test_a_draft_goes_on_only_where_teruji_saved_it(backend, tmp_path, monkeypat
     assert run(monkeypatch, "write", backend.path, tmp_path / "out", "--resume", started.name, answer="y") == 2
     said = capsys.readouterr()
     assert f"Teruji does not know the files in {tmp_path / 'state'}." in said.err and said.out == ""
+
+
+def test_a_stopped_draft_says_and_keeps_what_the_key_container_counted(backend, tmp_path, monkeypatch, capsys):
+    limits, counts = [], [{"m": 1.25, "n": 0.5}, {"m": 1}, {}]  # Docker is gone at the end of the third start
+
+    def agents(name, models, max_usd):
+        limits.append(max_usd)
+        return nullcontext(SimpleNamespace(counted=lambda: counts.pop(0)))
+
+    def stopped(agents, source, out, work, *rest, **options):
+        if not (work / draft.SAVED).is_file():
+            (work / draft.SAVED).write_text('{"session": "s", "spent": 1}')  # what the first answer cost
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "draft", stopped)
+    args = ["write", backend.path, tmp_path / "out", "--without", "redis", "--max-usd", "5"]
+    assert run(monkeypatch, *args, answer="y", agents=agents) == 130
+    name = next((tmp_path / "state").glob("profile-*")).name
+    for _ in range(2):
+        assert run(monkeypatch, *args, "--resume", name, answer="y", agents=agents) == 130
+    assert limits == [5, 3.25, 2.25]
+    assert re.findall(r"cost \$([\d.]+)", capsys.readouterr().out) == ["1.75", "2.75", "2.75"]
 
 
 def test_a_folder_without_git_is_explained(tmp_path, monkeypatch, capsys):

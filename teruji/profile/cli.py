@@ -17,7 +17,7 @@ from teruji.pack import FORMAT, KINDS, PERSON, PackError
 from teruji.profile import guide
 from teruji.profile.check import MOST, RUNS, VERDICTS, accept, answer, check_profile, later, promise
 from teruji.profile.detect import Found, detect, in_words
-from teruji.profile.draft import SAVED, draft, listed, secret
+from teruji.profile.draft import SAVED, charge, draft, listed, secret
 from teruji.repo import Repo
 from teruji.report import some
 from teruji.store import Store
@@ -286,13 +286,16 @@ def cmd_write(args) -> int:
     print(f"\nIf this stops early, add --resume {name} to go on without paying again for what is done.")
     spent = json.loads((work / SAVED).read_text())["spent"] if args.resume else 0
     with Agents(name, {"profiler": args.model}, max_usd=args.max_usd - spent) as agents:
-        done, answers = draft(
-            agents, source, args.out, work, lambda pack: Kit(pack, name, work / "runs"), args.max_usd, found, kind,
-            say, workers=args.workers,
-        )  # fmt: skip
+        try:
+            done, answers = draft(
+                agents, source, args.out, work, lambda pack: Kit(pack, name, work / "runs"), args.max_usd, found, kind,
+                say, workers=args.workers,
+            )  # fmt: skip
+        finally:  # a stop leaves calls to the model that no answer holds
+            spent = charge(work, spent + sum(agents.counted().values()))
+            print(f"\nThis has cost ${spent:.2f} so far. Notes: {work}")
     if answers:
-        print(f"{answers[-1].data['summary'] if answers[-1].data else answers[-1].problem}\n")
-        print(f"{len(answers)} rounds, ${answers[-1].total_usd:.2f}. Notes: {work}")
+        print(answers[-1].data["summary"] if answers[-1].data else answers[-1].problem)
     print(f"Next: teruji approve {args.out} --source {source}" if done else "The profile still has problems.")
     return 0 if done else 1
 

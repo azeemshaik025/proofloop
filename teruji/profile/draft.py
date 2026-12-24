@@ -263,6 +263,16 @@ def examine(
     return "\n\n".join(must), broken
 
 
+def charge(work: Path, usd: float) -> float:
+    """What a draft has cost, kept for its next start: `usd`, or what its answers say if Docker could not say more."""
+    if not (saved := work / SAVED).is_file():
+        return usd
+    kept = json.loads(saved.read_text())
+    kept["spent"] = max(kept["spent"], usd)
+    saved.write_text(json.dumps(kept))
+    return kept["spent"]
+
+
 def draft(
     agents: Agents, repo: Path, out: Path, work: Path, kit_for: Callable[[Pack], Kit], max_usd: float,
     found: Found, kind: str, say: Callable[[str], None], workers: int = WORKERS,
