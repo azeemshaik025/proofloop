@@ -1,3 +1,4 @@
+import io
 import json
 import re
 import shlex
@@ -704,6 +705,24 @@ def checked(folder, repo, monkeypatch, capsys):
     return main(), capsys.readouterr().out
 
 
+def test_a_first_check_says_before_it_starts_that_it_can_take_minutes(repo, commit, folder, app, monkeypatch):
+    printed, examine = io.BytesIO(), check.examine
+    line = b"Trying 6 tests on the app. A first check can take several minutes, later ones take less.\n"
+
+    def tried(kit_for, out, source, settled, *rest):
+        assert printed.getvalue() == line  # also when a program reads the output, which Python then holds back
+        settled.add("a test that passed")
+        return examine(kit_for, out, source, settled, *rest)
+
+    monkeypatch.setattr(check, "examine", tried)
+    monkeypatch.setattr("sys.argv", ["teruji", "profile", "check", str(folder), "--repo", str(repo.path)])
+    monkeypatch.setattr("sys.stdout", io.TextIOWrapper(printed))
+    assert main() == 0
+    said = []
+    check_profile(folder, repo, say=said.append)
+    assert said == []
+
+
 def test_the_profile_says_what_the_project_is_and_its_word_comes_first(repo, commit, folder, app):
     assert check_profile(folder, repo).sees == "an API backend in JavaScript (Express) with PostgreSQL"
     say_in_app(folder, stack={"language": "typescript", "framework": "nestjs"})
@@ -919,9 +938,10 @@ def test_a_check_prints_nothing_by_itself(repo, commit, folder, app, fetched, mo
     told = []
     check_profile(folder, repo, say=told.append)
     fetched.pop()("Fetching the test runner")
-    assert told == ["Fetching the test runner"]
+    assert "Fetching the test runner" in told
     checked(folder, repo, monkeypatch, capsys)
-    assert fetched.pop() is print
+    fetched.pop()("Fetching the test runner")
+    assert capsys.readouterr().out == "Fetching the test runner\n"
 
 
 def test_what_runn_says_about_a_body_is_passed_on_as_it_is(repo, commit, folder, app):

@@ -531,6 +531,8 @@ def run(
     result.promises, result.tests = len(pack.rules), len(pack.scenarios) + len(pack.hidden)
     version = repo.git("rev-parse", f"{result.commit}^{{tree}}").strip()
     ready(say)
+    if not settled:
+        say(f"Trying {result.tests} tests on the app. A first check can take several minutes, later ones take less.")
     result.must, broken = tried()
     if not (blind or found.spec_from_code) and (differs := differences(broken)):
         # ponytail: one answer that differs takes the API file away from every test. Per request, if that is missed
