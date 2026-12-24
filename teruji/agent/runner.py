@@ -53,6 +53,7 @@ async def main() -> None:
                 "result", outcome=message.subtype, is_error=message.is_error, usd=message.total_cost_usd,
                 turns=message.num_turns, session=message.session_id, data=message.structured_output,
                 text=message.result, errors=message.errors, api_error=message.api_error_status,
+                stop=message.stop_reason,
             )  # fmt: skip
         else:
             body = dataclasses.asdict(message) if dataclasses.is_dataclass(message) else str(message)
