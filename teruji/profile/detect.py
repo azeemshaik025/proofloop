@@ -10,7 +10,7 @@ from pathlib import Path
 import yaml
 
 from teruji.kit import CRASH_PATTERNS, DATABASES, SERVICES
-from teruji.pack import KINDS
+from teruji.pack import KINDS, load_yaml
 
 DEPTH = 8
 MAX_BYTES = 5_000_000
@@ -336,7 +336,7 @@ def language(path: Path) -> str | None:
 def images(path: Path) -> list[str]:
     """Images of a compose file, without registry and version."""
     try:
-        services = (yaml.safe_load(path.read_text()) or {}).get("services") or {}
+        services = (load_yaml(path.read_text()) or {}).get("services") or {}
         names = [s.get("image") for s in services.values() if isinstance(s, dict)]
     except (OSError, ValueError, AttributeError, yaml.YAMLError):
         return []
@@ -349,7 +349,7 @@ def spec(path: Path) -> tuple[int, list[str]] | None:
         text = path.read_text()
         if not re.search(r"^[ \t{]*[\"']?(openapi|swagger)[\"']?\s*:", text[:5000], re.M):
             return None
-        data = json.loads(text) if path.suffix == ".json" else yaml.load(text, Loader=yaml.CSafeLoader)
+        data = json.loads(text) if path.suffix == ".json" else load_yaml(text)
         version = str(data.get("openapi") or data.get("swagger"))
         if not (version[:2] in ("2.", "3.") and data.get("paths")):
             return None

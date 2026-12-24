@@ -1,4 +1,5 @@
 import hashlib
+import math
 import re
 from collections import Counter
 from dataclasses import dataclass
@@ -12,6 +13,7 @@ MIN_HIDDEN = 2
 FILE_KEYS = {"desc", "labels", "vars", "steps"}
 STEP_KEYS = {"desc", "req", "db", "exec", "test", "bind"}
 PLAIN = {f"tag:yaml.org,2002:{t}" for t in ("map", "seq", "str", "int", "float", "bool", "null", "timestamp", "merge")}
+ADDED = 1_000_000  # characters that the aliases of one file may add to it
 PERSON, PROMISES = "person", "promises.md"  # the source of a rule that no doc holds, and the file with their words
 
 
@@ -31,9 +33,36 @@ class Scenario:
         return yaml.safe_load(self.path.read_text())["desc"]
 
 
+def load_yaml(text: str):
+    """The data of a text that Teruji did not write.
+
+    An alias has a few characters and stands for a part of any size, which can hold aliases too. What they stand for is
+    counted before anything is built.
+    """
+    sizes, parts = {}, [[None, 0]]
+    for event in yaml.parse(text, Loader=yaml.CSafeLoader):
+        if isinstance(event, yaml.CollectionStartEvent):
+            sizes[event.anchor] = math.inf  # until it ends, because a part can hold itself
+            parts.append([event.anchor, 1])
+            continue
+        if isinstance(event, yaml.CollectionEndEvent):
+            anchor, size = parts.pop()
+        elif isinstance(event, yaml.ScalarEvent):
+            anchor, size = event.anchor, len(event.value) + 1
+        elif isinstance(event, yaml.AliasEvent):
+            anchor, size = None, sizes.get(event.anchor, 0)
+        else:
+            continue
+        sizes[anchor] = size
+        parts[-1][1] += size
+        if parts[-1][1] > len(text) + ADDED:  # at once, because the next line can make it ten times as much
+            raise yaml.YAMLError(f"its aliases stand for more than {ADDED:,} characters")
+    return yaml.load(text, Loader=yaml.CSafeLoader)
+
+
 def read_yaml(path: Path) -> dict:
     try:
-        data = yaml.safe_load(path.read_text())
+        data = load_yaml(path.read_text())
     except (OSError, yaml.YAMLError) as exc:
         raise PackError(f"{path.name}: {exc}") from None
     if not isinstance(data, dict):
