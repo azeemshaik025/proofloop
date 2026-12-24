@@ -12,7 +12,7 @@ from teruji.kit import SetupError
 
 # `usd` is what the agent's own program says it cost. Teruji takes the cost from the key container
 DATA = {"outcome": "success", "is_error": False, "usd": 9, "turns": 2, "session": "s1", "data": {"a": 1}}
-EMPTY = {"text": None, "errors": None, "api_error": None}
+EMPTY = {"text": None, "errors": None, "api_error": None, "stop": None}
 HALF_A_DOLLAR = [{"millionths": 500_000}]
 
 
@@ -92,6 +92,12 @@ def test_a_model_that_cannot_be_reached_is_not_the_agents_failure(ask, broken):
     with pytest.raises(ModelError, match="Overloaded|EAI_AGAIN") as caught:
         ask({**DATA, "is_error": True, "data": None, **broken})
     assert caught.value.answer.usd == 0.5
+
+
+def test_a_model_that_declines_ends_this_agent_and_not_the_run(ask):
+    answer = ask({**DATA, "is_error": True, "data": None, "stop": "refusal", "text": "API Error: flagged"})
+    assert (answer.data, answer.usd, answer.capped) == (None, 0.5, False)
+    assert answer.problem == "the model declined: API Error: flagged"
 
 
 def test_an_agent_that_does_not_start_is_a_broken_setup_and_what_it_cost_is_kept(ask):

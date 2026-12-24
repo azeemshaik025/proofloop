@@ -278,6 +278,8 @@ class Agents:
             raise ModelError(problem, Answer(None, problem, **used))
         if refused:
             return Answer(None, "the money is used up, so the key container refuses calls", **used, capped=True)
+        if result and result["stop"] == "refusal":  # it declines this bug, and may well answer for the next one
+            problem = f"the model declined: {str(result['text'])[:400]}"
         if problem:
             return Answer(None, problem, **used)
         if result is None:
