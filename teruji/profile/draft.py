@@ -232,8 +232,9 @@ def examine(
         *listed("These quotes are not in their source file. Copy them exactly.", found["guesses"]),
         *listed(
             "These tests notice nothing. The check ran each again and changed the app's answer to the step that is "
-            "named: another status, or another value everywhere in the body. The test still passed. Let the `test` of "
-            "that step compare something from the answer with what `expect` says, such as a name or a number.",
+            "named: another status, or another value everywhere in the body and in the headers. The test still passed. "
+            "Let the `test` of that step compare a value of the answer with what `expect` says. The guide shows three "
+            'such tests under "What the check does".',
             found["weak"],
         ),
         *listed(

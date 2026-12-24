@@ -7,6 +7,7 @@ import sys
 import threading
 from contextlib import nullcontext
 from dataclasses import replace
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
 
@@ -16,6 +17,7 @@ import yaml
 from teruji.agents import Answer
 from teruji.cli import main
 from teruji.kit import CACHE, TOOLS, AppWontStart
+from teruji.kit.proxy import STEP, Proxy
 from teruji.pack import Pack, PackError
 from teruji.profile import cli, draft, guide
 from teruji.profile.detect import Found, spec
@@ -225,53 +227,67 @@ def test_an_api_file_that_is_out_of_date_is_replaced_by_one_that_judges_nothing(
     assert paths["/"]["get"] == paths["/{p1}/{p2}"]["post"] == {"responses": {"default": {"description": "any answer"}}}
 
 
-class Refuses(BaseHTTPRequestHandler):
+class Shop(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.answer(200, {"items": [], "name": "Shop"})
+
     def do_POST(self):
         self.server.got = self.rfile.read(int(self.headers["Content-Length"])).decode()
-        self.send_response(409)
-        self.send_header("Content-Length", "2")
+        self.answer(409, {})
+
+    def answer(self, status, body):
+        raw = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Location", "/api/orders/7")
+        self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
-        self.wfile.write(b"{}")
+        self.wfile.write(raw)
 
     def log_message(self, *args):
         pass
 
 
-def arrives(tmp_path, body):
-    """What a server gets from the real runn, with the API file that judges nothing."""
+@pytest.fixture
+def shop():
+    server = HTTPServer(("127.0.0.1", 0), Shop)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server
+    server.shutdown()
+
+
+def passes(tmp_path, shop, request, test, tamper=None):
+    """Whether the real runn passes this proof, with the API file that judges nothing."""
     runn = shutil.which("runn", path=os.pathsep.join([os.environ["PATH"], str(TOOLS), str(CACHE / "bin")]))
     if not runn:
         pytest.skip("runn is not installed")
-    server = HTTPServer(("127.0.0.1", 0), Refuses)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
     (tmp_path / "openapi.yml").write_text(json.dumps(draft.BLIND))
-    request = {"/a/b/c?page=2": {"post": {"body": body}}}
-    http = {
-        "endpoint": f"http://127.0.0.1:{server.server_port}",
-        "skipValidateRequest": True,
-        "openapi3": "openapi.yml",
-    }
-    book = {
-        "desc": "x",
-        "runners": {"req": http},
-        "steps": {"proof": {"req": request, "test": "current.res.status == 409"}},
-    }
-    (tmp_path / "book.yml").write_text(json.dumps(book))
-    done = subprocess.run(
-        [runn, "run", "book.yml"], cwd=tmp_path, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60
-    )
-    server.shutdown()
-    assert done.returncode == 0, done.stdout + done.stderr
-    return server.got
+    request["headers"] = {STEP: "proof"}
+    method = "post" if request["body"] else "get"
+    with Proxy(lambda: HTTPConnection("127.0.0.1", shop.server_port, timeout=10), tamper=tamper) as proxy:
+        http = {"endpoint": proxy.url, "skipValidateRequest": True, "openapi3": "openapi.yml"}
+        steps = {"proof": {"req": {"/a/b/c?page=2": {method: request}}, "test": test}}
+        (tmp_path / "book.yml").write_text(json.dumps({"desc": "x", "runners": {"req": http}, "steps": steps}))
+        return not subprocess.run(
+            [runn, "run", "book.yml"], cwd=tmp_path, stdin=subprocess.DEVNULL, capture_output=True, timeout=60
+        ).returncode
 
 
-def test_runn_accepts_every_answer_with_the_file_that_judges_nothing(tmp_path):
-    assert json.loads(arrives(tmp_path, {"application/json": {"x": 1}})) == {"x": 1}
+def test_runn_accepts_every_answer_with_the_file_that_judges_nothing(tmp_path, shop):
+    assert passes(tmp_path, shop, {"body": {"application/json": {"x": 1}}}, "current.res.status == 409")
+    assert json.loads(shop.got) == {"x": 1}
 
 
-def test_the_guide_shows_how_to_write_a_body_that_runn_takes_only_as_text(tmp_path):
+def test_the_guide_shows_how_to_write_a_body_that_runn_takes_only_as_text(tmp_path, shop):
     body = yaml.safe_load(re.search(r"`body: (\{application/merge-patch.*?)`", guide.TESTS)[1])
-    assert arrives(tmp_path, body) == '{"address": "2 Side Street"}'
+    assert passes(tmp_path, shop, {"body": body}, "current.res.status == 409")
+    assert shop.got == '{"address": "2 Side Street"}'
+
+
+def test_every_proof_that_the_guide_shows_notices_a_false_answer(tmp_path, shop):
+    proofs = re.findall(r"^ +- [^`]*`(.*)`$", guide.TESTS.partition("## What the check does")[2], re.M)
+    ends = {how: [passes(tmp_path, shop, {"body": None}, p, how) for p in proofs] for how in (None, ("proof", "body"))}
+    assert ends == {None: [True] * 3, ("proof", "body"): [False] * 3}
 
 
 @pytest.mark.parametrize(
