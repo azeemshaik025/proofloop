@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from teruji import tools
-from teruji.kit import SetupError
+from teruji.kit import SetupError, docker
 
 SCRIPT = b"#!/bin/sh\necho runn version 1.12.0\n"
 
@@ -95,3 +95,13 @@ def test_docker_that_is_missing_or_not_running(monkeypatch):
         tools.check_docker()
     monkeypatch.setattr(tools.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0))
     tools.check_docker()
+
+
+def test_docker_does_not_ask_git_about_the_folder_it_builds(tmp_path, monkeypatch):
+    """Before a build Docker asks git, and git starts the programs that the settings of a repository name."""
+    (tmp_path / "docker").write_text("#!/bin/sh\necho $BUILDX_GIT_INFO $BUILDX_GIT_LABELS $OWN\n")
+    (tmp_path / "docker").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("BUILDX_GIT_LABELS", "full")  # a person can have asked for the labels
+    assert docker("build").stdout.split() == ["0", "0"]
+    assert docker("build", env={"OWN": "theirs"}).stdout.split() == ["0", "0", "theirs"]
