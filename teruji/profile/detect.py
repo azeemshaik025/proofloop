@@ -299,10 +299,10 @@ def dependencies(path: Path) -> tuple[list[str], list[str]]:
                 # sqlx and diesel name their database as a feature
                 names = [*asked, *(f for v in asked.values() if isinstance(v, dict) for f in v.get("features", []))]
             case "go.mod":
-                asked = re.findall(r"^(?:require)?\s+(\S+\.\S+/\S+) v\S+(?!.*// indirect)", text, re.M)
+                asked = re.findall(r"^(?:require)?[ \t]+(\S++) v\S++(?!.*// indirect)", text, re.M)
                 names = [re.sub(r"/v\d+$", "", n) for n in asked]
             case "Gemfile":
-                names = re.findall(r"^\s*gem ['\"]([^'\"]+)", text, re.M)
+                names = re.findall(r"^[ \t]*gem ['\"]([^'\"]+)", text, re.M)
             case "pom.xml":
                 names = re.findall(r"<artifactId>([^<]+)</artifactId>", text)
             case "build.gradle" | "build.gradle.kts":
@@ -347,7 +347,7 @@ def spec(path: Path) -> tuple[int, list[str]] | None:
     """The major version of an OpenAPI file, and how it says that users log in."""
     try:
         text = path.read_text()
-        if not re.search(r"^[\s{]*[\"']?(openapi|swagger)[\"']?\s*:", text[:5000], re.M):
+        if not re.search(r"^[ \t{]*[\"']?(openapi|swagger)[\"']?\s*:", text[:5000], re.M):
             return None
         data = json.loads(text) if path.suffix == ".json" else yaml.load(text, Loader=yaml.CSafeLoader)
         version = str(data.get("openapi") or data.get("swagger"))
@@ -415,7 +415,8 @@ def detect(repo: Path) -> Found:
                 if extension := next((e for e in EXTENSIONS if e in image), None):
                     found.extension, found.why["extension"] = extension, named[path]
         elif path.name == "schema.prisma":
-            if provider := re.search(r"datasource[^}]*provider\s*=\s*\"(\w+)\"", path.read_text(errors="replace")):
+            block = r"datasource(?:(?!datasource)[^}])*?provider\s*=\s*\"(\w+)\""
+            if provider := re.search(block, path.read_text(errors="replace")):
                 stores.setdefault(PRISMA.get(provider[1], provider[1]), named[path])
         elif path.suffix in (".yml", ".yaml", ".json") and not found.openapi and (about := spec(path)):
             if about[0] == 3:

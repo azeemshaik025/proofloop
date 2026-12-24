@@ -1,7 +1,9 @@
 import json
+import signal
 
 import pytest
 
+from teruji.profile.check import differences, sections, sentences
 from teruji.profile.detect import detect, in_words
 
 SPEC = """openapi: 3.0.3
@@ -257,3 +259,47 @@ def test_broken_files_secrets_and_other_peoples_code_are_left_alone(tmp_path):
     (tmp_path / ".env").symlink_to("/nowhere")
     assert found.kinds == {} and found.openapi is None
     assert detect(tmp_path).problems(None) == ["No known framework was found."]
+
+
+@pytest.fixture
+def two_seconds():
+    def late(*_):
+        pytest.fail("still busy after 2 seconds")  # not an error that the code itself catches
+
+    before = signal.signal(signal.SIGALRM, late)
+    signal.alarm(2)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, before)
+
+
+@pytest.mark.parametrize(
+    ("read", "text"),
+    [
+        ("go.mod", "module x\n " + "./" * 100_000),
+        ("go.mod", "module x\n " + "a." * 100_000),
+        ("go.mod", "\n" * 200_000 + "x"),
+        ("go.mod", "\tgithub.com/a/b v" + "1" * 400_000 + " // indirect"),
+        ("Gemfile", "\n" * 200_000 + "x"),
+        ("schema.prisma", "datasource " * 60_000),
+        ("schema.prisma", "datasource db {\n" * 60_000),
+        (sections, "# a" + " #" * 100_000 + "x"),
+        (sections, "# a" + " " * 200_000 + "x"),
+        (sections, "# a\n\nb\n\n" * 20_000),
+        (lambda text: sentences(text, rst=True), "a" + " " * 200_000 + "b"),
+        (lambda text: sentences(text, rst=True), " " * 200_000 + "b"),
+        (
+            lambda text: differences({"a": {"shown": text, "validators": ["api spec"]}}),
+            "- api spec: a\n\n- GET /" + "a" * 200_000,
+        ),
+    ],
+)
+def test_no_text_in_a_project_keeps_teruji_busy(read, text, tmp_path, two_seconds):
+    if isinstance(read, str):
+        project(tmp_path, **{"package.json": package("express"), read: text})
+    else:
+        read(text)
+
+
+def test_many_small_files_do_not_keep_teruji_busy(tmp_path, two_seconds):
+    project(tmp_path, **{f"{n}.yml": "\n" * 5000 for n in range(40)})

@@ -238,7 +238,7 @@ def test_only_the_chosen_part_of_a_page_counts(repo, commit, folder, app):
     ],
 )
 def test_reads_the_parts_of_a_page(text, rst):
-    expected = {"the beginning": "Hi.", "One": "First.", "Two": "Second\nline.", "Two (again)": "Third."}
+    expected = {"the beginning": "Hi.", "One": "First.", "Two": "Second\nline.", "Two (2)": "Third."}
     assert sections(text, rst) == expected
 
 
@@ -878,8 +878,11 @@ def test_every_sentence_that_no_promise_quotes_is_shown_under_its_part(repo, com
     facts = "\n\n".join(f"Fact {n} is true." for n in range(1, 46))
     commit(docs__md=f"{DOCS}\n## Facts\n\n{facts}\n")
     text = checked(folder, repo, monkeypatch, capsys)[1]
-    assert "No promise quotes these 46 sentences." in text and "\ndocs.md: Facts (45)\n- Fact 1 is true.\n" in text
-    assert "- Fact 45 is true." in text and "\ndocs.md: Shop (1)\n- Hello.\n" in text and "more" not in text
+    assert (
+        "No promise quotes these 46 sentences." in text
+        and "\ndocs.md: Facts (45 sentences)\n- Fact 1 is true.\n" in text
+    )
+    assert "- Fact 45 is true." in text and "\ndocs.md: Shop (1 sentence)\n- Hello.\n" in text and "more" not in text
 
 
 def test_the_check_says_what_it_tested_and_how_much_of_the_docs(repo, commit, folder, app, monkeypatch, capsys):
