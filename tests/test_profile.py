@@ -81,7 +81,7 @@ def test_the_examples_in_the_guide_are_valid(source, tmp_path):
     path = tmp_path / "draft/promises/draft-hidden.yml"
     path.write_text(re.search(r"```yaml\n(.*?)```", guide.PROMISES, re.S)[1])
     first, wrong, waiting = draft.read_promises(tmp_path / "draft")
-    assert wrong == [] and len(waiting) == 3
+    assert wrong == [] and len(waiting) == 4
     app, finished = re.findall(r"```yaml\n(.*?)```", guide.TESTS, re.S)[:2]
     (tmp_path / "draft/app.yaml").write_text(app.replace("docs/openapi.yml", "docs/api.yaml"))
     path.write_text(finished)
