@@ -16,7 +16,7 @@ Your own coding agent writes tests for such promises. Then Teruji takes up to fo
 |---|---|
 | 1. Test | The tests run on your app in Docker, with a new database. |
 | 2. Fix | [The model](#what-it-costs-and-where-your-code-goes) tries to fix what is broken. |
-| 3. Revalidate | Plain code decides. A fix must pass the tests again, and more that were hidden while it was written. |
+| 3. Revalidate | Plain code decides. The fixed app must pass the tests, and also extra tests that the model didn't see when it wrote the fix. |
 | 4. Discover | The model suggests new tests around each fix. |
 
 The fixes are commits on a separate branch. Nothing is pushed unless you ask for it. You choose which fixes you merge, and which new tests join. [How it works](https://teruji.dev/docs/how-it-works)
@@ -69,7 +69,7 @@ The model writes the fixes, reviews them and suggests new tests. It doesn't run 
 |---|---|---|
 | Your agent writes the tests | What your agent costs you | To the company behind it |
 | Teruji finds the bugs | Nothing | Nowhere |
-| The model writes fixes, if you want | You pay for the model, with your own API key | To the company that runs it. The model can read [every file in the commit that you test](https://teruji.dev/docs/limits#where-your-code-goes) |
+| The model writes fixes, if you want | You pay for the model, with your own API key | To the company that runs it. The model can read [almost every file in the commit that you test](https://teruji.dev/docs/limits#where-your-code-goes) |
 
 Teruji stops a run when the cost it has counted reaches $50, or your own limit. A run [can still cost more](https://teruji.dev/docs/limits#what-it-can-cost).
 
