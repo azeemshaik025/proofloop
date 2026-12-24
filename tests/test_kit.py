@@ -258,7 +258,7 @@ def test_what_a_killed_teruji_left_is_removed_when_the_next_one_starts(pack, tmp
     killed = subprocess.Popen(["sleep", "600"])  # stands for a Teruji that works
     try:
         network("kit-left", killed.pid)
-        network("kit-left-agents")
+        network("kit-left-agents", killed.pid)
         about = ["--label", "teruji=teruji-kit-left", "--network", "teruji-kit-left"]
         docker("run", "-d", "--name", "teruji-kit-left-db", *about, PYTHON, "sleep", "600")
         network("kit-mine", os.getpid())

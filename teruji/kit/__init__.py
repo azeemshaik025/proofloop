@@ -107,7 +107,6 @@ def sweep() -> None:
         computer, _, pid = by.rpartition("/")
         if computer == platform.node() and not alive(int(pid)):
             remove(name)
-            remove(f"{name}-agents")  # ponytail: the name `Agents` takes, until it labels its owner as well
 
 
 def runbook(scenario: Path, app: dict, url: str, dsn: str, openapi: str | None) -> dict:
