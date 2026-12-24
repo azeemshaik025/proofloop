@@ -6,6 +6,7 @@ import tarfile
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from itertools import chain
 from pathlib import Path
 
 # The settings of a project can name programs, and a folder from somewhere else can bring its own. None of them runs
@@ -15,6 +16,19 @@ ALONE = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
 # Every file as the commit has it, whatever a project or a person has set for archives, line ends and filters
 AS_IT_IS = "* -export-ignore -export-subst -text -filter -ident !working-tree-encoding\n"
 LFS = b"version https://git-lfs.github.com/spec/"  # how the text begins that a commit has in place of such a file
+# The settings of its own format that a repository may have where Teruji writes a branch. Any other is refused: since
+# git 2.54 the one for branches can name a folder anywhere, and a later git can know more of this kind
+FORMAT = {
+    "objectformat",
+    "partialclone",
+    "preciousobjects",
+    "relativeworktrees",
+    "submodulepathconfig",
+    "worktreeconfig",
+}
+STORAGE = {"files", "reftable"}  # how branches are kept, without a folder
+# For the line that git writes into its logs about a branch. The name from a project's settings could be a command
+AS_TERUJI = {"GIT_COMMITTER_NAME": "Teruji", "GIT_COMMITTER_EMAIL": "teruji@localhost"}
 
 
 class RepoError(RuntimeError):
@@ -41,14 +55,13 @@ class Repo:
                 ["git", "-C", str(self.path), *QUIET, *args],
                 env={**os.environ, **ALONE, **(env or {})},
                 capture_output=True,
-                text=text,
             )
         except FileNotFoundError:
             raise RepoError("Teruji needs git, and there is no `git` command on this computer") from None
         if done.returncode:
-            err = done.stderr if text else done.stderr.decode()
-            raise RuntimeError(f"git {args[0]} failed: {err.strip()}")
-        return done.stdout
+            raise RuntimeError(f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()}")
+        # A name in a repository need not be UTF-8, and goes back to git or to the disk byte for byte
+        return os.fsdecode(done.stdout) if text else done.stdout
 
     def sha(self, ref: str) -> str:
         try:
@@ -79,7 +92,7 @@ class Repo:
         status = ["status", "--porcelain", "--ignore-submodules=dirty", "--", ".", *left_out]
         return bool(self.without_programs("--no-optional-locks", *status))
 
-    def without_programs(self, *args: str) -> str:
+    def without_programs(self, *args: str, env: dict | None = None) -> str:
         """`git` without filters and hooks. A person's own are off too: Git LFS runs what a project's settings name."""
         try:
             found = self.git("config", "-z", "--name-only", "--get-regexp", r"^(filter|hook)\.").split("\0")
@@ -87,7 +100,7 @@ class Repo:
             found = []
         off = {name if name.startswith("filter.") else f"{name.rpartition('.')[0]}.enabled" for name in found if name}
         # `-c` ends a name at its first `=`, and the name of a filter can hold one
-        return self.git(*(f"--config-env={name}=NOTHING" for name in off), *args, env={"NOTHING": ""})
+        return self.git(*(f"--config-env={name}=NOTHING" for name in off), *args, env={"NOTHING": "", **(env or {})})
 
     def contains(self, sha: str, ref: str) -> bool:
         """Whether `ref` is `sha` or one of its ancestors."""
@@ -144,27 +157,46 @@ class Repo:
         parents = ["-p", parent] if parent else []
         return self.git("commit-tree", tree_sha, *parents, "-m", message).strip()
 
-    def set_branch(self, name: str, sha: str) -> None:
-        """Git writes the branch, and a line in its log and in the log of HEAD, wherever a link or a name leads."""
-        ways = f"refs/heads/{name}", f"logs/refs/heads/{name}", "logs/HEAD"
-        places = self.git("rev-parse", *(arg for way in ways for arg in ("--git-path", way))).splitlines()
-        for way, place in zip(ways, places, strict=True):
-            spot = self.path / place
-            for _ in way.split("/"):
+    def require_own_branch(self, name: str) -> None:
+        """Raises RepoError unless git keeps the branch `name` in this repository, and under that name alone."""
+        for entry in self.git("config", "--local", "--list", "-z", text=False).decode(errors="replace").split("\0"):
+            key, _, value = entry.partition("\n")
+            kind = key.removeprefix("extensions.")
+            if kind != key and kind not in FORMAT and not (kind == "refstorage" and value in STORAGE):
+                raise RepoError(
+                    f"{self.path} has the git setting `{key} = {value}`. With it, git can keep the branches in another "
+                    f"folder, or in a way that Teruji does not know, so Teruji keeps no fix on the branch `{name}`"
+                )
+        shared, own = (
+            self.path / self.git("rev-parse", folder).removesuffix("\n") for folder in ("--git-common-dir", "--git-dir")
+        )
+        # `reftable` is the newer way that git has to keep branches. A worktree has a log of its own for HEAD
+        for folder in (shared / "refs", shared / "logs", shared / "reftable", own / "logs", own / "reftable"):
+            for spot in chain([folder], folder.rglob("*")):
                 if spot.is_symlink():
                     raise RepoError(
-                        f"{spot} is a link, and git would write where it leads, so Teruji does not move "
-                        f"the branch `{name}`. Remove the link"
+                        f"{spot} is a link, and git reads and writes branches wherever it leads, so Teruji keeps no "
+                        f"fix on the branch `{name}`. Remove the link"
                     )
-                spot = spot.parent
+        names = self.git("for-each-ref", "--format=%(symref) %(refname)", text=False).decode(errors="replace")
+        for line in names.splitlines():
+            if line.startswith(f"refs/heads/{name} "):
+                raise RepoError(
+                    f"{line.split()[1]} is only another name for the branch `{name}`, and would get every fix that "
+                    "Teruji keeps there. Make it a branch of its own"
+                )
+
+    def set_branch(self, name: str, sha: str) -> None:
+        self.require_own_branch(name)
         # `--no-deref`, so that a branch that only names another one becomes a branch of its own
-        self.without_programs("update-ref", "--no-deref", f"refs/heads/{name}", self.sha(sha))
+        self.without_programs("update-ref", "--no-deref", f"refs/heads/{name}", self.sha(sha), env=AS_TERUJI)
 
     def changes(self, old: str, new: str) -> list[tuple[str, str]]:
         """(mode after the change, path) for every changed file. Renames count as a delete and an add."""
         old, new = self.sha(old), self.sha(new)  # a name from a saved run could be an option for git
         with self.plain() as (plain, env):
-            out = plain.git("diff-tree", "-r", "-z", "--no-renames", old, new, env=env).split("\0")
+            found = plain.git("diff-tree", "-r", "-z", "--no-renames", old, new, env=env, text=False)
+        out = found.decode(errors="replace").split("\0")  # the name of a file need not be UTF-8
         return [(out[i].split()[1], out[i + 1]) for i in range(0, len(out) - 1, 2)]
 
     def diff(self, old: str, new: str) -> str:
