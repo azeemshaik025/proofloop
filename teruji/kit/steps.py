@@ -14,6 +14,12 @@ Inside it, text needs single quotes: `{{ repeat('a', 150) }}`.
 `#` is the item in a list of plain values.
 - A request without a body has `body: null`. A path can hold a query string. A redirect is not followed: \
 its answer is the 3xx itself.
+- Only `application/json`, `application/x-www-form-urlencoded` and `multipart/form-data` take a body of keys and \
+values. For every other type the body is text, also when it holds JSON: \
+`body: {application/merge-patch+json: '{"address": "2 Side Street"}'}`. A value that starts and ends with a quote \
+arrives without them in a body, and with them in a header.
+- The app is called as `localhost` with its port. An address that it builds from the request starts with \
+`http://localhost:3000` when the port is 3000.
 - `db: {query: "select count(*) as n from notes"}` with `test: current.rows[0].n == 1` checks stored data.
 - Requests at the same moment: send `n` copies of each request with
 
