@@ -125,7 +125,7 @@ def test_a_run_that_only_looked_and_found_something_names_the_command_that_fixes
     assert to_fix("kept", {}) is None
     assert to_fix("fixed", {"b": 1}, [{}]) is None
     assert to_fix("tried", {"b": 1}, ["cannot_fix"]) is None
-    assert to_fix("try", {"b": 1}, max_usd=2) == {"command": "teruji try --fix", "limit": 2}
+    assert to_fix("try", {"b": 1}, max_usd=2) == {"command": None, "limit": 2}
 
 
 def test_a_run_whose_project_is_gone_still_shows_what_broke(repo, tmp_path):

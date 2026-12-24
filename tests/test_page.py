@@ -332,6 +332,8 @@ def test_a_run_that_only_looked_calls_the_promise_broken(start):
     assert "of a $" not in page and page.count("$0.00") == 2  # it can't cost anything, so it has no limit either
     assert "This run only finds bugs. Running the tests costs nothing.</p>" in page
     assert NO_FIXER not in page and "parked" not in page and "stabilized" not in page
+    tried = render(found | {"to_fix": {"command": None, "limit": 2}})  # after `teruji try`
+    assert "run the same command again, with <code>--fix</code> at the end.</p>" in tried and "$2.00" in tried
     result(loop.store, "c", 0)
     loop.store.update("runs", "r1", outcome="stopped: it broke")
     stopped = facts(loop.store, "r1")
@@ -565,8 +567,8 @@ def test_a_stop_before_the_first_page_is_there_ends_the_run_with_a_page_and_a_re
     assert (run["outcome"], run["pid"]) == ("interrupted", None)
 
 
-@pytest.mark.parametrize(("given", "command"), [([], ""), (["--max-usd", "0.5"], " --max-usd 0.5")])
-def test_the_command_that_fixes_after_a_try_stops_where_the_page_says(tmp_path, monkeypatch, given, command):
+@pytest.mark.parametrize(("given", "limit"), [([], 2), (["--max-usd", "0.5"], 0.5)])
+def test_the_same_command_with_fix_after_a_try_stops_where_the_page_says(tmp_path, monkeypatch, given, limit):
     monkeypatch.setattr(cli, "CACHE", tmp_path)
     monkeypatch.setattr("teruji.runs.CACHE", tmp_path)
     monkeypatch.setattr(cli, "ready", MagicMock())
@@ -575,7 +577,7 @@ def test_the_command_that_fixes_after_a_try_stops_where_the_page_says(tmp_path, 
     cli.main()
     (runs,) = (tmp_path / "try").iterdir()
     found = fix_with(Store(runs).row("select * from runs"), runs.resolve())
-    assert found == {"command": f"teruji try --fix{command}", "limit": float(given[1]) if given else 2}
+    assert found == {"command": None, "limit": limit}
 
 
 @pytest.mark.parametrize(
