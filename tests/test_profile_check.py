@@ -1,10 +1,7 @@
 import json
-import os
 import shlex
 import shutil
-import subprocess
 import time
-from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -12,13 +9,37 @@ import yaml
 from teruji import cli
 from teruji.cli import main
 from teruji.pack import Pack, PackError
-from teruji.profile import check
+from teruji.profile import check, guide
 from teruji.profile.check import accept, answer, check_profile, later, promise, sections, sentences
 from teruji.repo import Repo
 from teruji.store import Store
 
 STEPS = {"proof": {"req": {"/a": {"get": {"body": None}}}, "test": "current.res.status in [200, 403, 404]"}}
 DOCS = "# Shop\n\nHello.\n\n## Orders\n\nAn order has a price.\n\n## Refunds\n\nA refund needs a reason.\n"
+SPEC = "openapi: 3.0.0\npaths: {/a: {get: {}}}"
+# What a failed test shows, as `Kit.describe` writes it, with the words of runn 1.12.0
+SENT = 'http request failed on "x".steps.proof: openapi3 validation error: Error: '
+LOGIN = '- POST /api/login {"email": "a@example.com"} -> 200 {"token": "t"}'
+NOT_LISTED = (
+    f"- api spec: {SENT}POST operation request response code '409' does not exist, Reason: The response code '409' "
+    "of the POST request submitted has not been defined, it's an unknown type, Line: 8, Column: 7\n\n"
+    f'The last requests:\n{LOGIN}\n- POST /api/orders/7/refunds?force=1 {{"reason": ""}} -> 409 {{"message": "Twice."}}'
+)
+OTHER_BODY = (
+    f"- api spec: {SENT}200 response body for '/api/orders' failed to validate schema, Reason: The response body for "
+    "status code '200' is defined as an object. However, it does not meet the schema requirements of the "
+    "specification, Validation Errors: [Reason: got string, want integer, FieldPath: $.id Reason: additional "
+    "properties 'extra' not allowed], Line: 14, Column: 17\n\n"
+    f'The last requests:\n{LOGIN}\n- GET /api/orders -> 200 {{"id": "seven", "extra": true}}'
+)
+NO_PATH = (
+    f"- api spec: {SENT}GET Path '/api/users/1b4e28ba-2fa1-11d2-883f-0016d3cca427' not found, Reason: The GET "
+    "request contains a path of '/api/users/1b4e28ba-2fa1-11d2-883f-0016d3cca427' however that path, or the GET "
+    "method for that path does not exist in the specification\n\n"
+    f'The last requests:\n{LOGIN}\n- GET /api/users/1b4e28ba-2fa1-11d2-883f-0016d3cca427 -> 200 {{"name": "Bob"}}'
+)
+SERVER_ERROR = NOT_LISTED.replace("409", "500")
+WROTE = "- side effects: POST /api/login was rejected with 401 but changed users\n\nThe last requests:\n" + LOGIN
 
 
 def write(folder, name, quote, expect="404", steps=STEPS, source="docs.md"):
@@ -28,12 +49,11 @@ def write(folder, name, quote, expect="404", steps=STEPS, source="docs.md"):
 
 
 @pytest.fixture(autouse=True)
-def no_docker(monkeypatch):
-    """A check removes what dead checks left in Docker, and fetches runn. These tests must never do that."""
-    fetched = []
-    monkeypatch.setattr(check, "docker", lambda *_: SimpleNamespace(stdout=""))
-    monkeypatch.setattr(check, "ready", fetched.append)
-    return fetched
+def fetched(monkeypatch):
+    """A check fetches runn. These tests must never do that."""
+    calls = []
+    monkeypatch.setattr(check, "ready", calls.append)
+    return calls
 
 
 @pytest.fixture
@@ -47,7 +67,7 @@ def commit(repo, tmp_path):
 
     commit(
         package__json='{"dependencies": {"express": "1", "pg": "8"}}', Dockerfile="FROM node",
-        openapi__yml="openapi: 3.0.0\npaths: {/a: {get: {}}}", docs__md=DOCS,
+        openapi__yml=SPEC, docs__md=DOCS,
     )  # fmt: skip
     return commit
 
@@ -57,25 +77,42 @@ def folder(tmp_path):
     folder = tmp_path / "shop"
     (folder / "promises").mkdir(parents=True)
     app = {"port": 1, "health": "/", "openapi": "openapi.yml", "migrate": "x", "env": {}, "source": ["app"]}
-    (folder / "app.yaml").write_text(yaml.safe_dump({**app, "docs": ["docs.md"]}))
+    (folder / "app.yaml").write_text(yaml.safe_dump({"format": 1, "kind": "api-backend", **app, "docs": ["docs.md"]}))
     write(folder, "price", "An order has a price.")
     write(folder, "reason", "A refund needs a reason.")
     return folder
 
 
+def say_in_app(folder, **keys):
+    """Changes what app.yaml says. None takes a key out."""
+    path = folder / "app.yaml"
+    app = {**yaml.safe_load(path.read_text()), **keys}
+    path.write_text(yaml.safe_dump({k: v for k, v in app.items() if v is not None}))
+
+
 @pytest.fixture
 def app(monkeypatch):
-    """What the app would do: which rules it breaks, and what is wrong with the profile."""
-    state = {"breaks": [], "crashes": [], "must": ""}
+    """What the app would do: which rules it breaks and how, and what is wrong with the profile.
+
+    `api` holds what the project's API file describes otherwise, by rule or test. `tries` says which API file each
+    try used: theirs, or the one that judges nothing.
+    """
+    state = {"breaks": [], "crashes": [], "api": {}, "writes": [], "must": "", "tries": []}
 
     def examine(kit_for, out, source, settled, *rest):
         pack = Pack(out)
         assert pack.guesses(source) == []
-        broken = {
-            s.id: {"shown": "404", "crashed": s.id in state["crashes"]}
-            for s in (*pack.scenarios, *pack.hidden)
-            if {s.rule, s.id} & {*state["breaks"]}
-        }
+        theirs = "any answer" not in (out / pack.app["openapi"]).read_text()
+        state["tries"].append("theirs" if theirs else "blind")
+        broken = {}
+        for s in (*pack.scenarios, *pack.hidden):
+            crashed = s.id in state["crashes"]
+            if {s.rule, s.id} & {*state["breaks"]}:
+                broken[s.id] = {"shown": "404", "crashed": crashed, "validators": ["crash" if crashed else "scenario"]}
+            elif theirs and (shown := state["api"].get(s.rule) or state["api"].get(s.id)):
+                broken[s.id] = {"shown": shown, "crashed": False, "validators": ["api spec"]}
+            elif {s.rule, s.id} & {*state["writes"]}:
+                broken[s.id] = {"shown": WROTE, "crashed": False, "validators": ["side effects"]}
         return state["must"], broken
 
     monkeypatch.setattr(check, "examine", examine)
@@ -85,8 +122,19 @@ def app(monkeypatch):
 def test_a_profile_that_agrees_with_the_app_is_locked(repo, commit, folder, app):
     done = check_profile(folder, repo)
     assert done.ready and (done.promises, done.tests) == (2, 6)
-    assert done.unquoted == ["docs.md: Shop: Hello."] and done.changed == []
+    assert done.unquoted == {"docs.md: Shop": ["Hello."]} and done.changed == []
     Pack(folder / "pack").require_lock()
+
+
+def test_what_changed_in_a_profile_after_its_check_is_named(repo, commit, folder, app):
+    assert check.changed(folder) == []
+    assert check_profile(folder, repo).ready and check.changed(folder) == []
+    write(folder, "price", "An order has a price.", expect="200")
+    (folder / "promises/reason.yml").unlink()
+    (folder / "repo.md").write_text("A shop.")
+    assert check.changed(folder) == ["promises/price.yml", "promises/reason.yml", "repo.md"]
+    write(folder, "reason", "A refund needs a reason.")
+    assert check_profile(folder, repo).ready and check.changed(folder) == []
 
 
 def test_what_is_wrong_takes_the_lock_away(repo, commit, folder, app):
@@ -140,10 +188,10 @@ def test_the_docs_come_before_the_app(repo, commit, folder, app, monkeypatch):
     write(folder, "reason", "A refund needs a cause.", steps=None)
     done = check_profile(folder, repo)
     assert "- reason" in done.must and "price" not in done.must and done.waiting == 6
-    assert done.unquoted == ["docs.md: Shop: Hello.", "docs.md: Refunds: A refund needs a reason."]
+    assert done.unquoted == {"docs.md: Shop": ["Hello."], "docs.md: Refunds": ["A refund needs a reason."]}
     write(folder, "reason", "A refund needs a reason.", steps=None)
     done = check_profile(folder, repo)
-    assert not done.ready and done.must == "" and done.unquoted == ["docs.md: Shop: Hello."]
+    assert not done.ready and done.must == "" and done.unquoted == {"docs.md: Shop": ["Hello."]}
 
 
 def test_a_test_that_expects_something_else_after_the_code_was_read_is_named(repo, commit, folder, app):
@@ -171,27 +219,202 @@ def test_only_the_chosen_part_of_a_page_counts(repo, commit, folder, app):
     text = path.read_text()
     path.write_text(text.replace("docs.md", "'docs.md: Orders'"))
     (folder / "promises/reason.yml").unlink()
-    assert check_profile(folder, repo).unquoted == []
+    assert check_profile(folder, repo).unquoted == {}
     path.write_text(text.replace("docs.md", "'docs.md: Order'"))
     with pytest.raises(PackError, match="has no part `Order`, only Shop, Orders, Refunds"):
         check_profile(folder, repo)
 
 
 @pytest.mark.parametrize(
-    "text",
+    ("text", "rst"),
     [
-        "Hi.\n\n# One\n\nFirst.\n\n## Two ##\nSecond\nline.\n\n## Two\n\nThird.",
-        "Hi.\n\nOne\n===\n\nFirst.\n\nTwo\n~~~~\nSecond\nline.\n\nTwo\n----\n\nThird.",
+        ("Hi.\n\n# One\n\nFirst.\n\n## Two ##\nSecond\nline.\n\n## Two\n\nThird.", False),
+        ("Hi.\n\nOne\n===\n\nFirst.\n\nTwo\n---\nSecond\nline.\n\nTwo\n---\n\nThird.", False),
+        ("Hi.\n\nOne\n===\n\nFirst.\n\nTwo\n~~~~\nSecond\nline.\n\nTwo\n~~~~\n\nThird.", True),
     ],
 )
-def test_reads_the_parts_of_a_page(text):
+def test_reads_the_parts_of_a_page(text, rst):
     expected = {"the beginning": "Hi.", "One": "First.", "Two": "Second\nline.", "Two (again)": "Third."}
-    assert sections(text) == expected
+    assert sections(text, rst) == expected
+
+
+CODE = [
+    '```json\n{\n  "id": 7\n}\n```',
+    "```shell\ncurl -X POST http://localhost:8000/api/orders/7/cancel\n```",
+    "~~~python\n# Cancel it\ncancel(7)\n~~~",
+    "  ```\n  # in a list\n  ```",
+    "````md\n```sh\n# inside\n```\n````",
+]
+
+
+@pytest.mark.parametrize("code", CODE)
+def test_a_line_of_code_is_no_heading_and_says_nothing(code):
+    text = f"## Orders\n\nAn order can be cancelled.\n\n{code}\n\nA cancelled order cannot be paid."
+    assert list(sections(text)) == ["Orders"]
+    assert sentences(sections(text)["Orders"]) == ["An order can be cancelled.", "A cancelled order cannot be paid."]
+
+
+def test_the_settings_at_the_top_of_a_page_are_no_heading():
+    text = "---\ntitle: Orders\ndescription: How orders work\n---\n\nAn order has a price.\n\n# Orders\n\nMore."
+    assert sections(text) == {"the beginning": "An order has a price.", "Orders": "More."}
+
+
+def test_only_reStructuredText_underlines_with_other_signs():
+    text = "Orders\n~~~~~~\n\nAn order has a price.\n\nRefunds\n*******\n\nA refund needs a reason."
+    assert list(sections(text, rst=True)) == ["Orders", "Refunds"]
+    assert list(sections(text)) == ["the beginning"]
+
+
+PAGE = """# Shop
+
+Hello.
+
+## Orders
+
+An order has a price.
+
+### Cancelling
+
+A shipped order cannot be cancelled.
+
+#### Refunds
+
+A refund needs a reason.
+
+### Paying
+
+An order is paid once.
+
+## Users
+
+A user has a name.
+"""
+RST_PAGE = """Shop
+####
+
+Hello.
+
+Orders
+======
+
+An order has a price.
+
+Cancelling
+----------
+
+A shipped order cannot be cancelled.
+
+Users
+=====
+
+A user has a name.
+"""
+
+
+@pytest.mark.parametrize(
+    ("text", "rst", "under", "names"),
+    [
+        (PAGE, False, "Orders", ["Orders", "Cancelling", "Refunds", "Paying"]),
+        (PAGE, False, "Cancelling", ["Cancelling", "Refunds"]),
+        (PAGE, False, "Users", ["Users"]),
+        (PAGE, False, "Shop", ["Shop", "Orders", "Cancelling", "Refunds", "Paying", "Users"]),
+        (RST_PAGE, True, "Orders", ["Orders", "Cancelling"]),
+        (RST_PAGE, True, "Shop", ["Shop", "Orders", "Cancelling", "Users"]),
+    ],
+)
+def test_a_part_has_the_parts_below_it(text, rst, under, names):
+    assert list(sections(text, rst, under)) == names
+
+
+def test_a_chosen_part_is_read_with_the_parts_below_it(repo, commit, folder, app):
+    commit(docs__md=PAGE)
+    say_in_app(folder, docs=["docs.md: Orders"])
+    write(folder, "reason", "A refund needs a reason.")
+    assert check_profile(folder, repo).unquoted == {
+        "docs.md: Cancelling": ["A shipped order cannot be cancelled."],
+        "docs.md: Paying": ["An order is paid once."],
+    }
 
 
 def test_reads_what_a_part_says():
     body = "One. Two is\nlong, e.g. this.\n\n- `x` is 1.\n- Last\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```sh\nrun\n```"
     assert sentences(body) == ["One.", "Two is long, e.g. this.", "`x` is 1.", "Last", "| A | B |", "| 1 | 2 |"]
+    assert sentences("One.\n\n______\n\n***\n\n=====\n\nTwo.") == ["One.", "Two."]
+
+
+RST_BODY = """.. _records-post:
+
+Records belong to a collection. Use it like this::
+
+    POST /records HTTP/1.1
+
+    {"data": {}}
+
+.. http:post:: /buckets/(bucket_id)/records
+
+    :synopsis: Store a record in the collection.
+
+    **Requires authentication**
+
+    .. sourcecode:: bash
+
+        $ echo '{"data": {"foo": "bar"}}' | http post http://localhost:8888/v1/records
+
+    .. code-block:: http
+        :linenos:
+
+        HTTP/1.1 201 Created
+
+    A record that exists is not created again.
+
+.. note:: A record is kept for 30 days.
+
+.. include:: _status-post-list.rst
+
+The last line.
+"""
+
+
+def test_code_and_directives_of_reStructuredText_say_nothing():
+    assert sentences(RST_BODY, rst=True) == [
+        "Records belong to a collection.",
+        "Use it like this:",
+        ":synopsis: Store a record in the collection.",
+        "**Requires authentication**",
+        "A record that exists is not created again.",
+        "A record is kept for 30 days.",
+        "The last line.",
+    ]
+
+
+TABLE = """On each kind of object the set of permissions can be:
+
++------------+-----------------------------------------+
+| Permission | Description                             |
++============+=========================================+
+| **read**   | Any listed principal can read           |
+|            | the object.                             |
++------------+-----------------------------------------+
+| **write**  | Any listed principal can write          |
+|            | the object.                             |
++------------+-----------------------------------------+
+
+#. Optional headers are not supported. Only the type is checked.
+
+#. Several schemas for one endpoint are not supported.
+"""
+
+
+def test_a_table_of_reStructuredText_says_one_thing_in_each_row():
+    assert sentences(TABLE, rst=True) == [
+        "On each kind of object the set of permissions can be:",
+        "| Permission | Description |",
+        "| **read** | Any listed principal can read | | | the object. |",
+        "| **write** | Any listed principal can write | | | the object. |",
+        "Optional headers are not supported.",
+        "Only the type is checked.",
+        "Several schemas for one endpoint are not supported.",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -228,7 +451,7 @@ def test_an_answer_keeps_the_question(folder):
 def test_a_profile_belongs_to_one_project(repo, commit, folder, app, tmp_path):
     check_profile(folder, repo)
     other = Repo(shutil.copytree(repo.path, tmp_path / "other.git"))
-    with pytest.raises(PackError, match="belongs to .*app.git"):
+    with pytest.raises(PackError, match="belongs to .*app.git.*If .*other.git is another project, give its profile"):
         check_profile(folder, other)
     Pack(folder / "pack").require_lock()
     assert check_profile(folder, other, moved_from=True).ready
@@ -249,17 +472,6 @@ def test_docs_without_quotes_are_explained(repo, commit, folder, app, docs):
     path.write_text(path.read_text().replace("docs:\n- docs.md\n", f"docs: {docs}\n"))
     with pytest.raises(PackError, match="with quotes around a part of a page"):
         check_profile(folder, repo)
-
-
-def test_what_a_dead_check_left_in_docker_is_removed(monkeypatch):
-    dead = subprocess.Popen(["true"])
-    dead.wait()
-    names = [f"teruji-check-p{dead.pid}", f"teruji-check-p{os.getpid()}", "teruji-judge-first", "teruji-check-fd49"]
-    monkeypatch.setattr(check, "docker", lambda *_: SimpleNamespace(stdout="\n".join(names * 2)))
-    closed = []
-    monkeypatch.setattr(check.Kit, "close", lambda self: closed.append(self.name))
-    check.sweep()
-    assert closed == names[:1]
 
 
 @pytest.fixture
@@ -391,13 +603,13 @@ def test_an_accepted_test_stays_and_a_declined_one_is_not_shown_again(repo, comm
     assert (folder / "declined/reason--other.yml").is_file()
 
 
-def test_runn_is_fetched_only_when_the_app_is_tried(repo, commit, folder, app, no_docker):
+def test_runn_is_fetched_only_when_the_app_is_tried(repo, commit, folder, app, fetched):
     write(folder, "price", "An order has a price.", steps=None)
     check_profile(folder, repo)
-    assert no_docker == []
+    assert fetched == []
     write(folder, "price", "An order has a price.")
-    check_profile(folder, repo)
-    assert no_docker == [print]
+    check_profile(folder, repo, say=print)
+    assert fetched == [print]
 
 
 def test_the_check_says_what_to_ask_what_waits_and_how_to_start(repo, folder, rules, tmp_path, monkeypatch, capsys):
@@ -412,7 +624,7 @@ def test_the_check_says_what_to_ask_what_waits_and_how_to_start(repo, folder, ru
         return teruji("profile", command, str(folder), *map(str, args))
 
     def run_pack(store, run_id, pack, repo, work, *_):
-        work.mkdir()
+        work.mkdir(exist_ok=True)
         store.add("results", run_id=run_id, head="h", scenario="a", purpose="clean", passed=1, seconds=1,
                   failures=[], evidence="")  # fmt: skip
         store.update("runs", run_id, finished=time.time(), outcome="settled")
@@ -429,10 +641,13 @@ def test_the_check_says_what_to_ask_what_waits_and_how_to_start(repo, folder, ru
     code, text = said("check", "--repo", repo.path)
     assert code == 0 and "5 promises that the app breaks, as a person confirmed" in text
     assert "7 promises for the person to decide about after this run" in text and "rule12" in text
-    assert f"My Teruji profile is in {folder}. Run `teruji profile guide`" in text and '"After a run"' in text
+    pasted = guide.after_a_run(folder)
+    assert pasted in text and f"My Teruji profile is in {folder}. Run `teruji profile guide`" in pasted
+    assert '"After a run"' in pasted and "\n## After a run\n" in guide.steps()
     monkeypatch.setattr("teruji.agents.KEY_FILE", tmp_path / "missing")
     command = shlex.split(text[text.index("teruji run") : text.index("The reports are kept")])
     assert teruji(*command[1:])[0] == 0
+    assert "ends with exit code 1 if a test failed" in text
     assert len(list((folder / "runs").glob("*/report.md"))) == 1 and not (tmp_path / "state").exists()
     assert "about 5 of these 7" in said("check", "--repo", repo.path)[1]
 
@@ -442,4 +657,254 @@ def test_the_check_says_which_promises_nobody_has_read(repo, commit, folder, app
     assert main() == 0
     text = capsys.readouterr().out
     assert "2 promises straight from the docs" in text and "Nobody has read them yet" in text
-    assert str(folder / "pack/rules.yaml") in text and (folder / "pack/rules.yaml").is_file()
+    assert f"They are in {folder / 'promises'}\n" in text and "rules.yaml" not in text
+
+
+def checked(folder, repo, monkeypatch, capsys):
+    """What `teruji profile check` prints, with its exit code."""
+    monkeypatch.setattr("sys.argv", ["teruji", "profile", "check", str(folder), "--repo", str(repo.path)])
+    return main(), capsys.readouterr().out
+
+
+def test_the_profile_says_what_the_project_is_and_its_word_comes_first(repo, commit, folder, app):
+    assert check_profile(folder, repo).sees == "an API backend in JavaScript (Express) with PostgreSQL"
+    say_in_app(folder, stack={"language": "typescript", "framework": "nestjs"})
+    assert check_profile(folder, repo).sees == "an API backend in TypeScript (NestJS) with PostgreSQL"
+    stack = Pack(folder / "pack").app["stack"]
+    assert stack == {"language": "typescript", "framework": "nestjs", "database": "postgresql", "migrations": None}
+
+
+@pytest.mark.parametrize(
+    ("said", "message"),
+    [
+        ({"kind": None}, "app.yaml: needs `kind`. "),
+        ({"kind": None, "format": None}, "app.yaml: needs `format` and `kind`. "),
+        ({"kind": "banana"}, "app.yaml: `kind` must be one of api-backend, wallet-frontend, web-frontend, not banana"),
+        ({"kind": "web-frontend"}, "web-frontend is not supported yet, only api-backend."),
+        ({"format": 2}, "app.yaml: format 2 is not supported, only 1"),
+        ({"stack": "go"}, "app.yaml: `stack` must hold"),
+        ({"without": "redis"}, "app.yaml: `without` must be a list"),
+        ({"stack": {"database": "mysql"}}, "mysql is not supported yet, only postgresql."),
+        ({"kind": ["api-backend", "web-frontend"]}, "web-frontend, not ['api-backend', 'web-frontend']"),
+        ({"format": "1"}, "app.yaml: format '1' is not supported, only 1"),
+        ({"stack": {"database": ["postgresql", "redis"]}}, "`stack`: `database` must be one name, not ['postgresql'"),
+        ({"openapi": None}, "app.yaml: needs `openapi: openapi.yml`, the project's API file"),
+        ({"env": ["A=1"]}, "app.yaml: `env` must be names with their values, not ['A=1']"),
+        ({"port": "8000"}, "app.yaml: `port` must be a number, not '8000'"),
+        ({"source": "app"}, "app.yaml: `source` must be a list of folders, not 'app'"),
+        ({"ignore_tables": "users"}, "app.yaml: `ignore_tables` must be a list of tables, not 'users'"),
+        ({"ignore_table": ["users"]}, "app.yaml: unknown key `ignore_table`"),
+        ({"kind": None, "ignore_table": []}, "app.yaml: unknown key `ignore_table`"),
+    ],
+)
+def test_what_the_profile_says_about_the_project_must_hold(repo, commit, folder, app, said, message):
+    say_in_app(folder, **said)
+    done = check_profile(folder, repo)
+    assert message in done.must and not done.ready and app["tries"] == []
+
+
+def test_the_check_knows_every_key_that_the_guide_shows(repo, commit, folder, app):
+    shown = yaml.safe_load(guide.TESTS.partition("```yaml\n")[2].partition("```")[0])
+    assert {"port", "seed", "prelude"} < shown.keys()
+    say_in_app(folder, **{**shown, "docs": ["docs.md"], "openapi": "openapi.yml", "ignore_tables": ["logins"]})
+    assert "app.yaml" not in check_profile(folder, repo).must
+
+
+def test_a_kind_that_the_code_does_not_show_is_said_and_stays(repo, commit, folder, app, monkeypatch, capsys):
+    assert check_profile(folder, repo).unlike == ""
+    commit(package__json='{"dependencies": {"next": "1", "pg": "8"}}')
+    done = check_profile(folder, repo)
+    assert done.ready and done.unlike == "app.yaml says api-backend, but the code looks like web-frontend."
+    assert done.unlike in checked(folder, repo, monkeypatch, capsys)[1]
+
+
+def test_a_service_that_teruji_lacks_stops_the_check_unless_the_app_runs_without_it(repo, commit, folder, app):
+    commit(package__json='{"dependencies": {"express": "1", "pg": "8", "redis": "5"}}')
+    done = check_profile(folder, repo)
+    assert "redis is not supported yet" in done.must and "teruji profile look" in done.must and app["tries"] == []
+    say_in_app(folder, without=["redis"])
+    assert check_profile(folder, repo).ready
+
+
+def test_an_api_file_that_is_out_of_date_asks_nobody(repo, commit, folder, app):
+    app["api"] = {"reason": NOT_LISTED, "price--two": OTHER_BODY, "price--three": NO_PATH}
+    done = check_profile(folder, repo)
+    assert done.ready and not (done.ask or done.decided) and app["tries"] == ["theirs", "blind"]
+    assert done.api_file == [
+        "GET /api/orders answers 200 with a body that the file describes otherwise: got string, want integer, "
+        "FieldPath: $.id; additional properties 'extra' not allowed",
+        "GET /api/users/{id} is not in the file",
+        "POST /api/orders/{id}/refunds answers 409, which the file does not list",
+    ]
+    Pack(folder / "pack").require_lock()
+
+
+def test_an_api_file_is_compared_again_only_when_it_changes(repo, commit, folder, app):
+    app["api"] = {"reason": NOT_LISTED}
+    first = check_profile(folder, repo).api_file
+    assert check_profile(folder, repo).api_file == first != [] and app["tries"] == ["theirs", "blind", "blind"]
+    commit(openapi__yml=SPEC + "\n# now with 409")
+    app["api"] = {}
+    assert check_profile(folder, repo).api_file == [] and app["tries"][3:] == ["theirs"]
+    assert check_profile(folder, repo).ready and app["tries"][4:] == ["theirs"]
+
+
+def test_a_broken_promise_is_still_asked_about_when_the_api_file_is_out_of_date(repo, commit, folder, app):
+    app["api"], app["breaks"] = {"reason": NOT_LISTED}, ["price"]
+    done = check_profile(folder, repo)
+    assert list(done.ask) == ["price"] and len(done.api_file) == 1
+
+
+def test_a_server_error_is_no_fault_of_the_api_file(repo, commit, folder, app):
+    app["api"] = {"reason": SERVER_ERROR}
+    assert check_profile(folder, repo).api_file == [] and app["tries"] == ["theirs"]
+
+
+def test_an_api_file_that_was_written_from_the_code_is_not_reported(repo, commit, folder, app, tmp_path):
+    (tmp_path / "src/openapi.yml").unlink()
+    commit()
+    (folder / "openapi.yml").write_text(SPEC)
+    say_in_app(folder, openapi=None)
+    app["api"] = {"reason": NOT_LISTED}
+    assert check_profile(folder, repo).api_file == [] and app["tries"] == ["theirs"]
+
+
+def test_a_file_that_was_converted_from_an_old_api_file_is_reported_too(repo, commit, folder, app, tmp_path):
+    (tmp_path / "src/openapi.yml").unlink()
+    commit(swagger__json='{"swagger": "2.0", "paths": {"/a": {}}}')
+    (folder / "openapi.yml").write_text(SPEC)
+    say_in_app(folder, openapi=None)
+    app["api"] = {"reason": NOT_LISTED}
+    done = check_profile(folder, repo)
+    assert done.ready and len(done.api_file) == 1 and app["tries"] == ["theirs", "blind"]
+    assert done.api_name == "openapi.yml"
+
+
+def test_the_check_reports_an_api_file_that_is_out_of_date_and_is_ready(repo, commit, folder, app, monkeypatch, capsys):
+    app["api"] = {"reason": NOT_LISTED}
+    code, text = checked(folder, repo, monkeypatch, capsys)
+    assert code == 0 and "ASK A PERSON" not in text and "openapi.yml is out of date" in text
+    assert "\n- POST /api/orders/{id}/refunds answers 409, which the file does not list\n" in text
+    assert "- The API file is out of date in 1 answer" in text
+
+
+def test_a_refused_request_that_changes_data_is_no_question(repo, commit, folder, app):
+    app["writes"], app["breaks"] = ["reason", "price--two"], ["price--one"]
+    done = check_profile(folder, repo)
+    assert list(done.wrote) == ["reason"] and len(done.wrote["reason"]["shown"]) == 3
+    assert list(done.ask) == ["price"] and len(done.ask["price"]["shown"]) == 1 and not done.decided
+    app["breaks"] = []
+    done = check_profile(folder, repo)
+    assert done.ready and sorted(done.wrote) == ["price", "reason"] and not (done.ask or done.decided)
+
+
+def test_the_check_names_the_way_out_when_a_refused_request_changes_data(
+    repo, commit, folder, app, monkeypatch, capsys
+):
+    app["writes"] = ["reason"]
+    code, text = checked(folder, repo, monkeypatch, capsys)
+    assert code == 0 and "A REFUSED REQUEST CHANGED DATA" in text and "`ignore_tables`" in text
+    assert "was rejected with 401 but changed users" in text and "ASK A PERSON" not in text
+    assert "- 1 promise where the app refused a request and still changed data" in text
+    assert "1 promise straight from the docs" in text
+
+
+def test_every_sentence_that_no_promise_quotes_is_shown_under_its_part(repo, commit, folder, app, monkeypatch, capsys):
+    facts = "\n\n".join(f"Fact {n} is true." for n in range(1, 46))
+    commit(docs__md=f"{DOCS}\n## Facts\n\n{facts}\n")
+    text = checked(folder, repo, monkeypatch, capsys)[1]
+    assert "No promise quotes these 46 sentences." in text and "\ndocs.md: Facts (45)\n- Fact 1 is true.\n" in text
+    assert "- Fact 45 is true." in text and "\ndocs.md: Shop (1)\n- Hello.\n" in text and "more" not in text
+
+
+def test_the_check_says_what_it_tested_and_how_much_of_the_docs(repo, commit, folder, app, monkeypatch, capsys):
+    text = checked(folder, repo, monkeypatch, capsys)[1]
+    assert "READY\n\nTeruji sees an API backend in JavaScript (Express) with PostgreSQL.\n" in text
+    assert "The profile covers docs.md. Not yet: 1 other page of docs.\n" in text
+    say_in_app(folder, docs=["docs.md", "README.md"])
+    assert "The profile covers docs.md and README.md.\n" in checked(folder, repo, monkeypatch, capsys)[1]
+    commit(docs__md=PAGE, guide__md="# Guide\n\nMore.", api__rst="API\n===\n\nMore.")
+    say_in_app(folder, docs=["docs.md: Cancelling", "docs.md: Paying"])
+    write(folder, "price", "An order is paid once.")
+    text = checked(folder, repo, monkeypatch, capsys)[1]
+    covered = "The profile covers docs.md: Cancelling and docs.md: Paying."
+    assert f"{covered} Not yet: 3 other parts of that page and 3 other pages of docs.\n" in text
+
+
+def test_a_file_that_a_chosen_page_takes_text_from_is_named_until_it_is_chosen(
+    repo, commit, folder, app, monkeypatch, capsys
+):
+    page = "API\n===\n\nHi.\n\n.. include:: _status.rst\n\n.. include:: gone.rst\n\n.. include:: docs.md\n"
+    commit(api__rst=page, _status__rst="* 403: The user is not allowed.\n")
+    say_in_app(folder, docs=["docs.md", "api.rst"])
+    text = checked(folder, repo, monkeypatch, capsys)[1]
+    assert "name it under `docs` in app.yaml:\n- _status.rst\n\n" in text
+    say_in_app(folder, docs=["docs.md", "api.rst", "_status.rst"])
+    done = check_profile(folder, repo)
+    assert done.included == [] and done.unquoted["_status.rst: the beginning"] == ["403: The user is not allowed."]
+
+
+def test_a_check_prints_nothing_by_itself(repo, commit, folder, app, fetched, monkeypatch, capsys):
+    check_profile(folder, repo)
+    fetched.pop()("Fetching the test runner")
+    assert capsys.readouterr().out == ""
+    told = []
+    check_profile(folder, repo, say=told.append)
+    fetched.pop()("Fetching the test runner")
+    assert told == ["Fetching the test runner"]
+    checked(folder, repo, monkeypatch, capsys)
+    assert fetched.pop() is print
+
+
+def test_what_runn_says_about_a_body_is_passed_on_as_it_is(repo, commit, folder, app):
+    app["api"] = {"price": OTHER_BODY.replace("got string, want integer", "got map[string]interface {}, want {id}")}
+    assert (
+        "otherwise: got map[string]interface {}, want {id}, FieldPath: $.id;" in check_profile(folder, repo).api_file[0]
+    )
+
+
+def test_a_part_that_only_has_code_or_a_label_is_not_counted(repo, commit, folder, app):
+    example = "Example\n-------\n\n.. code-block:: http\n\n    GET /a\n"
+    commit(api__rst=f".. _api:\n\nAPI\n===\n\nMore.\n\nOrders\n------\n\nHi.\n\n{example}")
+    say_in_app(folder, docs=["docs.md", "api.rst: Orders"])
+    done = check_profile(folder, repo)
+    assert done.other_parts == 1 and list(done.unquoted) == ["docs.md: Shop", "api.rst: Orders"]
+
+
+def test_the_check_says_when_the_profile_has_its_own_dockerfile(repo, commit, folder, app, monkeypatch, capsys):
+    said = "The app is built from the Dockerfile in the profile, not from one in the project."
+    assert said not in checked(folder, repo, monkeypatch, capsys)[1]
+    (folder / "Dockerfile").write_text("FROM scratch\n")
+    assert said in checked(folder, repo, monkeypatch, capsys)[1]
+
+
+def test_a_file_in_the_profile_that_nothing_reads_is_named(repo, commit, folder, app, tmp_path, monkeypatch, capsys):
+    for name in ("openapi.yml", "app.ini", "promises/more.yaml", ".DS_Store", "repo.md", "Dockerfile"):
+        (folder / name).write_text(SPEC)
+    (folder / "promises/orders").mkdir()
+    text = checked(folder, repo, monkeypatch, capsys)[1]
+    assert "Teruji reads none of these files in the profile, so they change nothing:\n- app.ini\n" in text
+    assert "- openapi.yml (the project has its own API file, openapi.yml)\n" in text
+    assert "- promises/more.yaml (a promise is a file that ends in .yml)\n- promises/orders (" in text
+    assert "DS_Store" not in text and "- repo.md" not in text and "- Dockerfile" not in text
+    (tmp_path / "src/openapi.yml").unlink()
+    commit()
+    say_in_app(folder, openapi=None)
+    assert check_profile(folder, repo).unused[:2] == [
+        "app.ini",
+        "promises/more.yaml (a promise is a file that ends in .yml)",
+    ]
+
+
+def test_a_folder_that_holds_no_profile_is_named(repo, commit, folder, app, tmp_path):
+    with pytest.raises(PackError, match="nothing does not exist"):
+        check_profile(tmp_path / "nothing", repo)
+    (folder / "app.yaml").unlink()
+    with pytest.raises(PackError, match="shop has no app.yaml"):
+        check_profile(folder, repo)
+
+
+def test_a_promise_needs_words(folder):
+    with pytest.raises(PackError, match="the person's own words"):
+        promise(folder, " \n ")
+    assert not (folder / "promises.md").exists()

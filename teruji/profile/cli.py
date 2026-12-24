@@ -5,14 +5,16 @@ import tempfile
 from pathlib import Path
 from shlex import quote
 
+import yaml
+
 from teruji.agents import KEY_FILE, MODEL, Agents
 from teruji.check import WORKERS
 from teruji.kit import Kit, SetupError
 from teruji.loop import Settings
-from teruji.pack import PERSON, PackError
+from teruji.pack import FORMAT, PERSON, PackError
 from teruji.profile import guide
 from teruji.profile.check import MOST, RUNS, VERDICTS, accept, answer, check_profile, later, promise
-from teruji.profile.detect import Found, detect
+from teruji.profile.detect import WORDS, Found, detect, in_words
 from teruji.profile.draft import SAVED, draft, listed, secret
 from teruji.repo import Repo
 from teruji.report import some
@@ -22,19 +24,19 @@ from teruji.tools import ready
 def look(source: Path, args) -> tuple[Found, str | None, bool]:
     """Prints what the project is. Returns whether it can be tested."""
     found = detect(source)
+    args.without = [s for s in args.without if s in found.services]
     found.services = [s for s in found.services if s not in args.without]
     kind = args.kind or found.kind
     print(found.shown(kind))
-    if args.kind and args.kind not in found.kinds:
-        seen = f"looks like {found.kind}" if found.kind else "shows no known framework"
-        print(f"\nYou chose {args.kind}, but the code {seen}.")
-    elif not args.kind and len(found.kinds) > 1:
-        print(f"\nIt could also be {' or '.join(list(found.kinds)[1:])}. Use --kind to choose.")
+    if args.kind and (unlike := found.unlike(args.kind)):
+        print(f"\nYou chose {args.kind}, but {unlike}.")
     if problems := found.problems(kind):
         print("\nThis cannot be tested yet:\n" + "\n".join(f"- {p}" for p in problems))
         return found, kind, False
     if found.drafts:
-        print(f"\nMissing: {' and '.join(found.drafts)}. The profile gets its own, and your project stays as it is.")
+        lacks = " and ".join(guide.LACKS[name] for name in found.drafts)
+        print(f"\nThe project has {lacks}. The profile gets its own, and your project stays as it is.")
+        print("`teruji profile guide tests` says how.")
     return found, kind, True
 
 
@@ -42,9 +44,15 @@ def cmd_look(args) -> int:
     repo = Repo(args.repo)
     with tempfile.TemporaryDirectory() as tmp:
         # An agent's sandbox can protect .env files so well that a copy of one cannot be deleted again
-        found, _, fine = look(repo.export(repo.sha(args.ref), Path(tmp) / "src", skip=secret), args)
+        found, kind, fine = look(repo.export(repo.sha(args.ref), Path(tmp) / "src", skip=secret), args)
+    if inside := repo.git("rev-parse", "--show-prefix").strip():
+        print(f"\n{args.repo} is a folder in a repository. Teruji read the whole repository, not only {inside}.")
     if fine:
         print("\nThis can be tested." + " It has no docs, so ask the person what it promises." * (not found.docs))
+        print(f"\nTeruji sees {in_words(kind, found.stack(kind))}.")
+        print("\nA profile's app.yaml starts with these lines. Correct what is wrong in them:\n")
+        lines = {"format": FORMAT, "kind": kind, "stack": found.stack(kind)}
+        print(yaml.safe_dump(lines | ({"without": args.without} if args.without else {}), sort_keys=False), end="")
     return 0 if fine else 1
 
 
@@ -54,23 +62,38 @@ def cmd_guide(args) -> int:
     elif args.part == "promises":
         print(f"# Promises\n\n{guide.PROMISES}")
     else:
-        print(f"# Tests\n\n{guide.TESTS}\n\n## Files that the project may lack\n\n`look` says which ones.")
-        print("".join(f"\n{text}\n" for text in guide.DRAFTS.values()))
+        print(f"# Tests\n\n{guide.TESTS}\n\n{guide.FILES}")
     return 0
+
+
+def series(names: list[str]) -> str:
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
 
 
 def cmd_check(args) -> int:
     folder, repo = args.profile.resolve(), Repo(args.repo)
-    done = check_profile(folder, repo, args.ref, args.workers, args.moved)
+    done = check_profile(folder, repo, args.ref, args.workers, args.moved, print)
     print(f"Commit {done.commit[:12]}: {done.promises} promises, {done.tests} tests.")
     if repo.uncommitted(folder):
         print("Some changes are not committed, so they are not tested.")
+    if (folder / "Dockerfile").is_file():
+        print("The app is built from the Dockerfile in the profile, not from one in the project.")
+    if done.unlike:
+        print(done.unlike)
+    for text in listed("These parts of the docs changed since the profile was last ready:", done.changed):
+        print(f"\n{text}")
+    if count := sum(map(len, done.unquoted.values())):
+        these, one = ("this sentence", "it") if count == 1 else (f"these {count} sentences", "one of them")
+        print(f"\nNo promise quotes {these}. Does {one} promise something that a request can show?")
+        for part, left in done.unquoted.items():
+            print(f"\n{part} ({len(left)})\n" + "\n".join(f"- {sentence}" for sentence in left))
     for title, names in (
-        ("These parts of the docs changed since the profile was last ready:", done.changed),
         (
-            "No promise quotes these sentences. Does one of them promise something that a request can show?",
-            done.unquoted,
+            "A chosen page takes text from these files, and that text is not read with the page. If one of them says "
+            "how the app must behave, name it under `docs` in app.yaml:",
+            done.included,
         ),
+        ("Teruji reads none of these files in the profile, so they change nothing:", done.unused),
         (
             "`expect` was different before the code was read. That is fine if the quote demands the new one. If not, "
             "put the old one back:",
@@ -89,6 +112,16 @@ def cmd_check(args) -> int:
         print(f"\nCORRECT\n\n{done.must}")
     if done.waiting:
         print(f"\n{done.waiting} tests have no `steps` yet, so nothing was run.")
+    if done.api_file:
+        print(f"\n{done.api_name} is out of date, so no test is judged by it and nobody is asked about it.")
+        print("The app answers otherwise than that file says:")
+        print("\n".join(f"- {line}" for line in done.api_file))
+        print("Teruji compares the file with the app again when the file changes.")
+    if done.wrote:
+        print("\nA REFUSED REQUEST CHANGED DATA in these tests. No page says whether it may, so nobody is asked.")
+        print("Read the code. If the app writes there on purpose, such as a last login or a count of failed")
+        print("attempts, name the table under `ignore_tables` in app.yaml. If not, change nothing: it is a bug.")
+        show(done.wrote)
     if done.decided:
         print("\nTHE APP IS WRONG, so nobody is asked about these. They are in a person's own words, or the person")
         print("accepted the test, or the app answered with a server error. Read each one again. Correct a test that")
@@ -101,29 +134,45 @@ def cmd_check(args) -> int:
         print("\nNOT READY")
         return 1
     wrong = {*done.app_is_wrong, *done.decided} - {*done.crashed}
-    kept = {*done.from_person} - {*wrong, *done.crashed}
-    others = done.promises - len({*wrong, *kept, *done.crashed})
-    print("\nREADY")
+    kept = {*done.from_person} - {*wrong, *done.crashed, *done.wrote}
+    others = done.promises - len({*wrong, *kept, *done.crashed, *done.wrote})
+    print(f"\nREADY\n\nTeruji sees {done.sees}.")
+    if done.covers:
+        pages = {entry.partition(": ")[0] for entry in done.covers if ": " in entry}
+        rest = {
+            f"{some(done.other_parts, 'other part')} of {'that page' if len(pages) == 1 else 'those pages'}":
+                done.other_parts,
+            f"{some(done.other_pages, 'other page')} of docs": done.other_pages,
+        }  # fmt: skip
+        not_yet = " and ".join(text for text, count in rest.items() if count)
+        print(f"The profile covers {series(done.covers)}." + f" Not yet: {not_yet}." * bool(not_yet))
+    print()
     if wrong:
         print(f"- {some(len(wrong), 'promise')} that the app breaks, as a person confirmed")
     if done.crashed:
         print(f"- {some(len(done.crashed), 'promise')} that the app breaks with a server error. That is always a bug,")
         print(f"  so nobody was asked: {', '.join(done.crashed)}")
+    if done.wrote:
+        print(f"- {some(len(done.wrote), 'promise')} where the app refused a request and still changed data. That")
+        print(f"  counts as a bug, so nobody was asked: {', '.join(done.wrote)}")
     if kept:
         print(f"- {some(len(kept), 'promise')} that a person made, and the app keeps")
     if others:
         print(f"- {some(others, 'promise')} straight from the docs that the app keeps. Nobody has read them yet.")
-        print(f"  They are in {folder / 'pack/rules.yaml'}")
+        print(f"  They are in {folder / 'promises'}")
     if done.waits:
         print(f"- {some(len(done.waits), 'promise')} for the person to decide about after this run. Until then nothing")
         print(f"  tests or fixes them: {', '.join(done.waits)}")
+    if done.api_file:
+        print(f"- The API file is out of date in {some(len(done.api_file), 'answer')}, which are listed above.")
     print("\nStart testing with this command. It only finds bugs, and costs nothing:\n")
     print(f"  teruji run --profile {quote(str(folder))} --repo {quote(str(repo.path))}")
     print(f"\nThe reports are kept in {folder / RUNS}")
+    print("The command ends with exit code 1 if a test failed. `teruji run --help` explains the others.")
     print(f"\nWith --fix, the model also fixes them. That needs an Anthropic API key in {KEY_FILE}. Teruji stops the")
     print(f"run when the cost it has counted reaches ${Settings.max_usd:g}.")
     print("\nAfter the run, or in a new chat later, the person pastes this into their coding agent:\n")
-    print(f'  My Teruji profile is in {folder}. Run `teruji profile guide`, and do the part "After a run".')
+    print(f"  {guide.after_a_run(folder)}")
     return 0
 
 
@@ -202,7 +251,7 @@ def cmd_write(args) -> int:
         return 1
     if not found.docs:
         raise PackError("the promises come from the docs, and there are none. Write down what the app promises")
-    question = f"\nWrite a pack for this {kind}, for at most ${args.max_usd:g}? [y/N] "
+    question = f"\nHave the profile written by AI, for at most ${args.max_usd:g}? [y/N] "
     if not args.yes and input(question).strip().lower() != "y":
         return 1
     ready(print)
@@ -211,12 +260,12 @@ def cmd_write(args) -> int:
     with Agents(name, {"profiler": args.model}, max_usd=args.max_usd - spent) as agents:
         done, answers = draft(
             agents, source, args.out, work, lambda pack: Kit(pack, name, work / "runs"), args.max_usd, found, kind,
-            workers=args.workers,
+            print, workers=args.workers,
         )  # fmt: skip
     if answers:
         print(f"{answers[-1].data['summary'] if answers[-1].data else answers[-1].problem}\n")
         print(f"{len(answers)} rounds, ${answers[-1].total_usd:.2f}. Notes: {work}")
-    print(f"Next: teruji approve {args.out} --source {source}" if done else "The pack still has problems.")
+    print(f"Next: teruji approve {args.out} --source {source}" if done else "The profile still has problems.")
     return 0 if done else 1
 
 
@@ -231,16 +280,17 @@ def add(parser: argparse.ArgumentParser) -> None:
     parser.set_defaults(call=run)
     commands = parser.add_subparsers(required=True, metavar="command")
 
-    def command(name: str, call, about: str) -> argparse.ArgumentParser:
-        made = commands.add_parser(name, help=about, description=about)
+    def command(name: str, call, about: str, listed: bool = True) -> argparse.ArgumentParser:
+        made = commands.add_parser(name, description=about, **({"help": about} if listed else {}))
         made.set_defaults(do=call)
         return made
 
     seen = command("look", cmd_look, "say what a project is, and whether it can be tested")
-    paid = command("write", cmd_write, "have a pack written by AI, for money")
+    # A second way to the same result, which costs money. The help does not list it
+    paid = command("write", cmd_write, "have a profile written by AI, for money", listed=False)
     for made in (seen, paid):
         made.add_argument("repo", type=Path, help="git repository to profile")
-        made.add_argument("--kind", help="what the project is. Compared with the code")
+        made.add_argument("--kind", choices=sorted(WORDS), help="what the project is. Compared with the code")
         made.add_argument(
             "--without", action="append", default=[], metavar="SERVICE", help="a service it can run without"
         )
@@ -281,7 +331,7 @@ def add(parser: argparse.ArgumentParser) -> None:
     kept.add_argument("profile", type=Path, help="folder of the profile")
     kept.add_argument("said", help="the person's own words")
 
-    paid.add_argument("out", type=Path, help="new folder for the pack")
+    paid.add_argument("out", type=Path, help="new folder for the profile")
     paid.add_argument("--max-usd", type=float, default=10, help="for the whole draft, also when it is resumed")
     paid.add_argument("--resume", metavar="RUN", help="go on with a draft that stopped, such as profile-1a2b")
     paid.add_argument("--model", default=MODEL)

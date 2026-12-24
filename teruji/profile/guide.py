@@ -42,6 +42,9 @@ TESTS = (
 ## app.yaml
 
 ```yaml
+format: 1                   # with `kind` and `stack`: the lines that `look` prints. Correct what is wrong in them
+kind: api-backend
+stack: {language: python, framework: django, database: postgresql, migrations: django}
 docs: ["docs/api.md: Orders"]   # the pages, or parts of them in quotes, that the promises come from
 port: 8000                  # the port the container listens on
 health: /api/items          # a GET that answers below 500 once the app is up
@@ -55,8 +58,12 @@ prelude:                    # named steps such as logins. A test that mentions o
   alice: {req: {/api/login: {post: {body: {application/json: {email: a@example.com, password: secret}}}}}}
 ```
 
-The app runs from the repository's Dockerfile and has PostgreSQL but no internet. If the seed has no users, let the \
-prelude steps register them.
+The app runs from the repository's Dockerfile, or from one beside app.yaml, and has PostgreSQL but no internet. If \
+the seed has no users, let the prelude steps register them. An app that migrates when it starts has `migrate: ""`.
+
+A refused request must change nothing in the database, and two fresh starts must leave the same data. Where the app \
+does either on purpose, such as a count of failed logins or an admin with a random password, name those tables. They \
+are then not watched: `ignore_tables: [login_attempts]`.
 
 repo.md: what the app does and what the seed creates, in under 100 words.
 
@@ -123,7 +130,8 @@ hidden:
 1. Compares each quote with its page. Line breaks and spaces do not matter, every other character does.
 2. Builds the app, runs `migrate` and `seed`, and starts it. The database must have tables, and two fresh starts must \
 give the same data.
-3. Runs each test on a fresh database and a fresh app.
+3. Runs each test on a fresh database and a fresh app, and compares every answer with the API file. If the \
+project's own file is out of date, the check says so once and goes on without it.
 4. Runs each test that passes again, with a false answer to its proof step: first the status, then every value in the \
 body. The test must fail now. One that only says what is absent passes, so let it also check something that is there, \
 such as a name.
@@ -138,17 +146,23 @@ def steps() -> str:
     return text.split("---\n", 2)[2].strip()
 
 
+def after_a_run(folder: Path) -> str:
+    """What the person pastes into their coding agent once a run is over."""
+    return f'My Teruji profile is in {folder}. Run `teruji profile guide`, and do the part "After a run".'
+
+
+# What `look` says that a project lacks, and what to write then
+LACKS = {"Dockerfile": "no Dockerfile in its top folder", "openapi.yml": "no OpenAPI 3 file"}
 DRAFTS = {
-    "Dockerfile": """The repository has no Dockerfile in its top folder, so write Dockerfile beside app.yaml. It is \
-built with the top folder of the repository as its context, and the app runs from it.
+    "Dockerfile": """write Dockerfile beside app.yaml. It is built with the top folder of the repository as its \
+context, and the app runs from it.
 
 - Use an official slim image that exists for arm64 and amd64, in the version that the project asks for.
 - Install the dependencies before copying the rest of the code, because the image is built again for every fix.
 - The app must listen on 0.0.0.0. The image needs `sh`, and whatever `migrate` and `seed` run.
 - The container has no extra privileges, so users and file owners stay as they are when it starts.
 - The app's code goes in unchanged, also when it does not start.""",
-    "openapi.yml": """The repository has no OpenAPI 3 file, so write openapi.yml beside app.yaml, and leave \
-`openapi` out of app.yaml.
+    "openapi.yml": """write openapi.yml beside app.yaml, and leave `openapi` out of app.yaml.
 
 - Use OpenAPI 3.0.3. Describe every endpoint: its parameters, its body, how users log in, and each status it answers \
 with and what is in that answer.
@@ -158,3 +172,15 @@ against this file.
 - Leave out 5xx answers. They always count as bugs.
 - It says what the app does. Promises come from the docs.""",
 }
+
+FILES = f"""## Files that the project may lack
+
+If `look` says that the project has {LACKS["Dockerfile"]}, {DRAFTS["Dockerfile"]}
+
+Before the first check, read how the app picks the address it listens on, and what the project's own Dockerfile needs. \
+That Dockerfile may be of no use: it needs what is not in the repository, such as a program that another \
+step builds, it starts the app on 127.0.0.1, where no request from outside the container reaches it, or its image \
+cannot run `migrate` and `seed`, which run in it as `sh -c "<command>"`. Then write Dockerfile beside app.yaml in the \
+same way. It is used in place of the project's own.
+
+If `look` says that the project has {LACKS["openapi.yml"]}, {DRAFTS["openapi.yml"]}"""

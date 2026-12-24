@@ -1,15 +1,22 @@
+import json
+import os
 import re
+import shutil
+import subprocess
+import threading
 from contextlib import nullcontext
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 import yaml
 
 from teruji.agents import Answer
 from teruji.cli import main
+from teruji.kit import CACHE, TOOLS, AppWontStart
 from teruji.pack import Pack, PackError
 from teruji.profile import cli, draft, guide
-from teruji.profile.detect import Found
+from teruji.profile.detect import Found, spec
 
 TEST = {"desc": "x", "expect": 404, "steps": {"proof": {"req": {"/a": {"get": {"body": None}}}, "test": "true"}}}
 RULE = {
@@ -186,6 +193,114 @@ def test_what_the_project_lacks_comes_from_the_agent(source, tmp_path):
     assert (tmp_path / "out/Dockerfile").read_text() == "FROM x"
 
 
+def test_a_dockerfile_in_the_profile_takes_the_place_of_the_projects_own(source, tmp_path):
+    write_draft(tmp_path / "draft", right=RULE)
+    (tmp_path / "draft/Dockerfile").write_text("FROM x")
+    draft.expand(tmp_path / "draft", source, tmp_path / "out", FOUND.profile("api-backend"))
+    assert (tmp_path / "out/Dockerfile").read_text() == "FROM x"
+    assert Pack(tmp_path / "out").app["drafted"] == ["Dockerfile"]
+    (tmp_path / "draft/Dockerfile").unlink()
+    draft.expand(tmp_path / "draft", source, tmp_path / "out", FOUND.profile("api-backend"))
+    assert not (tmp_path / "out/Dockerfile").exists() and Pack(tmp_path / "out").app["drafted"] == []
+
+
+def test_what_the_profile_says_about_memory_and_crashes_wins(source, tmp_path):
+    write_draft(tmp_path / "draft", {**APP, "memory": "2g", "crash_patterns": ["OutOfMemoryError"]}, right=RULE)
+    draft.expand(tmp_path / "draft", source, tmp_path / "out", FOUND.profile("api-backend"))
+    app = Pack(tmp_path / "out").app
+    assert (app["memory"], app["crash_patterns"]) == ("2g", ["OutOfMemoryError"])
+
+
+def test_an_api_file_that_is_out_of_date_is_replaced_by_one_that_judges_nothing(source, tmp_path):
+    write_draft(tmp_path / "draft", right=RULE)
+    draft.expand(tmp_path / "draft", source, tmp_path / "out", FOUND.profile("api-backend"), blind=True)
+    pack = Pack(tmp_path / "out")
+    assert pack.problems() == [] and pack.app["openapi"] == "openapi.yml"
+    assert sorted(p.name for p in (tmp_path / "out").glob("openapi*")) == ["openapi.yml"]
+    assert spec(tmp_path / "out/openapi.yml") == (3, [])
+    paths = yaml.safe_load((tmp_path / "out/openapi.yml").read_text())["paths"]
+    assert paths["/"]["get"] == paths["/{p1}/{p2}"]["post"] == {"responses": {"default": {"description": "any answer"}}}
+
+
+class Refuses(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.send_response(409)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+    def log_message(self, *args):
+        pass
+
+
+def test_runn_accepts_every_answer_with_the_file_that_judges_nothing(tmp_path):
+    runn = shutil.which("runn", path=os.pathsep.join([os.environ["PATH"], str(TOOLS), str(CACHE / "bin")]))
+    if not runn:
+        pytest.skip("runn is not installed")
+    server = HTTPServer(("127.0.0.1", 0), Refuses)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    (tmp_path / "openapi.yml").write_text(json.dumps(draft.BLIND))
+    request = {"/a/b/c?page=2": {"post": {"body": {"application/json": {"x": 1}}}}}
+    http = {
+        "endpoint": f"http://127.0.0.1:{server.server_port}",
+        "skipValidateRequest": True,
+        "openapi3": "openapi.yml",
+    }
+    book = {
+        "desc": "x",
+        "runners": {"req": http},
+        "steps": {"proof": {"req": request, "test": "current.res.status == 409"}},
+    }
+    (tmp_path / "book.yml").write_text(json.dumps(book))
+    done = subprocess.run(
+        [runn, "run", "book.yml"], cwd=tmp_path, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60
+    )
+    server.shutdown()
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+@pytest.mark.parametrize(
+    ("own", "whose"), [(True, "the Dockerfile that you wrote"), (False, "the project's own Dockerfile")]
+)
+def test_a_build_that_fails_names_the_dockerfile_it_used(source, tmp_path, monkeypatch, own, whose):
+    write_draft(tmp_path / "draft", right=RULE)
+    if own:
+        (tmp_path / "draft/Dockerfile").write_text("FROM x")
+    draft.expand(tmp_path / "draft", source, tmp_path / "out", FOUND.profile("api-backend"))
+
+    def check(*args):
+        raise AppWontStart("build", "COPY failed: no such file")
+
+    monkeypatch.setattr(draft, "check", check)
+    must, _ = draft.examine(nullcontext, tmp_path / "out", source, set(), False)
+    assert whose in must and "COPY failed" in must and ("in its place" in must) != own
+
+
+def test_an_app_that_gives_no_answer_gets_the_likely_reason(source, tmp_path, monkeypatch):
+    write_draft(tmp_path / "draft", right=RULE)
+    draft.expand(tmp_path / "draft", source, tmp_path / "out", FOUND.profile("api-backend"))
+
+    def check(*args):
+        raise AppWontStart("start", "Serving on http://127.0.0.1:8888")
+
+    monkeypatch.setattr(draft, "check", check)
+    must, _ = draft.examine(nullcontext, tmp_path / "out", source, set(), False)
+    app = Pack(tmp_path / "out").app
+    assert f"no answer below 500 to GET {app['health']} on port {app['port']}" in must
+    assert "it must listen on 0.0.0.0" in must and "Serving on http://127.0.0.1:8888" in must
+    assert "what you wrote" not in must and "in its place" in must
+
+
+def test_an_app_that_leaves_other_data_on_each_start_gets_the_way_out(source, tmp_path, monkeypatch):
+    write_draft(tmp_path / "draft", right=RULE)
+    draft.expand(tmp_path / "draft", source, tmp_path / "out", FOUND.profile("api-backend"))
+    found = {"problems": ["two resets gave different data", "x"], "guesses": [], "broken": [], "weak": []}
+    monkeypatch.setattr(draft, "check", lambda *args: found)
+    must, _ = draft.examine(nullcontext, tmp_path / "out", source, set(), False)
+    assert must.startswith("The profile is not valid.\n- x\n\nThe app started twice on the same fresh database")
+    assert "`ignore_tables: [settings]`" in must and "two resets" not in must
+
+
 @pytest.mark.parametrize(
     ("files", "message"),
     [
@@ -206,6 +321,8 @@ def test_the_agent_is_asked_only_for_what_is_missing():
     assert draft.drafting(FOUND) == []
     text = "\n".join(draft.drafting(replace(BARE, dockerfile="api/Dockerfile", old_openapi="old.json")))
     assert "Start from api/Dockerfile" in text and "converting old.json" in text
+    assert "The repository has no Dockerfile in its top folder, so write Dockerfile beside app.yaml. It is" in text
+    assert "The repository has no OpenAPI 3 file, so write openapi.yml beside app.yaml, and leave" in text
 
 
 @pytest.mark.parametrize(("spec_from_code", "doubts"), [(True, ["bug", "crash"]), (False, ["bug", "crash", "shape"])])
@@ -224,13 +341,16 @@ class Spent(BaseException):  # not an error, so that `main` does not report it a
     pass
 
 
+ASKED = []  # what `run` asked the person
+
+
 def run(monkeypatch, *args, answer="n"):
     def spend(*_, **__):
         raise Spent
 
     monkeypatch.setattr(cli, "Agents", spend)
     monkeypatch.setattr(cli, "ready", lambda say: None)
-    monkeypatch.setattr("builtins.input", lambda question: answer)
+    monkeypatch.setattr("builtins.input", lambda question: ASKED.append(question) or answer)
     monkeypatch.setattr("sys.argv", ["teruji", "profile", *map(str, args)])
     return main()
 
@@ -263,10 +383,15 @@ def test_a_look_makes_no_copy_of_secrets(repo, tmp_path, monkeypatch):
     assert [p.name for p in copied] == [".env.example"]
 
 
-def test_money_is_spent_only_after_a_yes(backend, tmp_path, monkeypatch):
+def test_money_is_spent_only_after_a_yes(backend, tmp_path, monkeypatch, capsys):
     assert run(monkeypatch, "look", backend.path, "--without", "redis") == 0
     args = ["write", backend.path, tmp_path / "out", "--without", "redis"]
     assert run(monkeypatch, *args) == 1
+    assert "Have the profile written by AI, for at most $" in ASKED[-1]
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        run(monkeypatch, "write", "--help")
+    assert "pack" not in capsys.readouterr().out
     with pytest.raises(Spent):
         run(monkeypatch, *args, answer="y")
 
@@ -294,6 +419,75 @@ def test_a_folder_without_git_is_explained(tmp_path, monkeypatch, capsys):
 def test_a_chosen_kind_is_compared_with_the_code(backend, monkeypatch, capsys):
     run(monkeypatch, "look", backend.path, "--kind", "web-frontend")
     assert "You chose web-frontend, but the code looks like api-backend." in capsys.readouterr().out
+    run(monkeypatch, "look", backend.path, "--kind", "api-backend")
+    assert "You chose" not in capsys.readouterr().out
+
+
+def test_a_kind_that_teruji_has_never_heard_of_is_refused(backend, monkeypatch, capsys):
+    with pytest.raises(SystemExit):
+        run(monkeypatch, "look", backend.path, "--kind", "banana")
+    assert "invalid choice: 'banana'" in capsys.readouterr().err
+
+
+def test_a_look_ends_with_what_to_tell_the_person_and_what_the_profile_starts_with(backend, monkeypatch, capsys):
+    assert run(monkeypatch, "look", backend.path, "--without", "redis") == 0
+    text = capsys.readouterr().out
+    assert "Teruji sees an API backend in JavaScript (Express) with PostgreSQL." in text
+    stack = {"language": "javascript", "framework": "express", "database": "postgresql", "migrations": None}
+    lines = {"format": 1, "kind": "api-backend", "stack": stack, "without": ["redis"]}
+    assert yaml.safe_load(text[text.index("format: 1") :]) == lines
+
+
+def test_a_look_names_what_the_project_lacks_in_the_words_of_the_guide(repo, tmp_path, monkeypatch, capsys):
+    (tmp_path / "src/package.json").write_text('{"dependencies": {"express": "1", "pg": "8"}}')
+    repo.set_branch("main", repo.commit(None, tmp_path / "src", "Bare"))
+    assert run(monkeypatch, "look", repo.path) == 0
+    text = capsys.readouterr().out
+    assert "The project has no Dockerfile in its top folder and no OpenAPI 3 file." in text
+    assert "`teruji profile guide tests` says how" in text and "without:" not in text
+    assert run(monkeypatch, "guide", "tests") == 0
+    guide = " ".join(capsys.readouterr().out.split())
+    assert (
+        "If `look` says that the project has no Dockerfile in its top folder, write Dockerfile beside app.yaml."
+        in guide
+    )
+    assert "If `look` says that the project has no OpenAPI 3 file, write openapi.yml beside app.yaml" in guide
+    assert "The repository has no" not in guide
+
+
+def test_the_guide_names_the_ways_out_that_a_test_run_needs(monkeypatch, capsys):
+    assert run(monkeypatch, "guide", "tests") == 0
+    guide = " ".join(capsys.readouterr().out.split())
+    assert "is used in place of the project's own" in guide and "`ignore_tables: [login_attempts]`" in guide
+    assert '`migrate: ""`' in guide and "format: 1" in guide and "kind: api-backend" in guide
+    assert "If the project's own file is out of date, the check says so once and goes on without it." in guide
+    assert "it starts the app on 127.0.0.1, where no request from outside the container reaches it" in guide
+    assert "Before the first check, read how the app picks the address it listens on" in guide
+
+
+def test_a_look_offers_no_choice_that_ends_in_a_refusal(backend, tmp_path, monkeypatch, capsys):
+    (tmp_path / "src/package.json").write_text('{"dependencies": {"express": "1", "pg": "8", "react-dom": "1"}}')
+    backend.set_branch("main", backend.commit(None, tmp_path / "src", "With a website"))
+    assert run(monkeypatch, "look", backend.path) == 0
+    assert "It could also be" not in capsys.readouterr().out
+
+
+def test_a_look_at_a_folder_inside_a_repository_says_that_it_read_all_of_it(tmp_path, monkeypatch, capsys):
+    work = tmp_path / "work"
+    (work / "api").mkdir(parents=True)
+    (work / "api/package.json").write_text('{"dependencies": {"express": "1", "pg": "8"}}')
+    for args in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-q", "-m", "First"]):
+        subprocess.run(["git", "-c", "user.name=ci", "-c", "user.email=ci@example.com", *args], cwd=work, check=True)
+    assert run(monkeypatch, "look", work / "api") == 0
+    text = capsys.readouterr().out
+    assert "Teruji read the whole repository, not only api/." in text and "express in api/package.json" in text
+
+
+def test_the_paid_writer_is_not_in_the_list_of_commands(monkeypatch, capsys):
+    for args, has in ((["--help"], False), (["write", "--help"], True)):
+        with pytest.raises(SystemExit):
+            run(monkeypatch, *args)
+        assert bool(re.search(r"^\s+write\b|usage: teruji profile write", capsys.readouterr().out, re.M)) == has
 
 
 def test_the_guide_prints_the_whole_skill_and_its_parts(monkeypatch, capsys):
@@ -303,6 +497,9 @@ def test_the_guide_prints_the_whole_skill_and_its_parts(monkeypatch, capsys):
         shown.append(capsys.readouterr().out)
     steps = shown[0]
     assert steps.startswith("# Write a Teruji profile") and "`guide promises`" in steps and "`guide tests`" in steps
+    # What `look` and `check` print for the agent to pass on
+    for said in ("the lines that `look` printed", '"Teruji sees', "about 20 promises", "what the profile covers"):
+        assert said in steps
     assert "a request to the app can show" in shown[1] and "## app.yaml" in shown[2]
 
 
