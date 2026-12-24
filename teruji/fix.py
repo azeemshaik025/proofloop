@@ -507,11 +507,15 @@ class Fixer:
         folder = self.folder(loop, attempt)
         rule = self.rules[bug["rule"]]
         change = marked((folder / "change.diff").read_bytes().replace(b"\r\n", b"\n"))
+        # The fixer's text can't look like the rest of the prompt: one line, and a fence longer than any in the change
+        said = " ".join(attempt["summary"].split())
+        fence = "`" + max(["``", *re.findall("`+", change)], key=len)
         prompt = (
             f"The rule, from {rule['source']}:\n\n> {rule['quote']}\n\n"
             f"The scenario that failed: {loop.everything[bug['scenario']].desc}.\n\n"
-            f"The author's explanation: {attempt['summary']}\n\n"
-            f"The change, with a mark like <U+000D> in place of each invisible character:\n\n```diff\n{change}```"
+            f"The author's explanation: {said}\n\n"
+            "The change, with a mark like <U+000D> in place of each invisible character:\n\n"
+            f"{fence}diff\n{change}{fence}"
         )
 
         def ask(notes: Path):

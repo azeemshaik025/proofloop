@@ -275,6 +275,21 @@ def test_the_reviewer_sees_every_line_of_a_fix(repo, tmp_path):
         assert "\n+x = 1\n+y = 2\n" in text  # a file from Windows looks like any other
 
 
+@pytest.mark.parametrize(("code", "fence"), [("x = 1\n", "```"), ("`x`\n", "```"), ("```\n`````\n", "``````")])
+def test_the_reviewer_sees_where_a_fix_begins_and_ends(repo, tmp_path, code, fence):
+    def turn(work):
+        (work / "app/main.py").write_text("BUGS = {}")
+        (work / "app/more.py").write_text(code)
+        return {"outcome": "fixed", "explanation": "Did\r\n\nit.\u2028Really.", "commit_message": "Keep it right."}
+
+    loop, agents = make_fixing_loop(repo, tmp_path, {"b": 1}, [turn])
+    loop.run()
+    (prompt,) = (prompt for role, prompt, _ in agents.asked if role == "reviewer")
+    before, inside, after = prompt.split(fence)
+    assert "\n\nThe author's explanation: Did it. Really.\n\nThe change" in before
+    assert inside.startswith("diff\ndiff --git ") and inside.endswith("\n") and not after
+
+
 def test_an_older_failure_does_not_count_against_a_fix(repo, tmp_path):
     loop, _ = fixing_one_at_a_time(repo, tmp_path, "b", "c")
     loop.run()
