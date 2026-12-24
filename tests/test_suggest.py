@@ -153,3 +153,16 @@ def test_a_later_run_does_not_suggest_what_waits_for_a_person(repo, tmp_path, pa
     scenario(pack.dir / "discovered/rule--waiting.yml", "/new")
     loop, agents = studied(repo, tmp_path, pack, writes(new="/new"), writes(new="/new"))
     assert "same requests as rule--waiting" in cases(loop)["rule--new"]["problem"]
+
+
+def test_a_suggestion_that_is_a_link_is_not_read(repo, tmp_path, pack):
+    """The model works in a container, and Teruji reads what it wrote on the computer."""
+    (tmp_path / "private").write_text("[default]\nkey = made-up-7261\n")
+
+    def turn(work):
+        (work / "cases/rule--new.yml").unlink(missing_ok=True)
+        (work / "cases/rule--new.yml").symlink_to(tmp_path / "private")
+
+    loop, _ = studied(repo, tmp_path, pack, turn, turn)
+    assert cases(loop)["rule--new"]["problem"] == "it is a link. Write the file itself"
+    assert not (pack.dir / "discovered").exists()
