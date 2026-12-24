@@ -18,7 +18,7 @@ import yaml
 from teruji.kit.compare import differences
 from teruji.kit.proxy import STEP, Proxy
 from teruji.loop import BadBuild
-from teruji.pack import Pack, Scenario
+from teruji.pack import Pack, PackError, Scenario, spec_problems, step_problems
 
 POSTGRES = "postgres:17-alpine"
 PYTHON = "python:3.13-slim"
@@ -82,6 +82,8 @@ def runbook(scenario: Path, app: dict, url: str, dsn: str, openapi: str | None) 
     book = yaml.safe_load(text)
     prelude = {k: v for k, v in (app.get("prelude") or {}).items() if re.search(rf"\b{re.escape(k)}\b", text)}
     steps = json.loads(json.dumps({**prelude, **book["steps"]}))
+    if found := [p for name, step in steps.items() for p in step_problems(name, step)]:
+        raise PackError(f"{scenario.name}: {'; '.join(found)}")
     for name, step in steps.items():
         for methods in (step.get("req") or {}).values():
             for method, request in methods.items():
@@ -89,8 +91,11 @@ def runbook(scenario: Path, app: dict, url: str, dsn: str, openapi: str | None) 
                 if request.get("body") is None and method.lower() in ("post", "put", "patch"):
                     request["body"] = {"text/plain": ""}  # runn wants a media type even for no body
         if "exec" in step:
-            step["exec"]["command"] = f"TERUJI_STEP={name} race"
-    http = {"endpoint": url, "skipValidateRequest": True, **({"openapi3": openapi} if openapi else {})}
+            # runn would start bash, and not every computer has one in the only folder that `_runn` lets it search
+            step["exec"] |= {"command": f"TERUJI_STEP={name} race", "shell": "sh"}
+    # runn runs on this computer, so a redirect that it follows is this computer calling whatever the app names
+    http = {"endpoint": url, "skipValidateRequest": True, "notFollowRedirect": True}
+    http |= {"openapi3": openapi} if openapi else {}
     return {
         "desc": book["desc"],
         "runners": {"req": http, "db": dsn},
@@ -102,6 +107,8 @@ def runbook(scenario: Path, app: dict, url: str, dsn: str, openapi: str | None) 
 class Kit:
     def __init__(self, pack: Pack, run_id: str, out: Path, runn: str = "runn") -> None:
         self.pack, self.app, self.out = pack, pack.app, Path(out).resolve()
+        if found := spec_problems(pack.dir / str(self.app.get("openapi"))):
+            raise PackError("; ".join(found))
         self.crash_patterns = self.app.get("crash_patterns", CRASH_PATTERNS)
         self.name = f"teruji-{run_id}"
         self.password, self.root_password = secrets.token_hex(12), secrets.token_hex(12)
@@ -335,7 +342,9 @@ class Kit:
         return Result(failures)
 
     def _runn(self, out: Path, url: str) -> list[dict]:
-        env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "TERUJI_URL": url}
+        # Nothing of the person's environment, because a test can read every variable that runn has.
+        # So `PATH` names no folder of theirs: where `race` is, seen from `out`, and where `sh` is.
+        env = {"PATH": f"{os.path.relpath(self.bin, out)}{os.pathsep}/bin", "TERUJI_URL": url}
         try:
             done = subprocess.run(
                 [self.runn, "run", "book.yml", "--format", "json", "--scopes", "run:exec"],

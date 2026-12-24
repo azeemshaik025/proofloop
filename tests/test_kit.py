@@ -30,6 +30,7 @@ OPENAPI = {
         "/leaky": {"post": operation({}, "422")},
         "/claim": {"post": operation(OK, "409")},
         "/off-spec": {"get": operation({"type": "object", "properties": {"id": {"type": "integer"}}})},
+        "/away": {"get": operation(OK, "302")},
         **{p: {"get": operation(OK, "500")} for p in ("/crash", "/hidden-crash", "/exit", "/outside", "/health")},
     },
 }
@@ -59,6 +60,8 @@ STEPS = {
     "claim": {"proof": {"exec": CLAIM, "test": "count(fromJSON(current.stdout).statuses, {# == 200}) == 1"}},
     "no-body": {"proof": {"req": {"/leaky": {"post": {"body": None}}}, "test": "current.res.status == 422"}},
     "outside": {"proof": get("/outside", "current.res.body.ok == false")},
+    "away": {"proof": get("/away", "current.res.status == 302")},
+    "env": {"proof": post("/notes", {"text": "{{ env.LEAK }}"}, "current.res.status == 422")},
 }
 
 
@@ -126,6 +129,15 @@ def test_a_post_without_a_body_is_sent(kit, build):
 
 def test_the_app_cannot_reach_the_internet(kit, build):
     assert play(kit, build, "outside").failures == []
+
+
+def test_a_redirect_is_not_followed(kit, build):
+    assert play(kit, build, "away").failures == []
+
+
+def test_a_scenario_cannot_read_the_persons_variables(kit, build, monkeypatch):
+    monkeypatch.setenv("LEAK", "from the shell")
+    assert play(kit, build, "env").failures == []
 
 
 @pytest.mark.parametrize(

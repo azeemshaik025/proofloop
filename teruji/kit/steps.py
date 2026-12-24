@@ -12,7 +12,8 @@ Inside it, text needs single quotes: `{{ repeat('a', 150) }}`.
 - `test` is written in the expr language: `==`, `&&`, `||`, `!`, `in`, `startsWith`, `matches`, `len(x)`, \
 `map(list, {.title})`, `count(list, {.id == 3})`, `any(list, {...})`, `none(list, {...})`, `keys(map)`, `uniq(list)`. \
 `#` is the item in a list of plain values.
-- A request without a body has `body: null`. A path can hold a query string.
+- A request without a body has `body: null`. A path can hold a query string. A redirect is not followed: \
+its answer is the 3xx itself.
 - `db: {query: "select count(*) as n from notes"}` with `test: current.rows[0].n == 1` checks stored data.
 - Requests at the same moment: send `n` copies of each request with
 
@@ -32,7 +33,7 @@ proof:
 
   `statuses` and `bodies` are in the order of the requests. Use this for every promise about uniqueness, or about \
 something that can happen only once.
-- Steps have only `desc`, `req`, `db`, `exec`, `test` and `bind`.
+- Steps have only `desc`, `req`, `db`, `exec`, `test` and `bind`. Their names have only letters, digits, `_` and `-`.
 
 Every response is also checked against the OpenAPI file, every 5xx fails, and a 4xx that changes the database fails. \
 Tests only for those are not needed."""
