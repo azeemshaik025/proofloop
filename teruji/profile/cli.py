@@ -271,7 +271,8 @@ def cmd_write(args) -> int:
         raise PackError("this costs money, and nobody can say yes to that here. Run it in a terminal, or add --yes")
     asked = (
         f"\nTeruji sees {in_words(kind, found.stack(kind))}. Is that right, and shall the model write a profile "
-        f"for it? Teruji stops when the cost it has counted reaches ${args.max_usd:g}. [y/N] "
+        "for it?\nThat is paid with your Anthropic API key and sends your code to Anthropic. Teruji stops when the "
+        f"cost it has counted reaches ${args.max_usd:g}. [y/N] "
     )
     if not args.yes and input(asked).strip().lower() != "y":
         return 1
@@ -308,7 +309,7 @@ def add(parser: argparse.ArgumentParser) -> None:
 
     seen = command("look", cmd_look, "say what a project is, and whether it can be tested")
     # A second way to the same result, which costs money. The help does not list it
-    paid = command("write", cmd_write, "have a profile written by AI, for money", listed=False)
+    paid = command("write", cmd_write, "have the model write a profile, paid with your Anthropic API key", listed=False)
     for made in (seen, paid):
         made.add_argument("repo", type=Path, help="git repository to profile")
         made.add_argument(
@@ -327,7 +328,7 @@ def add(parser: argparse.ArgumentParser) -> None:
         help="all steps if left out. Then promises, from the docs, and tests, with the code",
     )
 
-    tried = command("check", cmd_check, "compare a profile with the docs and the running app, without AI")
+    tried = command("check", cmd_check, "compare a profile with the docs and the running app, at no cost")
     tried.add_argument("profile", type=Path, help="folder of the profile, outside the project")
     tried.add_argument("--repo", type=Path, required=True, help="git repository of the project")
     tried.add_argument("--moved", action="store_true", help="the project is the same one, in a new folder")
