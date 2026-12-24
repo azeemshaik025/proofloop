@@ -51,10 +51,15 @@ class App(BaseHTTPRequestHandler):
         pass
 
 
+class Server(ThreadingHTTPServer):
+    # Python's own 5 are fewer than a race sends at the same moment, and macOS then resets one of them
+    request_queue_size = 128
+
+
 @pytest.fixture
 def port():
     App.tables = {}
-    server = ThreadingHTTPServer(("127.0.0.1", 0), App)
+    server = Server(("127.0.0.1", 0), App)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server.server_port
     server.shutdown()
