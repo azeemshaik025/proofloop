@@ -12,6 +12,7 @@ Teruji runs code that [the model](README.md#what-it-costs-and-where-your-code-go
 - A fix changes only the folders listed under `source` in the pack's `app.yaml`.
 - The app under test has no internet access while it runs.
 - A run never touches `main` in the repository under test, and never pushes.
+- `teruji pull-request` pushes only the fixes of one run, and only after your yes.
 
 ## Known limits
 

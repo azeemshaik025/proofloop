@@ -102,6 +102,13 @@ def one_line(text: str, limit: int = 72) -> str:
     return re.sub(r"\s+", " ", text).strip().rstrip(".")[:limit]
 
 
+def subject(text: str, rule: str) -> str:
+    """The line of a commit. In the model's own, GitHub could call an @name, close a #12 or read a [skip ci]."""
+    line = one_line(text)
+    acts = not line.isprintable() or re.search(r"[@#\[]|://|\bGH-\d", line, re.IGNORECASE)
+    return f"Fix {rule}" if acts or not line else line
+
+
 def asked(loop: Loop, bug, role: str, call: Callable):
     """An agent's answer. A call that breaks is made again, and what it cost is counted."""
 
@@ -291,7 +298,7 @@ class Fixer:
             state = "gave up" if answer.data["outcome"] == "cannot_fix" else "rule looks wrong"
             return {"state": state, "reason": said, "session": session}
         folder = self.folder(loop, attempt)
-        message = one_line(answer.data["commit_message"]) or f"Fix {bug['rule']}"
+        message = subject(answer.data["commit_message"], bug["rule"])
         head = loop.repo.commit(bug["head"], folder / "src", message)
         diff = loop.repo.diff(bug["head"], head)
         (folder / "change.diff").write_text(diff)

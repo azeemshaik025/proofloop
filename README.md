@@ -19,7 +19,7 @@ Your own coding agent writes tests for such promises. Then Teruji takes up to fo
 | 3. Revalidate | Plain code decides. A fix must pass the tests again, and more that were hidden while it was written. |
 | 4. Discover | The model suggests new tests around each fix. |
 
-The fixes are commits on a separate branch. Nothing is pushed. You choose which fixes you merge, and which new tests join. [How it works](https://teruji.dev/docs/how-it-works)
+The fixes are commits on a separate branch. Nothing is pushed unless you ask for it. You choose which fixes you merge, and which new tests join. [How it works](https://teruji.dev/docs/how-it-works)
 
 ## Try it
 
