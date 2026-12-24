@@ -109,11 +109,12 @@ def failed_test(row, state: str, tests: dict) -> dict:
 
 
 def fix_with(run, folder: Path) -> dict | None:
-    """The command that also fixes, for a run that only looked and found something, and the cost that stops it."""
+    """The command that also fixes, for a run that only looked and found something, and the cost that stops it.
+
+    None for `teruji try`: most people start it with uvx, and have no `teruji` that could be called.
+    """
     if folder.parent == (CACHE / "try").resolve():
-        limit = json.loads(run["settings"])["max_usd"]
-        # `teruji try` stops at $2 by itself
-        return {"command": "teruji try --fix" + f" --max-usd {limit:g}" * (limit != 2), "limit": limit}
+        return {"command": None, "limit": json.loads(run["settings"])["max_usd"]}
     try:
         return {"command": to_fix(run, folder, Repo(run["repo"])), "limit": Settings.max_usd}
     except RepoError:  # the project was moved or deleted since

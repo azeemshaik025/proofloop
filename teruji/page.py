@@ -330,7 +330,9 @@ def waiting(facts: dict) -> list:
     if fix := facts["to_fix"]:
         parts += [
             el("h3", "Fix what is broken"),
-            command(fix["command"]),
+            command(fix["command"])
+            if fix["command"]
+            else el("p", prose("In your terminal, run the same command again, with `--fix` at the end.")),
             el(
                 "p",
                 "The model tries to write the fixes. That needs your own API key and sends your code to the company "
