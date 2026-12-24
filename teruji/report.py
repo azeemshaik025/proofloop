@@ -137,10 +137,19 @@ def state_for(pack: Path | None) -> Path:
     return folder / RUNS if folder else Path("state")
 
 
+def kept_in(state: Path) -> str:
+    """For a command that names a run and no profile: the option that says where the runs are, if not in `state`."""
+    return "" if state == state_for(None).resolve() else f"--state {quote(str(state))} "
+
+
 def to_continue(run_id: str, state: Path) -> str:
-    """The command that goes on with a run. It names no profile, so it names the folder of any run outside `state`."""
-    place = "" if state == state_for(None).resolve() else f"--state {quote(str(state))} "
-    return f"teruji {place}run --resume {run_id}"
+    """The command that goes on with a run."""
+    return f"teruji {kept_in(state)}run --resume {quote(run_id)}"
+
+
+def to_pull(run_id: str, state: Path) -> str:
+    """The command that opens a pull request with the fixes of a run."""
+    return f"teruji {kept_in(state)}pull-request {quote(run_id)}"
 
 
 def to_fix(run, state: Path, repo: Repo) -> str:

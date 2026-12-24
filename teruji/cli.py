@@ -4,15 +4,17 @@ import platform
 import secrets
 import signal
 import sys
+import termios
 import time
 import traceback
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, fields
 from importlib.metadata import version
 from pathlib import Path
+from shlex import quote
 from threading import Event, Thread
 
-from teruji import demo, page
+from teruji import demo, github, page
 from teruji.agents import MODELS, Agents, check_key
 from teruji.check import check
 from teruji.fix import Fixer
@@ -23,7 +25,8 @@ from teruji.profile import cli as profile
 from teruji.profile.check import changed
 from teruji.profile.draft import no_links
 from teruji.repo import Repo, RepoError
-from teruji.report import exit_code, report, state_for, to_fix
+from teruji.report import exit_code, report, some, state_for, to_fix
+from teruji.runs import facts
 from teruji.store import Store, StoreError, database
 from teruji.suggest import Suggester
 from teruji.tools import ready
@@ -253,6 +256,79 @@ def cmd_report(args) -> int:
     return exit_code(store, args.run)
 
 
+def cmd_pull_request(args) -> int:
+    """Shows all that would become public, and pushes it only after a yes."""
+    store, run = saved(args.state, args.run)
+    if store.working(args.run):
+        raise PackError(f"run {args.run} is still running. When it is over, its fixes can go into a pull request")
+    repo = Repo(run["repo"])
+    base, head = repo.sha(run["base"]), repo.sha(run["head"])
+    fixes = github.commits(repo, base, head)
+    if not fixes:
+        raise PackError(f"run {args.run} has no fix, so there is nothing to open a pull request for")
+    git, one = f"git -C {quote(str(repo.path))}", len(fixes) == 1
+    kept = repo.has("stabilized") and repo.contains("stabilized", head)
+    where = "on your local branch `stabilized`" if kept else "in your project"
+    print(f"Run {args.run} left {some(len(fixes), 'commit')} {where}:")
+    print("\n".join(f"  {fix['sha'][:12]} {fix['subject']}" for fix in fixes))
+    print(f"\n{github.changed(repo, base, head)}")
+    print(f"See the {'fix' if one else 'fixes'}: {git} log -p {base[:12]}..{head[:12]}\n")
+
+    to = github.place(repo, run)
+    text = github.words(facts(store, args.run), fixes, version("teruji"))
+    place, branch, earlier = f"github.com/{to['repository']}", f"branch {to['branch']}", to["earlier"]
+    these = "this commit" if one else f"these {len(fixes)} commits"
+    by = " and ".join(dict.fromkeys(name for fix in fixes for name in fix["by"]))
+    more = bool(earlier) and earlier["state"] == "OPEN"
+    if earlier:
+        print(f"This run already has a pull request ({earlier['state'].lower()}): {earlier['url']}\n")
+    if to["pushed"] and not more:
+        print(f"{place} already has the {branch}.\n")
+    print(
+        "This command has pushed nothing yet. It has only asked GitHub about this project. "
+        f"After your yes, it pushes {these} by {by} to "
+        + (
+            f"the {branch} of that pull request on {place}, with your GitHub login {to['login']}. "
+            "The title and text of the pull request stay as they are.\n"
+            if more
+            else f"{place} as the {'' if to['pushed'] else 'new '}{branch}, and opens this pull request into "
+            f"{to['into']} with your GitHub login {to['login']}:\n\n{text['title']}\n\n{text['body']}\n"
+        )
+    )
+    if to["public"]:
+        print(
+            f"{place} is public. Everyone can read the pull request at once, while your app still has the "
+            f"{'bug' if one else 'bugs'}. If that is a risk, merge the {'fix' if one else 'fixes'} yourself and "
+            f"deploy {'it' if one else 'them'} first: {git} merge {'stabilized' if kept else head[:12]}\n"
+        )
+    if to["actions"]:
+        print(
+            "Your project's GitHub Actions may run this code, and they can use your project's secrets. "
+            f"Read the {'fix' if one else 'fixes'} first.\n"
+        )
+    wish = f"push to {earlier['url']}" if more else f"open this pull request on {place}"
+    if not args.yes and not sys.stdin.isatty():
+        print(
+            "This command pushed nothing, because there is no terminal to ask in. "
+            "If you are a coding agent, show all of this to the person first, and wait for their yes. "
+            f"To {wish}, run the same command with --yes."
+        )
+        return 1
+    if not args.yes and not agreed(f"{wish[0].upper()}{wish[1:]}? [y/N] "):
+        print("This command pushed nothing and opened no pull request.")
+        return 1
+    print(github.send(repo, to, head, **text))
+    return 0
+
+
+def agreed(question: str) -> bool:
+    termios.tcflush(sys.stdin, termios.TCIFLUSH)  # what was typed before the question is no answer to it
+    try:
+        return input(question).strip().lower() in ("y", "yes")
+    except EOFError:  # Ctrl-D
+        return False
+
+
 def cmd_approve(args) -> int:
     pack = Pack(args.pack)
     no_links(args.state / "check")
@@ -363,6 +439,20 @@ def main() -> int:
     show.add_argument("run", help="the id that the run printed when it started")
     show.set_defaults(call=cmd_report)
 
+    pull = commands.add_parser(
+        "pull-request",
+        help="open a pull request with the fixes of a run, with your own GitHub login. "
+        "Shows you the text first, and asks",
+        epilog="Exit codes: 0 the pull request is open. 1 it pushed nothing. 2 something is missing or failed.",
+    )
+    pull.add_argument("run", help="the id that the run printed when it started")
+    pull.add_argument(
+        "--yes",
+        action="store_true",
+        help="open it without asking. A coding agent uses it only after the person has seen it all and said yes",
+    )
+    pull.set_defaults(call=cmd_pull_request)
+
     profile.add(commands.add_parser("profile", help="write a profile: what your docs promise, with a test for each"))
 
     approve = commands.add_parser("approve", help="try your promises and tests, show them, and lock them")
@@ -385,7 +475,7 @@ def main() -> int:
         return args.call(args)
     except KeyboardInterrupt as signalled:
         return stopped_by(signalled)
-    except (PackError, RepoError, SetupError, AppWontStart, StoreError) as exc:
+    except (PackError, RepoError, SetupError, AppWontStart, StoreError, github.GitHubError) as exc:
         print(f"teruji: {exc}", file=sys.stderr)
         return 2
     except Exception as exc:

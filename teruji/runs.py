@@ -6,11 +6,12 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
+from teruji.github import origin
 from teruji.kit import CACHE
 from teruji.loop import NO_FIXER, Settings
 from teruji.pack import Pack, PackError, profile_of, squash
 from teruji.repo import Repo, RepoError
-from teruji.report import STATES, ended, headline, plain, to_continue, to_fix
+from teruji.report import STATES, ended, headline, plain, to_continue, to_fix, to_pull
 from teruji.store import Store
 from teruji.suggest import standing
 
@@ -281,6 +282,7 @@ def gathered(store: Store, run_id: str) -> dict:
         ],
         "again": to_continue(run_id, folder),
         "to_fix": fix_with(run, folder) if state == "done" and grouped and not fixing else None,
+        "to_pull": to_pull(run_id, folder) if merged and state != "working" and origin(Repo(run["repo"])) else None,
         "repo": run["repo"],
         "pack": run["pack"],
         "profile": str(home) if home else None,

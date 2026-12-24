@@ -21,7 +21,7 @@ After a failure in check 1, 3 or 4, the model is told why and may try twice more
 
 Next, Teruji checks the tests that prove the fix: the failed test and the hidden ones. It runs them again and changes your app's answers before the tests see them. It changes the status code. If the answer is a success with a body, each test also runs once with a false body and false headers. Now they must fail. If one still passes, that test is at fault and not the fix. Then Teruji keeps no fix for that bug, and the report names the test.
 
-Last, a second session with the model reviews the fix. It can reject the fix, but it cannot approve one that failed a check. A kept fix is one commit on a branch called `stabilized`. Your `main` is never changed, and nothing is pushed.
+Last, a second session with the model reviews the fix. It can reject the fix, but it cannot approve one that failed a check. A kept fix is one commit on a branch called `stabilized`. Your `main` is never changed, and nothing is pushed unless you ask for it.
 
 Teruji does not run your project's own tests, so run them on `stabilized` before you merge. But the model reads them. If one of them expects the wrong answer that Teruji found, the model writes no fix. If one of them expects what a fix removes, the second session rejects that fix. The report names the test in both cases.
 

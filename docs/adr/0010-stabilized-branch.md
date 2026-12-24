@@ -8,7 +8,7 @@ Fixes that pass every automatic check can still be wrong. 38% and 46% of two age
 
 ## Decision
 
-Each kept fix is one commit with a one-line message on a `stabilized` branch of the project under test. It is built with a temporary git index, so the user's checkout, index and hooks are untouched. Teruji never changes `main` and never pushes.
+Each kept fix is one commit with a one-line message on a `stabilized` branch of the project under test. It is built with a temporary git index, so the user's checkout, index and hooks are untouched. Teruji never changes `main`, and it pushes only when you run `teruji pull-request`.
 
 ## Consequences
 

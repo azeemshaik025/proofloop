@@ -342,9 +342,18 @@ def waiting(facts: dict) -> list:
         git = f"git -C {quote(facts['repo'])}"
         parts += [
             el("h3", "Read the fix. Merge it if you agree."),
-            el("p", prose("Teruji pushes nothing and leaves your branches as they are. The fix is on `stabilized`.")),
+            el("p", prose("The run pushed nothing and left your branches as they are. The fix is on `stabilized`.")),
             command(f"{git} log -p {facts['base'][:12]}..stabilized"),
             command(f"{git} merge stabilized"),
+        ]
+    if facts["to_pull"]:
+        parts += [
+            el(
+                "p",
+                "Or open a pull request with your GitHub login. The command shows you the text first, "
+                "and asks before it pushes anything:",
+            ),
+            command(facts["to_pull"]),
         ]
     if facts["suggested"]:
         parts += [
