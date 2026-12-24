@@ -6,8 +6,9 @@ from types import SimpleNamespace
 import pytest
 from fakes import FakeKit, FakeScenario, app, make_fixing_loop, make_loop
 
-from teruji.agents import Answer, ModelError
-from teruji.fix import MAX_LINES, UNFINISHED, one_line, unfinished
+from teruji import agents
+from teruji.agents import MODEL, Answer, ModelError
+from teruji.fix import MAX_LINES, UNFINISHED, one_line, recover, unfinished
 from teruji.kit.compare import differences
 from teruji.loop import LOOKS_WRONG, BadBuild
 from teruji.report import report
@@ -396,6 +397,20 @@ def test_what_the_key_container_counted_beyond_the_saved_costs_is_written_down_w
     unfinished(loop.store, "r1", SimpleNamespace(started=10, counted=lambda: {"m": 0.75, "n": 0.25, "o": 0.1}))
     unfinished(loop.store, "r1", SimpleNamespace(started=10, counted=dict))  # Docker is gone
     assert loop.store.spent("r1") == 9 + 0.5 + 0.25 + 0.35
+
+
+def test_what_a_killed_run_cost_is_read_from_the_key_container_that_it_left(repo, tmp_path, monkeypatch):
+    loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1}, [])
+    loop.store.add("costs", run_id="r1", at=11, bug_id=1, role="fixer", model=MODEL, usd=0.5)
+    calls = [{"caller": "teruji-r1-agents-fixer-1", "millionths": n} for n in (500_000, 750_000)]
+    left = {"inspect": "", "logs": "\n".join(json.dumps(call) for call in calls)}
+    monkeypatch.setattr(agents, "docker", lambda command, *_, **__: SimpleNamespace(stdout=left[command]))
+    recover(loop.store, "r1")
+    assert loop.store.spent("r1") == 0.5  # no such container
+    left["inspect"] = "1970-01-01T00:00:10.123456789Z\n"
+    for _ in range(2):  # the second time nothing is missing
+        recover(loop.store, "r1")
+        assert loop.store.spent("r1") == 1.25
 
 
 @pytest.mark.parametrize(

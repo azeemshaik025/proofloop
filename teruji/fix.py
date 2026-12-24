@@ -7,7 +7,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
-from teruji.agents import ModelError
+from teruji.agents import ModelError, outlived
 from teruji.check import falsifiable, unnoticed
 from teruji.kit import Result
 from teruji.loop import LOOKS_WRONG, BadBuild, Loop
@@ -152,6 +152,12 @@ def unfinished(store, run_id: str, agents) -> None:
         # An agent is also charged for the call of one that was removed before it, so only the sum is exact
         models = ", ".join(sorted(m for m, usd in counted.items() if usd > saved.get(m, 0)))
         store.add("costs", run_id=run_id, role="unfinished", model=models, usd=missing, turns=0, detail=UNFINISHED)
+
+
+def recover(store, run_id: str, models: dict[str, str] | None = None) -> None:
+    """`unfinished` for a run whose Teruji was killed. Before the next Kit, which removes what is left in Docker."""
+    if agents := outlived(run_id, models):
+        unfinished(store, run_id, agents)
 
 
 def unseen(loop: Loop, bug) -> bool:
