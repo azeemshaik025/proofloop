@@ -5,14 +5,19 @@ import subprocess
 import tarfile
 import tempfile
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from itertools import chain
 from pathlib import Path
+from shlex import quote
 
 # The settings of a project can name programs, and a folder from somewhere else can bring its own. None of them runs
 QUIET = ["-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}", "-c", "log.showSignature=false"]
+# A list of packs can name one of another project, and a commit graph can leave commits out. Git works without both
+QUIET += ["-c", "core.multiPackIndex=false", "-c", "core.commitGraph=false"]
 # A commit or file that is missing is not fetched: git does that by itself, with the programs from the same settings
 ALONE = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
+# Git can show another commit in the place of one, or with other parents, when a project says so. Here it does not
+ALONE |= {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": ""}
 # Every file as the commit has it, whatever a project or a person has set for archives, line ends and filters
 AS_IT_IS = "* -export-ignore -export-subst -text -filter -ident !working-tree-encoding\n"
 LFS = b"version https://git-lfs.github.com/spec/"  # how the text begins that a commit has in place of such a file
@@ -33,6 +38,20 @@ AS_TERUJI = {"GIT_COMMITTER_NAME": "Teruji", "GIT_COMMITTER_EMAIL": "teruji@loca
 
 class RepoError(RuntimeError):
     """There is no such commit to test. The message is for the person who named it."""
+
+
+def links(folder: Path) -> Iterator[Path]:
+    """Every link in a folder, or the folder itself if it is one."""
+    if folder.is_symlink():
+        yield folder
+    elif folder.is_dir():
+        try:
+            inside = list(os.scandir(folder))
+        except OSError as exc:  # git can still open a file in it, by its name
+            raise RepoError(f"Teruji cannot look for links in {folder}: {exc.strerror}") from None
+        for entry in inside:
+            if entry.is_symlink() or entry.is_dir():
+                yield from links(Path(entry.path))
 
 
 class Repo:
@@ -75,7 +94,7 @@ class Repo:
         try:
             some = self.git("rev-list", "-n", "1", "--all")
         except RuntimeError as exc:
-            reason = str(exc).split("fatal: ")[-1]
+            reason = str(exc).split("fatal: ")[-1].rstrip(".")
             return f"git cannot open {self.path}: {reason}. Teruji tests only code that is committed in git."
         if not some:
             return f"{self.path} has no commits yet. Teruji tests only committed code, so commit yours first."
@@ -86,7 +105,7 @@ class Repo:
 
     def uncommitted(self, *but: Path) -> bool:
         """Whether the checkout has changes that no commit has, outside the folders in `but`."""
-        if self.git("rev-parse", "--is-bare-repository").strip() == "true":
+        if self.git("rev-parse", "--is-inside-work-tree").strip() != "true":  # a git folder has no files of its own
             return False
         left_out = [f":(exclude,literal){p.resolve()}" for p in but if p.resolve().is_relative_to(self.path)]
         status = ["status", "--porcelain", "--ignore-submodules=dirty", "--", ".", *left_out]
@@ -142,13 +161,13 @@ class Repo:
     @contextmanager
     def plain(self) -> Iterator[tuple["Repo", dict[str, str]]]:
         """A repository of our own that changes no file, and what makes git work there with the objects of this one."""
+        objects = self.require_own_commits()
         with tempfile.TemporaryDirectory() as tmp:
             plain = Repo.create(Path(tmp) / "plain")
             (plain.path / "info").mkdir(exist_ok=True)
             (plain.path / "info/attributes").write_text(AS_IT_IS)  # these win over the project's
-            objects = self.git("rev-parse", "--path-format=absolute", "--git-path", "objects").strip()
             own = {"GIT_DIR": str(plain.path), "GIT_INDEX_FILE": f"{plain.path}/index"}
-            yield plain, {**own, "GIT_OBJECT_DIRECTORY": objects}
+            yield plain, {**own, "GIT_OBJECT_DIRECTORY": str(objects)}
 
     def commit(self, parent: str | None, tree: Path, message: str) -> str:
         with self.plain() as (plain, env):
@@ -156,6 +175,47 @@ class Repo:
             tree_sha = plain.git("write-tree", env=env).strip()
         parents = ["-p", parent] if parent else []
         return self.git("commit-tree", tree_sha, *parents, "-m", message).strip()
+
+    def folders(self) -> tuple[Path, Path]:
+        """The git folder of this project, and the one with its commits and branches, which a worktree shares.
+
+        Git looks in the folders above too, and goes wherever a `.git` leads. So the repository that it finds has to
+        name this folder as its own, or the person has named the git folder itself. Otherwise this raises RepoError.
+        """
+        own, shared = (
+            Path(self.git("rev-parse", "--path-format=absolute", kind).removesuffix("\n"))
+            for kind in ("--git-dir", "--git-common-dir")
+        )
+        home = own.parent if own.name == ".git" else own
+        if own.parent.parent == shared and (own / "gitdir").is_file():
+            # A worktree. The file is in the repository that it belongs to, and names the `.git` in its folder
+            home = (own / os.fsdecode((own / "gitdir").read_bytes()).removesuffix("\n")).parent
+        elif own != shared:
+            own = home = shared
+        elif home == own:
+            with suppress(RuntimeError):  # only a submodule has a setting for its folder
+                home = Path(Repo(own).git("rev-parse", "--show-toplevel").removesuffix("\n"))
+        if any(place.exists() and place.samefile(self.path) for place in (home, own)):
+            return own, shared
+        there = home if home.exists() else own
+        raise RepoError(
+            f"{self.path} has no repository of its own: git takes its commits from the one in {there}. Teruji tests a "
+            f"whole repository. If you mean that one, name its folder: {quote(str(there))}"
+        )
+
+    def require_own_commits(self) -> Path:
+        """The folder that they are in. Raises RepoError if git could read commits from anywhere else."""
+        objects = self.folders()[1] / "objects"
+        why = (
+            "so git could read commits of another project here. Test a full copy instead. In another folder, run: "
+            f"git clone --no-local {quote(str(self.path))}"
+        )
+        for spot in links(objects):
+            raise RepoError(f"{spot} is a link, {why}")
+        borrowed = objects / "info/alternates"
+        if borrowed.exists() and borrowed.read_bytes().strip():
+            raise RepoError(f"{borrowed} names another folder with commits, {why}")
+        return objects
 
     def require_own_branch(self, name: str) -> None:
         """Raises RepoError unless git keeps the branch `name` in this repository, and under that name alone."""

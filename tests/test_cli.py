@@ -160,6 +160,15 @@ def test_a_run_with_fixes_does_not_start_where_no_fix_can_be_kept(running, capsy
     assert call() == 0
 
 
+def test_a_run_does_not_start_on_commits_that_could_be_of_another_project(running, tmp_path, capsys):
+    repo, call = running
+    (repo.path / ".git/objects/info").mkdir(exist_ok=True)
+    (repo.path / ".git/objects/info/alternates").write_text(f"{tmp_path}/other/.git/objects\n")
+    assert call() == 2
+    said = capsys.readouterr()
+    assert "alternates names another folder with commits" in said.err and "run " not in said.out
+
+
 def test_a_run_that_only_looked_ends_with_the_command_that_fixes(running, tmp_path, monkeypatch, capsys):
     repo, call = running
 

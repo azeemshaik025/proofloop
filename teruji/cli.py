@@ -97,6 +97,7 @@ def cmd_run(args) -> int:
             )
         run_id = time.strftime("%m%d-%H%M-") + secrets.token_hex(2)
         base = repo.sha(args.ref)
+        repo.require_own_commits()
         if repo.has("stabilized") and not repo.contains(base, "stabilized"):
             raise PackError(
                 "the branch `stabilized` has fixes from an earlier run that are not in this commit. To keep them, "

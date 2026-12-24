@@ -623,15 +623,16 @@ def test_a_look_offers_no_choice_that_ends_in_a_refusal(backend, tmp_path, monke
     assert "It could also be" not in capsys.readouterr().out
 
 
-def test_a_look_at_a_folder_inside_a_repository_says_that_it_read_all_of_it(tmp_path, monkeypatch, capsys):
+def test_a_look_at_a_folder_inside_a_repository_names_the_repository(tmp_path, monkeypatch, capsys):
     work = tmp_path / "work"
     (work / "api").mkdir(parents=True)
     (work / "api/package.json").write_text('{"dependencies": {"express": "1", "pg": "8"}}')
     for args in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-q", "-m", "First"]):
         subprocess.run(["git", "-c", "user.name=ci", "-c", "user.email=ci@example.com", *args], cwd=work, check=True)
-    assert run(monkeypatch, "look", work / "api") == 0
-    text = capsys.readouterr().out
-    assert "Teruji read the whole repository, not only api/." in text and "express in api/package.json" in text
+    assert run(monkeypatch, "look", work / "api") == 2
+    assert (
+        f"Teruji tests a whole repository. If you mean that one, name its folder: {work}\n" in capsys.readouterr().err
+    )
 
 
 def test_the_paid_writer_is_not_in_the_list_of_commands(monkeypatch, capsys):

@@ -63,8 +63,6 @@ def cmd_look(args) -> int:
     with tempfile.TemporaryDirectory() as tmp:
         # An agent's sandbox can protect .env files so well that a copy of one cannot be deleted again
         found, kind, fine = look(repo.export(repo.sha(args.ref), Path(tmp) / "src", skip=secret), args)
-    if inside := repo.git("rev-parse", "--show-prefix").strip():
-        print(f"\n{args.repo} is a folder in a repository. Teruji read the whole repository, not only {inside}.")
     if fine:
         print("\nThis can be tested." + " It has no docs, so ask the person what it promises." * (not found.docs))
     if not args.kind and (fine or kind not in KINDS):
