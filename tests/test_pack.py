@@ -4,7 +4,7 @@ import pytest
 import yaml
 
 from teruji.check import check, demands_status
-from teruji.pack import Pack, PackError
+from teruji.pack import Pack, PackError, load_yaml
 
 STEPS = {"proof": {"req": {"/x": {"get": {"body": None}}}, "test": "current.res.status in [403, 404]"}}
 
@@ -118,6 +118,35 @@ def test_a_changed_file_is_named(folder):
     (folder / "hidden/new.yml").write_text("x: 1")
     with pytest.raises(PackError, match="hidden/carol.yml, hidden/new.yml"):
         pack.require_lock()
+
+
+LINES = ["a0: &a0 []"]
+LINES += [f"a{n}: &a{n} [{', '.join([f'*a{n - 1}'] * 10)}]" for n in range(1, 9)]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "\n".join(LINES),
+        "\n".join([*LINES, "]"]),  # what is wrong further down is not reached
+        f"a: &a {'x' * 5000}\nb: [{'*a, ' * 5000}]",
+        "a: &a [*a]",
+    ],
+)
+def test_a_file_that_its_aliases_make_far_larger_is_refused(folder, text):
+    (folder / "scenarios/bob.yml").write_text(f"{text}\ndesc: Bob\n")
+    with pytest.raises(PackError, match="bob.yml: its aliases stand for more than 1,000,000 characters"):
+        Pack(folder)
+
+
+def test_a_file_may_be_large_by_itself():
+    assert load_yaml(f"a: {'x' * 2_000_000}") == {"a": "x" * 2_000_000}
+
+
+def test_an_alias_stands_for_what_it_names():
+    assert load_yaml("a: &a {x: [1, 2]}\nb: *a\nc: {<<: *a, y: 3}") == {
+        "a": {"x": [1, 2]}, "b": {"x": [1, 2]}, "c": {"x": [1, 2], "y": 3},
+    }  # fmt: skip
 
 
 @pytest.mark.parametrize("line", ["format: 2", "kind: web-frontend"])

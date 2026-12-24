@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 import threading
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -144,6 +146,19 @@ def test_falsify_changes_every_value():
         "e": {"falsified": "falsified"},
     }
     assert falsify({}) == {"falsified": "falsified"}
+
+
+def test_race_does_not_send_more_than_a_computer_can():
+    assert "at most 100 in all" in STEPS
+    with pytest.raises(ValueError, match="at most 100 requests, and this step asks for 101"):
+        race("http://127.0.0.1:1", "x", {"n": 101, "requests": [{"method": "GET", "path": "/"}]})
+
+
+def test_race_reads_no_plan_that_its_aliases_make_far_larger():
+    plan = f"a: &a {'x' * 1000}\nrequests: [{{method: POST, path: /, body: [{'*a, ' * 2000}]}}]"
+    run = [sys.executable, "-m", "teruji.kit.race"]
+    done = subprocess.run(run, input=plan, env={"TERUJI_URL": "http://127.0.0.1:1"}, capture_output=True, text=True)
+    assert done.returncode and "its aliases stand for more than 1,000,000 characters" in done.stderr
 
 
 def test_race_sends_every_copy(app):

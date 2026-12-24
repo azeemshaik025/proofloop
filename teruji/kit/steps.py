@@ -21,7 +21,7 @@ arrives without them in a body, and with them in a header.
 - The app is called as `localhost` with its port. An address that it builds from the request starts with \
 `http://localhost:3000` when the port is 3000.
 - `db: {query: "select count(*) as n from notes"}` with `test: current.rows[0].n == 1` checks stored data.
-- Requests at the same moment: send `n` copies of each request with
+- Requests at the same moment: send `n` copies of each request, at most 100 in all, with
 
 ```yaml
 proof:

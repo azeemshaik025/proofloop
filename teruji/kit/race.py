@@ -8,10 +8,16 @@ from http.client import HTTPConnection
 from urllib.parse import urlsplit
 
 from teruji.kit.proxy import RACE, STEP, decode
+from teruji.pack import load_yaml
+
+MOST = 100  # requests at the same moment. The proxy has two connections for each, and a Mac lets it open 256
 
 
 def race(url: str, step: str, plan: dict) -> dict:
-    jobs = [r for r in plan["requests"] for _ in range(int(plan.get("n", 1)))]
+    n = int(plan.get("n", 1))
+    if n * len(plan["requests"]) > MOST:
+        raise ValueError(f"race sends at most {MOST} requests, and this step asks for {n * len(plan['requests'])}")
+    jobs = [r for r in plan["requests"] for _ in range(n)]
     ready = threading.Barrier(len(jobs))
     answers: list = [None] * len(jobs)
 
@@ -42,8 +48,5 @@ def race(url: str, step: str, plan: dict) -> dict:
 
 
 if __name__ == "__main__":
-    import yaml
-
-    print(
-        json.dumps(race(os.environ["TERUJI_URL"], os.environ.get("TERUJI_STEP", ""), yaml.safe_load(sys.stdin.read())))
-    )
+    plan = load_yaml(sys.stdin.read())
+    print(json.dumps(race(os.environ["TERUJI_URL"], os.environ.get("TERUJI_STEP", ""), plan)))

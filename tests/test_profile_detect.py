@@ -261,6 +261,14 @@ def test_broken_files_secrets_and_other_peoples_code_are_left_alone(tmp_path):
     assert detect(tmp_path).problems(None) == ["No known framework was found."]
 
 
+@pytest.mark.parametrize(("times", "expected"), [(2, ("openapi.yml", "mysql")), (2000, (None, None))])
+def test_a_file_that_its_aliases_make_far_larger_is_not_read(tmp_path, times, expected):
+    more = f"x-a: &a {'x' * 1000}\nx-b: [{'*a, ' * times}]\n"
+    compose = "services: {db: {image: 'mysql:8'}}\n"
+    found = project(tmp_path, **{"openapi.yml": SPEC + more, "compose.yml": compose + more})
+    assert (found.openapi, found.database) == expected
+
+
 @pytest.fixture
 def two_seconds():
     def late(*_):
