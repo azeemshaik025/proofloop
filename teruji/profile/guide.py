@@ -16,6 +16,9 @@ tests:
   another-user:
     desc: Bob opens Alice's order
     expect: 404
+  owner:
+    desc: Alice opens her own order
+    expect: 200, and the address that she gave
 hidden:
   visitor:
     desc: A visitor opens Alice's order
@@ -33,6 +36,8 @@ least 1.
 - `hidden` holds tests that nobody who fixes a bug may see. They try the same promise with other input, other users \
 and other endpoints, so that a fix for one case does not pass. At least 2, and together they reach every endpoint that \
 the promise covers.
+- A quote with a condition, such as "if", "only" or "unless", needs both sides: a test for each way to meet the \
+condition, and one that does not meet it.
 - Whatever must be unique, or can happen only once, also gets a test with several requests at the same moment.
 - A name is used once in a file."""
 
@@ -94,6 +99,18 @@ tests:
               headers: {Authorization: "Bearer {{ steps.bob.res.body.token }}"}
               body: null
         test: current.res.status == 404
+  owner:
+    desc: Alice opens her own order
+    expect: 200, and the address that she gave
+    steps:
+      order: *order
+      proof: &opened
+        req:
+          "/api/orders/{{ steps.order.res.body.id }}":
+            get:
+              headers: {Authorization: "Bearer {{ steps.alice.res.body.token }}"}
+              body: null
+        test: current.res.status == 200 && current.res.body.address == "1 Main Street"
 hidden:
   visitor:
     desc: A visitor opens Alice's order
@@ -115,13 +132,7 @@ hidden:
               headers: {Authorization: "Bearer {{ steps.bob.res.body.token }}"}
               body: {application/json: {address: 2 Side Street}}
         test: current.res.status == 404
-      proof2:
-        req:
-          "/api/orders/{{ steps.order.res.body.id }}":
-            get:
-              headers: {Authorization: "Bearer {{ steps.alice.res.body.token }}"}
-              body: null
-        test: current.res.status == 200 && current.res.body.address == "1 Main Street"
+      proof2: *opened
 ```
 
 """
