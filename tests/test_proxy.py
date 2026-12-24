@@ -9,6 +9,7 @@ import pytest
 from teruji.kit import Local
 from teruji.kit.proxy import RACE, STEP, Proxy, falsify
 from teruji.kit.race import race
+from teruji.kit.steps import STEPS
 
 
 class App(BaseHTTPRequestHandler):
@@ -106,6 +107,10 @@ def test_falsifies_only_the_named_step(app):
             "got": "x falsified",
             "auth": "falsified",
         }
+
+
+def test_the_one_who_writes_tests_is_told_the_name_that_the_app_is_called_by():
+    assert f"`http://{Local(1, 'kit-1-app-ab12cd34', 3000, 5).name}`" in STEPS
 
 
 def test_a_falsified_body_comes_with_falsified_headers_and_can_still_be_read(app):
