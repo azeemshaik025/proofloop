@@ -213,7 +213,7 @@ DIFFERENT = (
 
 def examine(
     kit_for: Callable[[Pack], Kit], out: Path, source: Path, settled: set[str], spec_from_code: bool,
-    workers: int = WORKERS, version: str = "",
+    workers: int = WORKERS, version: str = "", progress: Callable[[int, int], None] = lambda ran, of: None,
 ) -> tuple[str, dict[str, dict]]:  # fmt: skip
     """What the agent must correct, and the tests that the app fails."""
     try:
@@ -221,7 +221,7 @@ def examine(
         if problems := pack.problems():
             return listed("The profile is not valid.", problems)[0], {}
         with kit_for(pack) as kit:
-            found = check(kit, pack, source, settled, workers, version)
+            found = check(kit, pack, source, settled, workers, version, progress)
     except AppWontStart as exc:
         if exc.stage == "start":
             return (

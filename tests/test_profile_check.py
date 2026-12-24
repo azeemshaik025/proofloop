@@ -4,6 +4,8 @@ import re
 import shlex
 import shutil
 import time
+from contextlib import nullcontext
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -707,7 +709,10 @@ def checked(folder, repo, monkeypatch, capsys):
 
 def test_a_first_check_says_before_it_starts_that_it_can_take_minutes(repo, commit, folder, app, monkeypatch):
     printed, examine = io.BytesIO(), check.examine
-    line = b"Trying 6 tests on the app. A first check can take several minutes, later ones take less.\n"
+    line = (
+        b"Trying 6 tests on the app. A first check can take several minutes, later ones take less. "
+        b"If you stop it, the next one goes on from there.\n"
+    )
 
     def tried(kit_for, out, source, settled, *rest):
         assert printed.getvalue() == line  # also when a program reads the output, which Python then holds back
@@ -721,6 +726,34 @@ def test_a_first_check_says_before_it_starts_that_it_can_take_minutes(repo, comm
     said = []
     check_profile(folder, repo, say=said.append)
     assert said == []
+
+
+def test_a_check_that_was_stopped_goes_on_from_there(repo, commit, folder, monkeypatch):
+    record = {"step": "proof", "status": 404, "body": None, "race": False}
+    ran, said, stop = [], [], [9]
+
+    def run(scenario, build, tamper=None):
+        if [len(ran)] == stop:
+            raise KeyboardInterrupt
+        ran.append(scenario.id)
+        return SimpleNamespace(passed=not tamper, traffic=lambda: [record])
+
+    for path in (folder / "promises").iterdir():
+        data = yaml.safe_load(path.read_text())
+        for name, test in (data["tests"] | data["hidden"]).items():
+            test["desc"] = name  # tests that say the same are one test for the check
+        path.write_text(yaml.safe_dump(data))
+    kit = SimpleNamespace(build=lambda *_: None, snapshot=lambda _: {"t": "x"}, run=run)
+    monkeypatch.setattr(check, "Kit", lambda *_: nullcontext(kit))
+    monkeypatch.setattr("teruji.check.PART", 2)
+    with pytest.raises(KeyboardInterrupt):
+        check_profile(folder, repo, workers=1, say=said.append)
+    assert said[0].endswith("If you stop it, the next one goes on from there.")
+    assert said[1:] == ["2 of 6 tests have run.", "4 of 6 tests have run."]
+    kept = {*ran[:8]}
+    ran.clear(), stop.clear()
+    done = check_profile(folder, repo, workers=1, say=said.append)
+    assert done.ready and len(kept) == 4 and len({*ran}) == 2 and not kept & {*ran} and len(said) == 3
 
 
 def test_the_profile_says_what_the_project_is_and_its_word_comes_first(repo, commit, folder, app):
@@ -786,9 +819,10 @@ def test_a_service_that_teruji_lacks_stops_the_check_unless_the_app_runs_without
 
 
 def test_an_api_file_that_is_out_of_date_asks_nobody(repo, commit, folder, app):
-    app["api"] = {"reason": NOT_LISTED, "price--two": OTHER_BODY, "price--three": NO_PATH}
-    done = check_profile(folder, repo)
+    app["api"], said = {"reason": NOT_LISTED, "price--two": OTHER_BODY, "price--three": NO_PATH}, []
+    done = check_profile(folder, repo, say=said.append)
     assert done.ready and not (done.ask or done.decided) and app["tries"] == ["theirs", "blind"]
+    assert said[1:] == ["The project's API file is out of date, so every test runs once more without it."]
     assert done.api_file == [
         "GET /api/orders answers 200 with a body that the file describes otherwise: got string, want integer, "
         "FieldPath: $.id; additional properties 'extra' not allowed",
