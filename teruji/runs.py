@@ -11,7 +11,7 @@ from teruji.kit import CACHE
 from teruji.loop import NO_FIXER, Settings
 from teruji.pack import Pack, PackError, profile_of, squash
 from teruji.repo import Repo, RepoError
-from teruji.report import STATES, ended, headline, plain, to_continue, to_fix, to_pull
+from teruji.report import STATES, ended, headline, plain, stage, to_continue, to_fix, to_pull
 from teruji.store import Store
 from teruji.suggest import standing
 
@@ -74,7 +74,7 @@ def attempts_of(store: Store, run_id: str) -> dict[int, list]:
     return found
 
 
-def failed_test(row, state: str, tests: dict) -> dict:
+def failed_test(row, state: str, tests: dict, now: dict) -> dict:
     """A test that failed. `row` is its first failure, or the bug that the run opened for it."""
     bug = dict(row) if "label" in row.keys() else {}
     hidden = row["purpose"] == "search"
@@ -89,6 +89,7 @@ def failed_test(row, state: str, tests: dict) -> dict:
         "desc": tests.get(row["scenario"], {}).get("desc"),
         "wrong": plain(row["failures"]),
         "state": state,
+        "now": now[row["scenario"]],
         "label": bug.get("label"),
         "rate": bug.get("failure_rate"),
         "reason": None if bug.get("reason") == NO_FIXER else bug.get("reason"),
@@ -138,8 +139,9 @@ def gathered(store: Store, run_id: str) -> dict:
     seen = {
         r["scenario"]: r
         for r in store.rows(
-            "select scenario, count(*) as runs, coalesce(sum(passed and head = ?), 0) as passes from results "
-            "where run_id = ? group by scenario",
+            "select scenario, count(*) as runs, sum(head = ?) as now, coalesce(sum(passed and head = ?), 0) as passes "
+            "from results where run_id = ? group by scenario",
+            run["head"],
             run["head"],
             run_id,
         )
@@ -153,12 +155,17 @@ def gathered(store: Store, run_id: str) -> dict:
         "select c.*, b.scenario from costs c left join bugs b on b.id = c.bug_id where c.run_id = ? order by c.id",
         run_id,
     )
+    # A run from before `runs.fix` was saved has the default there. Its bugs say it too
+    fixing = bool(run["fix"]) and not any(b["reason"] == NO_FIXER for b in bugs)
     attempts = attempts_of(store, run_id)
     broken: dict[str, list] = {}
+    # How often each test ran on the code as it is now, with the fixes so far, and how often it passed there
+    now = {name: [r["now"], r["passes"]] for name, r in seen.items()}
     for bug in bugs:
         spent = sum(c["usd"] for c in costs if c["bug_id"] == bug["id"])
-        test = failed_test(bug, STATES[bug["state"]], tests) | {"cost": spent, "attempts": attempts.get(bug["id"], [])}
-        broken.setdefault(bug["rule"], []).append(test)
+        tries, (ran, passed) = attempts.get(bug["id"], []), now[bug["scenario"]]
+        test = failed_test(bug, STATES[stage(bug, fixing, bool(tries), ran > passed)], tests, now)
+        broken.setdefault(bug["rule"], []).append(test | {"cost": spent, "attempts": tries})
     # A test that just failed has no bug before the next step, and in a run of an older version it may never get one
     first = store.rows(
         "select * from results where id in (select min(id) from results where run_id = ? and not passed "
@@ -169,7 +176,7 @@ def gathered(store: Store, run_id: str) -> dict:
         name = r["scenario"]
         if name in tests and name not in {b["scenario"] for b in bugs}:
             again = seen[name]["passes"] and r["head"] != run["head"]
-            test = failed_test(r, STATES["merged" if again else "open"], tests)
+            test = failed_test(r, STATES["merged" if again else "untried"], tests, now)
             broken.setdefault(tests[name]["rule"], []).append(test)
 
     counted = {name for name, t in tests.items() if settings.hidden_passes or not t["hidden"]}
@@ -201,15 +208,13 @@ def gathered(store: Store, run_id: str) -> dict:
     }
     parked = {b["scenario"] for b in bugs if b["state"] == "parked"}
     merged = any(b["state"] == "merged" for b in bugs)
-    # A run from before `runs.fix` was saved has the default there. Its bugs say it too
-    fixing = bool(run["fix"]) and not any(b["reason"] == NO_FIXER for b in bugs)
     suggestions = store.rows("select cases from suggestions where run_id = ? order by id", run_id)
     # The run works on one bug at a time. Writing its fix is Fix. The checks and the review are Revalidate.
     # It stops testing at the first failure, and after the fix it goes on with the tests that never ran: Test again
     working = next((b for b in bugs if b["state"] == "open"), None)
     tried = {a["state"] for a in attempts.get(working["id"], [])} if working else set()
     # A test that just failed has no bug before the next step of the run, and is run again first
-    waiting = any(t["state"] == STATES["open"] and not t["label"] for found in broken.values() for t in found)
+    waiting = any(t["state"] == STATES["untried"] and not t["label"] for found in broken.values() for t in found)
     if state != "working":
         step = None
     elif fixing and working and working["label"] and working["head"] == run["head"]:

@@ -79,7 +79,7 @@ def test_a_test_that_first_failed_while_another_fix_was_checked_breaks_its_promi
     result(store, "c", 0, purpose="others-old")  # so it isn't the fix that broke it
     store.end("r1", "money limit")
     found = facts(store, "r1")
-    assert found["promises"][1]["state"] == "unfinished" and found["tests"]["failed"] == 1
+    assert found["promises"][1]["state"] == "broken" and found["tests"]["failed"] == 1
 
 
 def test_a_profile_that_was_approved_again_is_read_again(repo, tmp_path):

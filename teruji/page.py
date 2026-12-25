@@ -17,7 +17,7 @@ from teruji.report import STATES, some
 from teruji.runs import CHECKS, PROVING, STEPS, facts
 from teruji.store import Store
 
-ORDER = (*STATES.values(), "waiting", "kept")  # of the promises on the page: what needs a person comes first
+ORDER = (*STATES.values(), "kept")  # of the promises on the page: what needs a person comes first
 # These characters turn the writing around, so a line of code could look different from what it does
 TURNING = re.compile("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 STYLE = Path(__file__).with_name("page.css").read_text()
@@ -138,12 +138,13 @@ def lasted(seconds: float) -> str:
 
 
 def word(state: str, facts: dict) -> tuple[str, str]:
-    """What a state is called, and its colour. A promise that nobody tried to fix is broken, not unfixed."""
+    """What a state is called, and its colour."""
     over = facts["state"] != "working"
     return {
         "fixed": ("Fixed", "fixed"),
-        "not fixed": ("Not fixed" if facts["fixing"] else "Broken", "broken"),
-        "unfinished": ("Fix not finished" if over and facts["fixing"] else "Broken", "broken"),
+        "not fixed": ("Not fixed", "broken"),
+        "unfinished": ("Fix not finished" if over else "Broken", "broken"),
+        "broken": ("Broken", "broken"),
         "waiting": ("Not fully tested" if over else "Still testing", "kept"),
         "kept": ("Kept" if facts["state"] == "done" else "No failure so far", "kept"),
     }[state]
@@ -456,15 +457,16 @@ def attempt(number: int, a: dict, last: bool) -> Html:
     )
 
 
-def failed(test: dict, fixing: bool) -> list:
+def failed(test: dict) -> list:
     """One failed test: what was wrong, the requests it made, and every try at a fix."""
     notes = []
     if test["label"] == "sometimes" and test["rate"]:
         notes.append(f"It fails in {test['rate']:.0%} of its runs.")
     if not test["attempts"] and test["state"] == "fixed":
         notes.append("It passes now, after the fix for another test.")
-    elif not test["label"] and fixing:
-        notes.append("Not run on the fixed code yet.")
+    elif test["state"] == "waiting":
+        ran = test["now"][0]
+        notes.append("It passes so far, after the fix for another test." if ran else "Not run on the fixed code yet.")
     if test["reason"]:
         notes.append(f"Not fixed: {test['reason']}.")
     if test["cost"]:
@@ -514,7 +516,7 @@ def broken(facts: dict) -> list:
             tag(promise["state"], facts),
             el("h3", prose(promise["quote"] or promise["id"])),
             el("p", source(promise), f" {some(len(promise['failed']), 'test')} failed.", class_="soft"),
-            [failed(test, facts["fixing"]) for test in promise["failed"]],
+            [failed(test) for test in promise["failed"]],
             class_="card",
         )
         for promise in sorted(facts["promises"], key=lambda p: ORDER.index(p["state"]))

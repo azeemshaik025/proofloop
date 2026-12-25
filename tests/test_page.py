@@ -22,6 +22,7 @@ from teruji import cli
 from teruji.kit import SetupError
 from teruji.loop import NO_FIXER
 from teruji.page import keeping, render, step_says, write
+from teruji.report import report
 from teruji.runs import STEPS, facts, fix_with
 from teruji.store import Store
 
@@ -65,13 +66,13 @@ def test_while_a_run_works_the_page_says_how_far_it_is(start):
     found = facts(store, "r1")
     assert (found["state"], found["step"], found["headline"]) == ("working", "test", [])
     assert [(p["id"], p["state"], p["ran"]) for p in found["promises"]] == [
-        ("rule", "unfinished", 2),
+        ("rule", "broken", 2),
         ("calm", "waiting", 0),
     ]
     page = render(found)
     assert "2 of 5 tests have run, 1 failed" in page and " data-working" in page
     assert "Waiting for you" not in page
-    assert '<span class="tag kept">Still testing</span>' in page and "Not run on the fixed code yet." in page
+    assert '<span class="tag kept">Still testing</span>' in page and "fixed code" not in page
     store.update("runs", "r1", finished=time.time(), outcome="settled")
     assert " data-working" not in render(facts(store, "r1"))
 
@@ -325,7 +326,7 @@ def test_a_run_that_only_looked_calls_the_promise_broken(start):
         assert facts(loop.store, "r1")["step"] == "test"
         loop.step()
     found = facts(loop.store, "r1")
-    assert not found["fixing"] and found["promises"][0]["state"] == "not fixed"
+    assert not found["fixing"] and found["promises"][0]["state"] == "broken"
     assert found["steps"] == {"test": "done", "fix": "skipped", "revalidate": "skipped", "discover": "skipped"}
     page = render(found)
     assert "1 promise is broken. 1 test failed. This run only looked for bugs, so nothing was fixed." in page
@@ -339,9 +340,10 @@ def test_a_run_that_only_looked_calls_the_promise_broken(start):
     tried = render(found | {"to_fix": {"command": None, "limit": 2}})  # after `teruji try`
     assert "run the same command again, with <code>--fix</code> at the end.</p>" in tried and "$2.00" in tried
     result(loop.store, "c", 0)
+    loop.store.update("bugs", 1, reason="it failed in 1 of 21 runs")  # and nobody tried to fix this one either
     loop.store.update("runs", "r1", outcome="stopped: it broke")
     stopped = facts(loop.store, "r1")
-    assert stopped["promises"][1]["state"] == "unfinished"
+    assert stopped["promises"][1]["state"] == "broken" and "promises: 2 broken" in render(stopped)
     assert all(said not in render(stopped) for said in ("Fix not finished", "Not run on the fixed code yet."))
     loop.store.add("costs", run_id="r1", role="fixer", model="m", usd=1, turns=1)  # before it went on with `--no-fix`
     assert "$1.00 of a $50.00 limit." in render(facts(loop.store, "r1"))
@@ -405,7 +407,56 @@ def test_a_run_that_stopped_between_tests_says_how_far_it_came(start):
     assert "promises: 2 not fully tested" in page and '<span class="tag kept">Not fully tested</span>' in page
     result(store, "b", 0)
     page = render(facts(store, "r1"))
-    assert '<span class="tag broken">Fix not finished</span>' in page and "The other tests run" not in page
+    assert '<span class="tag broken">Broken</span>' in page and "The other tests run" not in page
+
+
+@pytest.mark.parametrize(
+    ("states", "split", "words"),
+    [
+        (("broken", "broken"), "2 with no fix yet", ["Broken", "Broken"]),
+        (("unfinished", "broken"), "1 with an unfinished fix, 1 with no fix yet", ["Fix not finished", "Broken"]),
+        (("fixed", "waiting"), "1 fixed, 1 not fully tested again", ["Not fully tested", "Fixed"]),
+        (("fixed", "fixed"), "2 fixed", ["Fixed", "Fixed"]),
+    ],
+)
+def test_a_run_that_was_stopped_claims_no_more_than_it_knows(start, states, split, words):
+    loop = start({"b": 1, "c": 1}, [{}], passes=2)
+    for name in "bc":  # both fail before the first fix, which repairs both
+        result(loop.store, name, 0)
+        loop.step()
+    found = facts(loop.store, "r1")
+    while tuple(p["state"] for p in found["promises"]) != states:
+        assert not loop.info["finished"]
+        loop.step()
+        found = facts(loop.store, "r1")
+    assert ("It passes so far, after the fix for another test." in render(found)) == ("waiting" in states)
+    loop.store.end("r1", "interrupted")
+    stopped = facts(loop.store, "r1")
+    assert stopped["headline"] == [f"2 promises were broken: {split}. 2 tests failed."]
+    assert re.findall(r'<div class="card"><span class="tag \w+">([^<]+)', render(stopped)) == words
+    text = report(loop.store, "r1")
+    assert re.findall(r"^## (.+?): ", text, re.M) == words
+    assert ("\n  - Passes so far, after the fix for another test\n" in text) == ("waiting" in states)
+
+
+def test_a_hidden_test_of_another_promise_has_not_run_on_the_fixed_code_yet(start, tmp_path):
+    (tmp_path / "pack/hidden").mkdir(parents=True)
+    late = {"desc": "Try z", "labels": ["late"], "steps": {}}
+    (tmp_path / "pack/hidden/z.yml").write_text(yaml.safe_dump(late))
+    rules = RULES | {"late": {"source": "person", "quote": "Come last."}}
+    loop, seen = start({"x": 1, "z": 1}, [{}], rules=rules), []
+    for name in "xz":
+        result(loop.store, name, 0, purpose="search")
+    while not loop.info["finished"]:
+        loop.step()
+        found = facts(loop.store, "r1")
+        note = "Not run on the fixed code yet." in render(found)
+        assert ("\n  - Not run on the fixed code yet\n" in report(loop.store, "r1")) == note
+        seen.append((found["promises"][0]["state"], found["promises"][2]["state"], note))
+    assert [now for now, _ in groupby(seen)] == [
+        ("broken", "broken", False), ("unfinished", "broken", False), ("fixed", "waiting", True),
+        ("fixed", "waiting", False), ("fixed", "fixed", False),
+    ]  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -523,7 +574,7 @@ def test_without_its_profile_a_run_still_shows_what_broke(start, tmp_path):
     loop.run()
     shutil.rmtree(tmp_path / "pack")
     found = facts(loop.store, "r1")
-    assert [(p["id"], p["quote"], p["state"]) for p in found["promises"]] == [("rule", None, "not fixed")]
+    assert [(p["id"], p["quote"], p["state"]) for p in found["promises"]] == [("rule", None, "broken")]
     assert "<h3>rule</h3>" in render(found)
 
 
