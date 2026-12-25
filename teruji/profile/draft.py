@@ -106,6 +106,8 @@ def no_links(folder: Path, but: Collection[str] = (".state/src/*", f"{RUNS}/*"))
                     f"{name} is a link. A profile and its runs have none, because Teruji writes and deletes in them. "
                     "Put the file or folder itself there, or take the link out"
                 )
+            if path.is_fifo():  # opening one waits for ever
+                raise PackError(f"{path.relative_to(folder)} is a named pipe, not a file. Take it out")
         inside = where.relative_to(folder)
         folders[:] = [name for name in folders if not any((inside / name).full_match(other) for other in but)]
 
