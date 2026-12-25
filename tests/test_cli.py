@@ -84,6 +84,7 @@ def test_try_finds_the_bug_fast_and_without_ai(trying, tmp_path, capsys):
     assert seen["app"].is_relative_to((tmp_path / "cache/try").resolve()) and seen["pack"].parent == seen["app"].parent
     out = capsys.readouterr().out
     assert f"The app is in {seen['app']}" in out and "report.md" in out and "run the same command with `--fix`" in out
+    assert f"Teruji now tests {len(Pack(seen['pack']).rules)} promises from the docs." in out
     assert (seen["app"].parent / "app.LICENSE").read_text() == (ROOT / "targets/blog.LICENSE").read_text()
 
 

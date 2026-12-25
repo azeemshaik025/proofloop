@@ -19,7 +19,7 @@ from teruji.check import check
 from teruji.fix import Fixer, recover, unfinished
 from teruji.kit import CACHE, AppWontStart, Kit, SetupError
 from teruji.loop import STOP, Loop, Settings
-from teruji.pack import Pack, PackError, profile_of
+from teruji.pack import Pack, PackError, profile_of, read_yaml
 from teruji.profile import cli as profile
 from teruji.profile.check import changed
 from teruji.profile.draft import no_links
@@ -215,9 +215,10 @@ def cmd_try(args) -> int:
     folder = CACHE / "try" / time.strftime("%m%d-%H%M%S")
     Store(folder)  # first, because runs begin in an empty folder
     pack, repo = demo.make(folder)
+    count = len(read_yaml(pack / "rules.yaml"))
     say(
         "The sample app is a blog API. Its docs promise that only the author and editors can see a draft.\n"
-        "One line of it was just changed, so that anyone can. Teruji now tests every promise in the docs."
+        f"One line of its code was just changed, so that anyone can. Teruji now tests {count} promises from the docs."
     )
     args.state, args.pack, args.repo, args.ref, args.resume = folder, pack, repo.path, "HEAD", None
     args.no_suggest = False
