@@ -4,6 +4,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+from stat import S_ISREG
 
 import yaml
 
@@ -14,6 +15,7 @@ FILE_KEYS = {"desc", "labels", "vars", "steps"}
 STEP_KEYS = {"desc", "req", "db", "exec", "test", "bind"}
 PLAIN = {f"tag:yaml.org,2002:{t}" for t in ("map", "seq", "str", "int", "float", "bool", "null", "timestamp", "merge")}
 ADDED = 1_000_000  # characters that the aliases of one file may add to it
+LARGEST = 5_000_000  # bytes of one file. As YAML that can take 200 times as much memory
 PERSON, PROMISES = "person", "promises.md"  # the source of a rule that no doc holds, and the file with their words
 
 
@@ -60,11 +62,26 @@ def load_yaml(text: str):
     return yaml.load(text, Loader=yaml.CSafeLoader)
 
 
-def read_yaml(path: Path) -> dict:
-    if path.exists() and not path.is_file():  # reading a named pipe never ends
+def require_little(size: int, name: str, most: int = LARGEST) -> None:
+    if size > most:
+        raise PackError(f"{name}: more than {most / 10**6:g} MB. Teruji does not read that much")
+
+
+def readable(path: Path, most: int = LARGEST) -> Path:
+    """The same path, if the file there can be read to its end.
+
+    A named pipe has none, and a file of zeros can be larger than the disk that it is on.
+    """
+    about = path.stat()
+    if not S_ISREG(about.st_mode):
         raise PackError(f"{path.name}: not a file")
+    require_little(about.st_size, path.name, most)
+    return path
+
+
+def read_yaml(path: Path) -> dict:
     try:
-        data = load_yaml(path.read_text())
+        data = load_yaml(readable(path).read_text())
     except (OSError, yaml.YAMLError) as exc:
         raise PackError(f"{path.name}: {exc}") from None
     if not isinstance(data, dict):
@@ -102,7 +119,7 @@ def spec_problems(path: Path) -> list[str]:
     if not path.is_file():
         return []  # `problems` says that it is missing
     try:
-        todo = [yaml.compose(path.read_text(), Loader=yaml.CSafeLoader)]
+        todo = [yaml.compose(readable(path).read_text(), Loader=yaml.CSafeLoader)]
     except (OSError, ValueError, yaml.YAMLError) as exc:
         return [f"{path.name}: {exc}"]
     found, outside, seen = set(), set(), set()
@@ -184,14 +201,16 @@ class Pack:
     def guesses(self, source: Path) -> list[str]:
         """Rules whose quote is not in the file they name, or not among the words that a person said."""
         texts: dict[str, str] = {}
-        found = []
+        found, size = [], 0
         for rule_id, rule in self.rules.items():
             name = rule.get("source", "")
             root = self.dir if name == PERSON else source
             path = (root / (PROMISES if name == PERSON else name)).resolve()
             if name not in texts:
                 inside = path.is_relative_to(root.resolve()) and path.is_file()
-                texts[name] = squash(path.read_text()) if inside else ""
+                texts[name] = squash(readable(path).read_text()) if inside else ""
+                size += len(texts[name])
+                require_little(size, "the sources in rules.yaml together", 10 * LARGEST)
             if not rule.get("quote") or squash(rule["quote"]) not in texts[name]:
                 found.append(rule_id)
         return found
@@ -222,7 +241,7 @@ class Pack:
 
     def digests(self) -> dict[str, str]:
         return {
-            str(p.relative_to(self.dir)): hashlib.sha256(p.read_bytes()).hexdigest()
+            str(p.relative_to(self.dir)): hashlib.sha256(readable(p).read_bytes()).hexdigest()
             for p in sorted(self.dir.rglob("*"))
             if p.is_file() and p.name not in {"pack.lock", ".DS_Store"} and p.parent != self.dir / "discovered"
         }
@@ -237,7 +256,8 @@ class Pack:
         path = self.dir / "pack.lock"
         if not path.is_file():
             raise PackError("the pack is not approved: run `teruji approve`")
-        locked = {name: digest for digest, name in (line.split("  ", 1) for line in path.read_text().splitlines())}
+        lines = readable(path).read_text().splitlines()
+        locked = {name: digest for digest, name in (line.split("  ", 1) for line in lines)}
         now = self.digests()
         return sorted(n for n in locked.keys() | now.keys() if locked.get(n) != now.get(n))
 

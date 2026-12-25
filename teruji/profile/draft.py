@@ -10,7 +10,7 @@ import yaml
 from teruji.agents import SUMMARY, Agents, Answer, ModelError, secret
 from teruji.check import WORKERS, check
 from teruji.kit import AppWontStart, Kit
-from teruji.pack import PROMISES, Pack, PackError, read_yaml, squash
+from teruji.pack import LARGEST, PROMISES, Pack, PackError, read_yaml, readable, require_little, squash
 from teruji.profile import guide
 from teruji.profile.detect import Found, spec
 
@@ -113,7 +113,9 @@ def no_links(folder: Path, but: Collection[str] = (".state/src/*", f"{RUNS}/*"))
 def read_promises(folder: Path) -> tuple[dict[str, dict], list[str], list[str]]:
     """Every promise by its id, what is wrong with the files, and the tests that have no steps yet."""
     promises, wrong, waiting = {}, [], []
-    for path in sorted((folder / "promises").glob("*.yml")):
+    files = sorted((folder / "promises").glob("*.yml"))
+    require_little(sum(path.stat().st_size for path in files), "the files in promises/ together")
+    for path in files:
         try:
             data = read_yaml(path)
         except PackError as exc:
@@ -161,7 +163,7 @@ def expand(
     for name in app["drafted"]:
         if not (draft / name).is_file():
             raise PackError(f"{name} is missing. The repository has none, so write it")
-        shutil.copy(draft / name, out / name)
+        shutil.copy(readable(draft / name), out / name)
     if "openapi.yml" in app["drafted"]:
         if (spec(out / "openapi.yml") or [0])[0] != 3:
             raise PackError("openapi.yml is not an OpenAPI 3 file with paths")
@@ -171,7 +173,7 @@ def expand(
         if not (theirs.is_relative_to(repo.resolve()) and theirs.is_file()):
             raise PackError(f"app.yaml: openapi: {app.get('openapi')} is not a file in the repository")
         app["openapi"] = f"openapi{theirs.suffix}"
-        shutil.copy(theirs, out / app["openapi"])
+        shutil.copy(readable(theirs), out / app["openapi"])
     if blind:
         (out / app["openapi"]).unlink()
         app["openapi"] = "openapi.yml"
@@ -188,7 +190,7 @@ def expand(
     for name in ("repo.md", PROMISES):
         (out / name).unlink(missing_ok=True)
         if (draft / name).is_file():
-            shutil.copy(draft / name, out / name)
+            shutil.copy(readable(draft / name), out / name)
 
 
 def write(path: Path, data: dict) -> None:
@@ -318,7 +320,8 @@ def draft(
             if answer.data is None:
                 say(f"The profiler did not finish: {answer.problem}")
                 return False, answers
-        written = {p: p.read_bytes() for p in (folder / "pack").rglob("*") if p.is_file()}
+        sizes = {p: p.stat().st_size for p in (folder / "pack").rglob("*") if p.is_file()}
+        written = {p: p.read_bytes() if size <= LARGEST else size for p, size in sizes.items()}
         if must and written == before:  # such as an image that cannot be downloaded
             say("The profiler changed nothing, so the same problem would come back")
             return False, answers

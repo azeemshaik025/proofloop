@@ -10,10 +10,9 @@ from pathlib import Path
 import yaml
 
 from teruji.kit import CRASH_PATTERNS, DATABASES, SERVICES
-from teruji.pack import KINDS, load_yaml
+from teruji.pack import KINDS, LARGEST, load_yaml
 
 DEPTH = 8
-MAX_BYTES = 5_000_000
 SKIP = {
     "node_modules", "vendor", "dist", "build", "target", "test", "tests", "__tests__", "spec", "fixtures",
     "example", "examples", "e2e",
@@ -270,7 +269,7 @@ def files(repo: Path) -> list[Path]:
             if path.is_dir():
                 if depth < DEPTH and path.name.lower() not in SKIP and path.name != ".git":
                     yield from walk(path, depth + 1)
-            elif path.stat().st_size <= MAX_BYTES:
+            elif path.stat().st_size <= LARGEST:
                 yield path
 
     return sorted(walk(repo, 1), key=lambda p: (len(p.parts), str(p)))

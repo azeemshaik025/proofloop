@@ -109,6 +109,14 @@ def test_a_quote_must_be_in_its_source(folder, tmp_path):
     assert Pack(folder).guesses(source) == ["private"]
 
 
+def test_the_sources_of_a_pack_are_not_too_large_together(folder, monkeypatch):
+    (folder / "docs").mkdir()
+    (folder / "docs/api.md").write_text("Only the author can see a draft.")
+    monkeypatch.setattr("teruji.pack.LARGEST", 3)
+    with pytest.raises(PackError, match="^the sources in rules.yaml together: more than"):
+        Pack(folder).guesses(folder)
+
+
 def test_a_changed_file_is_named(folder):
     pack = Pack(folder)
     with pytest.raises(PackError, match="not approved"):
@@ -143,6 +151,13 @@ def test_a_file_that_its_aliases_make_far_larger_is_refused(folder, text):
 def test_a_named_pipe_is_not_waited_for(folder, two_seconds):
     os.mkfifo(folder / "scenarios/z.yml")
     with pytest.raises(PackError, match="^z.yml: not a file$"):
+        Pack(folder)
+
+
+def test_a_file_that_is_too_large_to_read_is_named(folder):
+    (folder / "scenarios/z.yml").touch()
+    os.truncate(folder / "scenarios/z.yml", 5 * 10**6 + 1)
+    with pytest.raises(PackError, match="^z.yml: more than 5 MB. Teruji does not read that much$"):
         Pack(folder)
 
 

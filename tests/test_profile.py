@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import tracemalloc
 from contextlib import nullcontext
 from dataclasses import replace
 from http.client import HTTPConnection
@@ -162,6 +163,25 @@ def test_a_link_from_the_model_is_not_followed(source, tmp_path, monkeypatch):
     ready, _ = drafted(source, tmp_path, monkeypatch, agent, [("", {}), ("", {})])
     assert not (tmp_path / "out/repo.md").exists() and ready
     assert "repo.md is a link" in agent.prompts[1] and str(tmp_path) not in agent.prompts[1]
+
+
+def test_a_file_from_the_model_that_is_too_large_to_read_goes_back_to_it(source, tmp_path, monkeypatch):
+    class Careless(Profiler):
+        def ask(self, *args, work, **options):
+            answer, file = super().ask(*args, work=work, **options), work / "pack/repo.md"
+            if file.exists():
+                file.unlink()
+            else:
+                file.touch()
+                os.truncate(file, 60 * 10**6)
+            return answer
+
+    agent = Careless(RULE, RULE)
+    tracemalloc.start()
+    ready, _ = drafted(source, tmp_path, monkeypatch, agent, [("", {})])
+    most = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert ready and "repo.md: more than 5 MB" in agent.prompts[1] and most < 30 * 10**6
 
 
 def test_a_draft_does_not_go_where_a_link_leads(source, tmp_path, monkeypatch):

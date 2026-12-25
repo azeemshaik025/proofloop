@@ -10,7 +10,7 @@ from pathlib import Path
 import yaml
 
 from teruji.kit import Kit, Result
-from teruji.pack import Pack, Scenario, read_yaml
+from teruji.pack import Pack, Scenario, read_yaml, readable
 
 WORKERS = 5
 PART = 4  # scenarios for each worker, before what passed is kept. In smaller parts the workers wait more often
@@ -91,7 +91,7 @@ def check(
     settled = set() if settled is None else settled
 
     def text(name: str) -> str:
-        return (pack.dir / name).read_text() if (pack.dir / name).is_file() else ""
+        return readable(pack.dir / name).read_text() if (pack.dir / name).is_file() else ""
 
     setup = text("app.yaml") + text(pack.app["openapi"]) + text("Dockerfile")
     proof = yaml.safe_dump({k: v for k, v in pack.app.items() if k not in UNFALSIFIED}) + text("Dockerfile")

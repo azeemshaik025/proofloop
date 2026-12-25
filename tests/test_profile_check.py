@@ -4,7 +4,8 @@ import re
 import shlex
 import shutil
 import time
-from contextlib import nullcontext
+import tracemalloc
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1139,3 +1140,62 @@ def test_a_promise_needs_words(folder):
     with pytest.raises(PackError, match="the person's own words"):
         promise(folder, " \n ")
     assert not (folder / "promises.md").exists()
+
+
+THERE = ["app.yaml", "promises/price.yml", ".state/memory.json"]
+THERE += [f"pack/{name}" for name in ("app.yaml", "rules.yaml", "openapi.yml", "pack.lock", "scenarios/price--one.yml")]
+ADDED = ["Dockerfile", "answers.json", "later.json", "openapi.yml", "promises.md", "repo.md"]
+ADDED += [f"{name}/z.yml" for name in ("accepted", "promises", "pack/discovered", "pack/hidden", "pack/scenarios")]
+ADDED += ["pack/notes.txt", "pack/promises.md"]
+
+
+@pytest.mark.parametrize("name", [*THERE, *ADDED])
+def test_no_command_fills_the_memory_with_a_file_of_a_profile(name, repo, commit, folder, app):
+    assert check_profile(folder, repo).ready
+    assert (folder / name).exists() == (name in THERE)
+    (folder / name).parent.mkdir(exist_ok=True)
+    with (folder / name).open("wb") as file:
+        file.truncate(60 * 10**6)  # zeros, which take no room on the disk
+    tracemalloc.start()
+    for command in (
+        lambda: Pack(folder / "pack").problems(),
+        lambda: Pack(folder / "pack").require_lock(),
+        lambda: check.changed(folder),
+        lambda: answer(folder, "price", "app", "Which is right? A or B", "A"),
+        lambda: later(folder, ["reason"]),
+        lambda: accept(folder, []),
+        lambda: promise(folder, "Refunds need no reason."),
+        lambda: check_profile(folder, repo),
+    ):
+        with suppress(PackError):
+            command()
+    most = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert most < 30 * 10**6
+
+
+def test_a_person_loses_no_words_when_teruji_cannot_read_what_it_remembers(repo, commit, folder, app):
+    answer(folder, "price", "app", "Which is right? A or B", "A")
+    memory = folder / ".state/memory.json"
+    assert check_profile(folder, repo).ready
+    with memory.open("wb") as file:
+        file.truncate(60 * 10**6)
+    with pytest.raises(PackError, match=f"^memory.json: more than 50 MB. .* Delete {memory}. Your promises"):
+        check.changed(folder)
+    memory.unlink()
+    assert check.changed(folder) == [] and check_profile(folder, repo).ready
+    assert check.load(folder / "answers.json")["price"]["said"] == "A"
+
+
+def test_what_a_check_keeps_in_memory_is_not_too_much_together(repo, commit, folder, app, monkeypatch):
+    two = [folder / "promises/y.yml", folder / "promises/z.yml"]
+    for path in two:
+        with path.open("wb") as file:
+            file.truncate(3 * 10**6)
+    with pytest.raises(PackError, match="^the files in promises/ together: more than 5 MB. Teruji does not read that"):
+        check_profile(folder, repo)
+    for path in two:
+        path.unlink()
+    monkeypatch.setattr(check, "LARGEST", len(DOCS) // 10)
+    with pytest.raises(PackError, match="^the pages in `docs` together: more than"):
+        check_profile(folder, repo)
