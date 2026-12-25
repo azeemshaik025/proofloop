@@ -247,6 +247,20 @@ def test_other_kinds_are_named_but_not_supported(tmp_path):
     assert found.problems(found.kind) == ["Teruji cannot test a web frontend yet, only an API backend."]
 
 
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("package.json", '{"dependencies": [{"name": "express"}]}'),
+        ("pyproject.toml", "[project]\ndependencies = [1]"),
+        ("package.json", '{"dependencies": ' + "[" * 3_000_000),
+        ("openapi.json", '{"openapi": "3.0.0", "x": ' + "[" * 3_000_000),
+    ],
+)
+def test_a_file_that_is_not_what_its_name_says_is_left_alone(tmp_path, name, text):
+    found = project(tmp_path, **{name: text})
+    assert found.kinds == {} and found.openapi is None
+
+
 def test_broken_files_secrets_and_other_peoples_code_are_left_alone(tmp_path):
     found = project(
         tmp_path,
