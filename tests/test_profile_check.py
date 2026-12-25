@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import re
 import shlex
 import shutil
@@ -1091,6 +1092,20 @@ def test_no_command_goes_through_a_link_to_a_profile(command, repo, commit, fold
     monkeypatch.setattr("sys.argv", ["teruji", "profile", command, str(link), *given[command]])
     assert main() == 2 and capsys.readouterr().err.startswith(f"teruji: {link} is a link")
     assert sorted(folder.rglob("*")) == before
+
+
+@pytest.mark.parametrize(
+    ("name", "keeps"),
+    [
+        ("answers.json", lambda folder: answer(folder, "price", "app", "Which is right? A or B", "A")),
+        ("later.json", lambda folder: later(folder, ["price"])),
+        ("promises.md", lambda folder: promise(folder, "Refunds need no reason.")),
+    ],
+)
+def test_no_command_waits_for_a_named_pipe(name, keeps, folder, two_seconds):
+    os.mkfifo(folder / name)
+    with pytest.raises(PackError, match=f"^{re.escape(name)} is a named pipe"):
+        keeps(folder)
 
 
 def test_a_project_may_have_links_of_its_own(repo, commit, folder, app, tmp_path):
