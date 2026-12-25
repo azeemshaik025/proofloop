@@ -353,9 +353,10 @@ def test_a_test_that_failed_once_beside_another_is_in_the_report(repo, tmp_path)
     assert "- c: wrong\n  - Not fixed: it failed in 1 of 2" in said and " but in none of the last 20, so no fix" in said
 
 
-def test_a_run_that_ends_before_it_comes_to_a_failed_test_names_it(repo, tmp_path):
-    loop, _ = failing_beside(repo, tmp_path, {"b": 1, "c": 1}, "c", [{}], max_usd=1.5)
-    assert loop.run() == "money limit"
+@pytest.mark.parametrize(("limit", "outcome"), [({"max_usd": 1.5}, "money limit"), ({"max_hours": 0}, "time limit")])
+def test_a_run_that_ends_before_it_comes_to_a_failed_test_names_it(repo, tmp_path, limit, outcome):
+    loop, _ = failing_beside(repo, tmp_path, {"b": 1, "c": 1}, "c", [{}], **limit)
+    assert loop.run() == outcome
     assert "- c: wrong\n  - Not confirmed yet\n" in report(loop.store, "r1")
 
 
