@@ -732,6 +732,19 @@ def test_a_first_check_says_before_it_starts_that_it_can_take_minutes(repo, comm
     assert said == []
 
 
+def test_a_memory_that_has_grown_too_large_starts_again(repo, commit, folder, app, monkeypatch):
+    examine, known = check.examine, []
+
+    def tried(kit_for, out, source, settled, *rest):
+        known.append(len(settled))
+        settled.update(f"{len(known)}: {n}" for n in range(6))
+        return examine(kit_for, out, source, settled, *rest)
+
+    monkeypatch.setattr(check, "examine", tried)
+    monkeypatch.setattr(check, "REMEMBERED", 10)
+    assert all(check_profile(folder, repo).ready for _ in range(4)) and known == [0, 6, 0, 6]
+
+
 def test_a_check_that_was_stopped_goes_on_from_there(repo, commit, folder, monkeypatch):
     record = {"step": "proof", "status": 404, "body": None, "race": False}
     ran, said, stop = [], [], [9]
