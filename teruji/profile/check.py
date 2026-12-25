@@ -15,7 +15,7 @@ from pathlib import Path
 
 from teruji.check import WORKERS, digest
 from teruji.kit import Kit
-from teruji.pack import FORMAT, PERSON, PROMISES, Pack, PackError, read_yaml, squash
+from teruji.pack import FORMAT, LARGEST, PERSON, PROMISES, Pack, PackError, read_yaml, readable, require_little, squash
 from teruji.profile.detect import WORDS, Found, detect, in_words
 from teruji.profile.draft import LEAST, RUNS, examine, expand, listed, no_links, read_promises
 from teruji.repo import Repo
@@ -173,7 +173,20 @@ def sentences(body: str, quotes: Collection[str] = (), rst: bool = False) -> lis
 
 
 def load(path: Path) -> dict:
-    return json.loads(path.read_text()) if path.is_file() else {}
+    # What Teruji remembers grows with every commit, and as JSON it takes a tenth of the memory that YAML takes
+    return json.loads(readable(path, 10 * LARGEST).read_text()) if path.is_file() else {}
+
+
+def recall(folder: Path) -> dict:
+    """What `remember` kept."""
+    path = folder / ".state/memory.json"
+    try:
+        return load(path)
+    except PackError as exc:
+        raise PackError(
+            f"{exc}. Delete {path}. Your promises, tests and answers are in other files. The next check then works "
+            "like the first one: it takes as long, and it cannot say what has changed since the last one"
+        ) from None
 
 
 def promise_file(folder: Path, id: str) -> Path:
@@ -195,7 +208,7 @@ def must_be_profile(folder: Path) -> None:
 
 
 def keep(folder: Path, name: str, id: str, **entry) -> None:
-    kept, now = load(folder / name), digest(promise_file(folder, id).read_text())
+    kept, now = load(folder / name), digest(readable(promise_file(folder, id)).read_text())
     kept[id] = {**entry, "promise": now, "at": time.time()}
     (folder / name).write_text(json.dumps(kept, indent=1, ensure_ascii=False) + "\n")
 
@@ -205,7 +218,8 @@ def kept(folder: Path, name: str) -> dict[str, dict]:
     return {
         id: entry
         for id, entry in load(folder / name).items()
-        if (path := folder / "promises" / f"{id}.yml").is_file() and digest(path.read_text()) == entry.get("promise")
+        if (path := folder / "promises" / f"{id}.yml").is_file()
+        and digest(readable(path).read_text()) == entry.get("promise")
     }
 
 
@@ -302,7 +316,8 @@ def read_docs(source: Path, chosen: list[str], quoted: set[str]) -> tuple[dict[s
         path = (source / page).resolve()
         if not (path.is_relative_to(source.resolve()) and path.is_file()):
             raise PackError(f"{page} is not a file in the repository")
-        pages[page], rst = path.read_text(), is_rst(page)
+        pages[page], rst = readable(path).read_text(), is_rst(page)
+        require_little(sum(map(len, pages.values())), "the pages in `docs` together", 10 * LARGEST)
         found = sections(pages[page], rst)
         if part and part not in found:
             raise PackError(f"app.yaml: docs: {page} has no part `{part}`, only {', '.join(found)}")
@@ -329,12 +344,12 @@ def inputs(folder: Path) -> dict[str, str]:
     """What a check reads from a profile: each file with its digest."""
     single = ("app.yaml", "Dockerfile", "openapi.yml", "repo.md", PROMISES, "answers.json", "later.json")
     files = [*(folder / name for name in single), *folder.glob("promises/*.yml"), *folder.glob("accepted/*.yml")]
-    return {str(p.relative_to(folder)): digest(p.read_text()) for p in files if p.is_file()}
+    return {str(p.relative_to(folder)): digest(readable(p).read_text()) for p in files if p.is_file()}
 
 
 def changed(folder: Path) -> list[str]:
     """The files of a profile that are not as its last finished check read them. A run would test the older ones."""
-    before, now = load(folder / ".state/memory.json").get("checked"), inputs(folder)
+    before, now = recall(folder).get("checked"), inputs(folder)
     return sorted(name for name in before.keys() | now.keys() if before.get(name) != now.get(name)) if before else []
 
 
@@ -421,7 +436,7 @@ def check_profile(
     promises, wrong, waiting = read_promises(folder)
     if not promises:
         raise PackError("\n".join(wrong))
-    app, memory = read_yaml(folder / "app.yaml"), load(state / "memory.json")
+    app, memory = read_yaml(folder / "app.yaml"), recall(folder)
     if (home := memory.get("repo", str(repo.path))) != str(repo.path) and not moved_from:
         raise PackError(
             f"this profile belongs to {home}. If that project is now at {repo.path}, add --moved. "
@@ -448,7 +463,7 @@ def check_profile(
         unlike = found.unlike(app["kind"])
         result.unlike = f"app.yaml says {app['kind']}, but {unlike}." if unlike else ""
     said = folder / PROMISES
-    pages[PERSON] = said.read_text() if said.is_file() else ""
+    pages[PERSON] = readable(said).read_text() if said.is_file() else ""
     texts = {page: squash(text) for page, text in pages.items()}
     gone = {id for id, p in promises.items() if not p["quote"] or p["quote"] not in texts[p["source"]]}
     now = {name: digest(squash(body)) for name, body in parts.items()}
@@ -466,7 +481,7 @@ def check_profile(
     ]
 
     for name, path in suggestions(folder).items():
-        note = path.read_text().partition("\n")[0].lstrip("# ")
+        note = readable(path).read_text().partition("\n")[0].lstrip("# ")
         result.suggested.append(f"{name}: {read_yaml(path)['desc']}. {note}")
 
     result.must = "\n\n".join([
