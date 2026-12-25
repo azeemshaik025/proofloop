@@ -10,10 +10,12 @@ from teruji.repo import Repo
 from teruji.store import Store
 from teruji.suggest import standing
 
-STATES = {"parked": "not fixed", "open": "unfinished", "merged": "fixed"}
+STATES = {
+    "parked": "not fixed", "open": "unfinished", "untried": "broken", "again": "waiting", "merged": "fixed"
+}  # fmt: skip
 # In a sentence and above a promise, `unfinished` alone does not say what is unfinished
-COUNTED = STATES | {"open": "with an unfinished fix"}
-TITLES = STATES | {"open": "fix not finished"}
+COUNTED = STATES | {"open": "with an unfinished fix", "untried": "with no fix yet", "again": "not fully tested again"}
+TITLES = STATES | {"open": "fix not finished", "again": "not fully tested"}
 SHOULD = {
     "==": "should be", "!=": "should not be", ">=": "should be at least", "<=": "should be at most",
     ">": "should be more than", "<": "should be less than",
@@ -85,6 +87,16 @@ def some(count: int, thing: str) -> str:
     return f"{count} {thing}{'' if count == 1 else 's'}"
 
 
+def stage(bug, fixing: bool, tried: bool, fails: bool) -> str:
+    """Which of STATES a bug is in. When nobody has begun a fix for it, there is none to finish.
+
+    `fails`: on the code as it is now. If not, the fix for another test may have repaired it, so it is tested again.
+    """
+    if tried or bug["state"] == "merged" or (fixing and bug["state"] == "parked"):
+        return bug["state"]
+    return "untried" if fails else "again"
+
+
 def state(bugs: list) -> str:
     """Of a promise: fixed only when every bug that breaks it is."""
     return next(s for s in STATES if any(b["state"] == s for b in bugs))
@@ -98,7 +110,8 @@ def headline(store: Store, run, promises: dict[str, list], no_fix: bool) -> list
         return out + ["One mistake in the code can make several tests fail."] * (tests > len(promises))
     if promises:
         states = [state(bugs) for bugs in promises.values()]
-        counts = ", ".join(f"{states.count(s)} {COUNTED[s]}" for s in ("merged", "parked", "open") if s in states)
+        order = ("merged", "parked", "open", "untried", "again")
+        counts = ", ".join(f"{states.count(s)} {COUNTED[s]}" for s in order if s in states)
         return [f"{some(len(promises), 'promise')} {'was' if len(promises) == 1 else 'were'} broken: {counts}. "
                 f"{some(tests, 'test')} failed."]  # fmt: skip
     ran, failed = store.row(
@@ -174,6 +187,11 @@ def report(store: Store, run_id: str) -> str:
     )
     minutes = ((run["finished"] or run["started"]) - run["started"]) / 60
     no_fix = not run["fix"]
+    tried = {a["bug_id"] for a in store.rows("select bug_id from attempts")}
+    ran = "select scenario, min(passed) as passes from results where run_id = ? and head = ? group by scenario"
+    now = {r["scenario"]: r["passes"] for r in store.rows(ran, run_id, run["head"])}
+    bugs = [dict(b) | {"now": now.get(b["scenario"])} for b in bugs]
+    bugs = [b | {"state": stage(b, run["fix"], b["id"] in tried, b["now"] == 0)} for b in bugs]
     promises = {b["rule"]: [x for x in bugs if x["rule"] == b["rule"]] for b in bugs}
     try:
         rules = read_yaml(Path(run["pack"]) / "rules.yaml")
@@ -249,6 +267,10 @@ def failed_test(store: Store, bug) -> list[str]:
     attempts = store.rows("select * from attempts where bug_id = ? order by id", bug["id"])
     if bug["state"] == "merged" and not attempts:
         out.append("  - Passes now, after the fix for another test")
+    elif bug["state"] == "again" and bug["now"]:
+        out.append("  - Passes so far, after the fix for another test")
+    elif bug["state"] == "again":
+        out.append("  - Not run on the fixed code yet")
     for a in attempts:
         detail = " ".join((a["reason"] or a["summary"] or "").split())
         out.append(f"  - Attempt {a['fixer']}.{a['round']}: {a['state']}{'. ' + short(detail, 300) if detail else ''}")

@@ -150,14 +150,19 @@ def test_a_promise_is_fixed_only_when_all_its_bugs_are(run):
 
 
 def test_a_run_that_was_cut_off_says_what_is_open(run):
-    store, bug, _ = run
-    bug("polite--hello", "polite", state="open", reason=None, label=None)
+    store, bug, passed = run
+    left = bug("polite--hello", "polite", state="open", reason=None, label=None)
+    passed("polite--hello")  # it does not fail every time
     store.update("runs", "r1", outcome="money limit")
     text = report(store, "r1")
-    assert "\n1 promise was broken: 1 with an unfinished fix. 1 test failed.\n" in text
+    assert "\n1 promise was broken: 1 with no fix yet. 1 test failed.\n" in text
     assert "Outcome: money limit." in text
     assert f"To continue, use `teruji --state {store.folder} run --resume r1 --max-usd` and a higher number." in text
-    assert "## Fix not finished: Always say thanks." in text and "  - Not confirmed yet\n" in text
+    assert "## Broken: Always say thanks." in text and "  - Not confirmed yet\n" in text
+    store.add("attempts", bug_id=left, fixer=1, round=1)  # now there is a fix to finish
+    text = report(store, "r1")
+    assert "\n1 promise was broken: 1 with an unfinished fix. 1 test failed.\n" in text
+    assert "## Fix not finished: Always say thanks." in text
     store.update("runs", "r1", fix=0)  # a run that only looks has no fix to finish
     text = report(store, "r1")
     assert "\n1 promise is broken. 1 test failed. This run only looked for bugs, " in text
