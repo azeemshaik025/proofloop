@@ -314,12 +314,13 @@ def dependencies(path: Path) -> tuple[list[str], list[str]]:
                 names = re.findall(r"(?:Sdk|Include)=\"([^\"]+)\"", text)
             case _:
                 names = [line for line in text.splitlines() if re.match(r"\s*[A-Za-z]", line)]
-    except (OSError, ValueError, AttributeError, TypeError):
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
         return [], []
     # A Python requirement also has a version and extras: `psycopg[binary]>=3`
     python = LANGUAGES.get(path.name) == "python" or path.suffix == ".txt"
     needed, extra = (
-        [(re.split(r"[\s\[<>=!~;,]", n.strip())[0] if python else n).lower() for n in group] for group in (names, extra)
+        [(re.split(r"[\s\[<>=!~;,]", n.strip())[0] if python else n).lower() for n in group if isinstance(n, str)]
+        for group in (names, extra)
     )
     return needed, extra
 
@@ -355,7 +356,7 @@ def spec(path: Path) -> tuple[int, list[str]] | None:
         schemes = ((data.get("components") or {}).get("securitySchemes") or {}).values()
         login = [" ".join(str(s[k]) for k in ("type", "scheme", "in", "name") if s.get(k)) for s in schemes]
         return int(version[0]), list(dict.fromkeys(login))
-    except (OSError, ValueError, AttributeError, TypeError, yaml.YAMLError):
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError, yaml.YAMLError):
         return None
 
 
