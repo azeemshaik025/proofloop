@@ -4,7 +4,6 @@ import time
 import yaml
 from fakes import FakeAgents, FakeKit, app
 
-from teruji import runs
 from teruji.fix import Fixer
 from teruji.loop import NO_FIXER, Loop, Settings
 from teruji.pack import Pack
@@ -107,7 +106,7 @@ def test_a_run_that_was_killed_is_stopped_and_lasted_until_its_last_result(repo,
 
 def test_a_run_that_only_looked_and_found_something_names_the_command_that_fixes_it(repo, tmp_path, monkeypatch):
     (tmp_path / "link").symlink_to(tmp_path)  # as when a home folder is reached through one
-    monkeypatch.setattr(runs, "CACHE", tmp_path / "link")
+    monkeypatch.setattr("teruji.report.CACHE", tmp_path / "link")
 
     def to_fix(folder, bugs, turns=None, **settings):
         (tmp_path / folder).mkdir(parents=True)

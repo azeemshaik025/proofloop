@@ -371,7 +371,31 @@ def test_a_run_that_was_stopped_by_hand_says_how_to_go_on(start, tmp_path):
     page = render(facts(store, "r1"))
     again = f"<code>teruji --state {tmp_path / 'runs'} run --resume r1</code>"
     assert f"No test ran. The run was stopped before it was done. To continue, use {again}." in page
-    assert "The run stopped" not in page and "goes on from here" not in page
+    assert "The run stopped" not in page and "continues from here" not in page
+
+
+@pytest.mark.parametrize(
+    ("outcome", "spent", "said"),
+    [
+        ("interrupted", 0, "To start again, run the same command."),
+        ("stopped: It broke", 0, "When that is repaired, run the same command again."),
+        ("interrupted", 1, "To continue, run the same command again, but replace `try` and everything after it with"),
+        ("money limit", 1, "everything after it with `{} --max-usd` and a higher number. If you start again instead,"),
+        ("stopped: It broke", 1, "with `{}`. If you start again instead, you pay for the same work again."),
+    ],
+)
+def test_a_try_that_ended_early_names_no_command_that_is_not_there(repo, tmp_path, monkeypatch, outcome, spent, said):
+    monkeypatch.setattr("teruji.report.CACHE", tmp_path)
+    (tmp_path / "try").mkdir()
+    store = make_run(repo, tmp_path / "try", {"b": 1}).store
+    if spent:
+        store.add("costs", run_id="r1", role="fixer", model="m", usd=spent, turns=1)
+    store.end("r1", outcome)
+    said, text = said.format(f"--state {store.folder} run --resume r1"), report(store, "r1")
+    page = render(facts(store, "r1"))
+    assert said in text and re.sub("`(.+?)`", r"<code>\1</code>", said) in page
+    assert ("you pay for the same work again" in text) == ("you pay for the same work again" in page) == bool(spent)
+    assert "teruji --state" not in text + page
 
 
 def test_what_an_app_printed_before_it_gave_up_stands_apart_from_the_reason(start, tmp_path):
@@ -380,7 +404,7 @@ def test_what_an_app_printed_before_it_gave_up_stands_apart_from_the_reason(star
     page = render(facts(store, "r1"))
     assert "The run stopped: The app did not answer within 60 seconds. Its output:</p>" in page
     assert "<pre>`odd &lt;b&gt;\nport 9000 is taken</pre>" in page
-    assert f"<code>teruji --state {tmp_path / 'runs'} run --resume r1</code> goes on from here." in page
+    assert f"<code>teruji --state {tmp_path / 'runs'} run --resume r1</code> continues from here." in page
     assert "whole error" not in page
     (tmp_path / "runs/r1").mkdir()
     (tmp_path / "runs/r1/error.txt").write_text("Traceback")
@@ -625,7 +649,7 @@ def test_a_stop_before_the_first_page_is_there_ends_the_run_with_a_page_and_a_re
 @pytest.mark.parametrize(("given", "limit"), [([], 2), (["--max-usd", "0.5"], 0.5)])
 def test_the_same_command_with_fix_after_a_try_stops_where_the_page_says(tmp_path, monkeypatch, given, limit):
     monkeypatch.setattr(cli, "CACHE", tmp_path)
-    monkeypatch.setattr("teruji.runs.CACHE", tmp_path)
+    monkeypatch.setattr("teruji.report.CACHE", tmp_path)
     monkeypatch.setattr(cli, "ready", MagicMock())
     monkeypatch.setattr(cli, "run_pack", MagicMock())
     monkeypatch.setattr(sys, "argv", ["teruji", "try", *given])

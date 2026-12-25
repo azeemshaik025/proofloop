@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 from shlex import quote
 
+from teruji.kit import CACHE
 from teruji.loop import NO_FIXER
 from teruji.pack import PackError, profile_of, read_yaml, squash
 from teruji.profile.check import RUNS
@@ -160,6 +161,30 @@ def to_continue(run_id: str, state: Path) -> str:
     return f"teruji {kept_in(state)}run --resume {quote(run_id)}"
 
 
+def is_try(state: Path) -> bool:
+    """A run of `teruji try`. Most people start that with uvx, and have no `teruji` that they could call."""
+    return state.parent == (CACHE / "try").resolve()
+
+
+def to_go_on(store: Store, run_id: str, how: str) -> str:
+    """What a person does after a run that ended early. `how` is its outcome."""
+    again, broke = to_continue(run_id, store.folder), how == "stopped"
+    begin = "When that is repaired" if broke else "To continue"
+    option = {"money limit": " --max-usd", "time limit": " --max-hours"}.get(how, "")
+    higher = " and a higher number" if option else ""
+    if not is_try(store.folder):
+        if broke:
+            return f"{begin}, `{again}` continues from here. If the repair changed your app, start a new run instead."
+        return f"{begin}, use `{again}{option}`{higher}."
+    if not store.spent(run_id):
+        return f"{begin}, run the same command again." if broke else "To start again, run the same command."
+    rest = again.removeprefix("teruji ") + option
+    return (
+        f"{begin}, run the same command again, but replace `try` and everything after it with `{rest}`{higher}. "
+        "If you start again instead, you pay for the same work again."
+    )
+
+
 def to_pull(run_id: str, state: Path) -> str:
     """The command that opens a pull request with the fixes of a run."""
     return f"teruji {kept_in(state)}pull-request {quote(run_id)}"
@@ -206,26 +231,17 @@ def report(store: Store, run_id: str) -> str:
         f"Outcome: {how}. {count['runs']} runs of {count['scenarios']} tests "
         f"in {some(round(minutes), 'minute')}, ${store.spent(run_id):.2f}.",
     ]
-    folder = store.folder
-    again = to_continue(run_id, folder)
+    folder, go_on = store.folder, to_go_on(store, run_id, how)
     if how in ("money limit", "time limit"):
-        option = "--max-usd" if how == "money limit" else "--max-hours"
-        out[-1] += (
-            " So not everything was done, and suggesting missing tests comes last. "
-            f"To continue, use `{again} {option}` and a higher number."
-        )
+        out[-1] += f" So not everything was done, and suggesting missing tests comes last. {go_on}"
     elif how == "interrupted":
-        out[-1] += f" To continue, use `{again}`."
+        out[-1] += f" {go_on}"
     elif how == "stopped":
         said, _, log = why.partition("\n")
         out += ["", "## Why it stopped", "", said, *([""] * bool(log)), *(f"    {line}" for line in log.splitlines())]
         if (error := folder / run_id / "error.txt").is_file():
             out += ["", f"The whole error is in {error}"]
-        out += [
-            "",
-            f"When that is repaired, `{again}` continues from here. "
-            "If the repair changed your app, start a new run instead.",
-        ]
+        out += ["", go_on]
     if run["head"] != run["base"]:
         out += ["", f"Fixes are on `stabilized` at {run['head'][:12]}, starting from {run['base'][:12]}."]
     for rule_id, broken in sorted(promises.items(), key=lambda p: list(STATES).index(state(p[1]))):
