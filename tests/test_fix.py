@@ -11,7 +11,7 @@ from teruji.agents import MODEL, Answer, ModelError
 from teruji.fix import MAX_LINES, UNFINISHED, one_line, recover, unfinished
 from teruji.kit.compare import differences
 from teruji.loop import LOOKS_WRONG, BadBuild
-from teruji.repo import RepoError
+from teruji.repo import LONGEST, RepoError
 from teruji.report import report
 from teruji.store import Store
 
@@ -220,6 +220,10 @@ def huge(work):
     (work / "app/big.py").write_text("x = 1\n" * (MAX_LINES + 1))
 
 
+def zeros(work):
+    (work / "app/zeros").write_bytes(bytes(LONGEST))
+
+
 def nothing(work):
     pass
 
@@ -230,6 +234,7 @@ def nothing(work):
         (outside, "rejected", "You may not change README.md."),
         (link, "rejected", "You may not change app/link."),
         (huge, "failed", f"the patch changes {MAX_LINES + 1} lines"),
+        (zeros, "failed", "the patch is larger than 200 KB"),
         (nothing, "failed", "the agent changed nothing"),
         ("timeout", "failed", "no answer in 1500 seconds"),
         ("cannot_fix", "gave up", "Did it."),
@@ -246,6 +251,18 @@ def test_bad_answers_end_the_attempt(repo, tmp_path, turn, expected, reason):
     assert tries == [(1, 1, expected, reason)]
     assert bugs[0][1] == "parked"
     assert bugs[0][2].startswith(LOOKS_WRONG) == (expected == "rule looks wrong")
+
+
+def test_a_fix_that_git_cannot_read_ends_the_run_and_not_the_bug(repo, tmp_path, monkeypatch):
+    def full(*_):
+        raise RepoError("No space left on device")
+
+    loop, _ = make_fixing_loop(repo, tmp_path, {"b": 1}, [{}, {}])
+    with monkeypatch.context() as patch, pytest.raises(RepoError):
+        patch.setattr(loop.repo, "diff", full)
+        loop.run()
+    assert state(loop) == ([("b", "open", None)], [(1, 1, "new", None)])
+    assert loop.run() == "settled" and state(loop)[0] == [("b", "merged", None)]
 
 
 ENDS = "\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"  # to git the line goes on after these

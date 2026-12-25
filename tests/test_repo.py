@@ -1,9 +1,12 @@
 import errno
+import hashlib
 import os
 import shutil
 import signal
 import subprocess
 import sys
+import tracemalloc
+import zlib
 
 import pytest
 
@@ -702,6 +705,166 @@ def test_no_file_in_a_repository_hides_one_of_its_commits(told, tmp_path):
     assert app.git("log", "--format=%s", f"{old}..main").split() == ["third", "second", "first"]
 
 
+def saved(app, name):
+    return app.path / ".git/objects" / name[:2] / name[2:]
+
+
+def in_its_file(app, name, other):
+    saved(app, name).unlink()
+    shutil.copy(saved(app, other), saved(app, name))
+
+
+def in_a_pack(app, name, other):
+    in_a_pack_too(app, name, other)
+    saved(app, name).unlink()
+
+
+def in_a_pack_too(app, name, other):
+    """Then git has the object twice, and looks into the pack first."""
+    pack = ["git", "-C", app.path, "pack-objects", "-q", ".git/objects/pack/pack"]
+    subprocess.run(pack, input=other.encode(), check=True, capture_output=True)
+    index = next((app.path / ".git/objects/pack").glob("*.idx"))
+    text = index.read_bytes()
+    index.unlink()
+    # Its table counts, for each first byte, the names up to there. Then the names follow, and here it is one
+    table = b"".join((first >= int(name[:2], 16)).to_bytes(4) for first in range(256))
+    index.write_bytes(text[:8] + table + bytes.fromhex(name) + text[8 + len(table) + 20 :])
+
+
+@pytest.mark.parametrize("part", ["main:main.py", "main^{tree}", "main"], ids=["file", "folder", "commit"])
+@pytest.mark.parametrize("where", [in_its_file, in_a_pack, in_a_pack_too])
+def test_a_commit_is_read_only_if_every_part_is_what_its_name_says(where, part, tmp_path):
+    """GitHub works out the names anew, so it would show other code than this computer."""
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    old, name = app.sha("main"), app.git("rev-parse", part).strip()
+    copy = app.export(old, tmp_path / "copy")
+    (copy / "main.py").write_text("1\n2\n")
+    app.set_branch("main", app.commit(old, copy, "Second version"))
+    (copy / "main.py").write_text("1\n2\n3\n")
+    new = app.commit(old, copy, "Fix it")
+    assert "+2\n+3\n" in app.diff(old, new)
+    where(app, name, app.git("rev-parse", part).strip())
+    for read in (lambda: app.diff(old, new), lambda: app.export(old, tmp_path / "out")):
+        with pytest.raises(RepoError):
+            read()
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("name", ["app/main.py", "app"])
+def test_a_commit_that_is_not_all_there_is_refused_in_one_sentence(name, repo, tmp_path):
+    gone = repo.git("rev-parse", f"main:{name}").strip()
+    (repo.path / "objects" / gone[:2] / gone[2:]).unlink()
+    with pytest.raises(RepoError, match=f"(?s)cannot read all of commit .*{gone}.* clone the project again"):
+        repo.export(repo.sha("main"), tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+def many(app):
+    file = app.git("rev-parse", "main:main.py").strip()
+    return "".join(f"100644 blob {file}\t{n}\n" for n in range(300))
+
+
+def folders_in_folders(app):
+    """Ten folders that are the same one, which has ten folders that are the same one. After ten times it is 10**10."""
+    inside = app.git("rev-parse", "main^{tree}").strip()
+    for _ in range(9):
+        inside = tree(app, "".join(f"040000 tree {inside}\t{n}\n" for n in range(10)))
+    return "".join(f"040000 tree {inside}\t{n}\n" for n in range(10))
+
+
+def empty_folders_after_a_submodule(app):
+    inside = tree(app, "")
+    for _ in range(10):
+        inside = tree(app, "".join(f"040000 tree {inside}\t{n}\n" for n in range(10)))
+    return f"160000 commit {app.sha('main')}\ta\n040000 tree {inside}\tb\n"
+
+
+def large(app):
+    (app.path / "zeros").write_bytes(bytes(2 * 10**6))
+    return f"100644 blob {app.git('hash-object', '-w', str(app.path / 'zeros')).strip()}\tzeros\n"
+
+
+def tree(app, entries):
+    made = subprocess.run(["git", "-C", app.path, "mktree"], input=entries.encode(), check=True, capture_output=True)
+    return made.stdout.decode().strip()
+
+
+@pytest.mark.parametrize("files", [large, many, folders_in_folders, empty_folders_after_a_submodule])
+def test_a_commit_with_more_than_the_disk_should_hold_is_not_copied(files, tmp_path, monkeypatch, two_seconds):
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    monkeypatch.setattr("teruji.repo.LARGEST", 10**6)
+    commit = app.git("commit-tree", tree(app, files(app)), "-m", "Large").strip()
+    with pytest.raises(RepoError, match="GB of files. Teruji cannot test a project of that size"):
+        app.export(commit, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+    app.git("update-ref", "refs/heads/main", commit)
+    assert not app.uncommitted()
+
+
+def test_a_copy_goes_to_the_disk_without_filling_the_memory(tmp_path):
+    app = checkout(tmp_path / "app", {"zeros": bytes(20 * 10**6)})
+    tracemalloc.start()
+    app.export(app.sha("main"), tmp_path / "copy")
+    most = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert most < 5 * 10**6
+
+
+@pytest.mark.parametrize(("mode", "name"), [("100644", "x" * 100_000), ("120000", "link")])
+def test_a_name_that_no_disk_can_hold_is_not_read(mode, name, tmp_path):
+    app = checkout(tmp_path / "app", {"main.py": b"x" * 100_000})
+    folder = tree(app, f"{mode} blob {app.git('rev-parse', 'main:main.py').strip()}\t{name}\n")
+    with pytest.raises(RepoError, match="cannot be copied: it has a path or a link that is too long for a disk"):
+        app.export(app.git("commit-tree", folder, "-m", "Long").strip(), tmp_path / "copy")
+
+
+def test_git_stops_when_a_part_of_a_commit_would_fill_the_memory(tmp_path):
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    text, piece = app.git("cat-file", "commit", "main").encode(), b" " * 10**6
+    head = b"commit %d\0%b" % (len(text) + 700 * len(piece), text)
+    name, packed = hashlib.sha1(head), zlib.compressobj(1)
+    body = packed.compress(head)
+    for _ in range(700):
+        name.update(piece)
+        body += packed.compress(piece)
+    file = saved(app, name.hexdigest())
+    file.parent.mkdir(exist_ok=True)
+    file.write_bytes(body + packed.flush())
+    with pytest.raises(RepoError):
+        app.export(app.sha(name.hexdigest()), tmp_path / "copy")
+
+
+@pytest.mark.parametrize("name", ["objects/info/alternates", "reftable/tables.list", "worktrees/beside/gitdir"])
+def test_a_git_folder_holds_no_file_that_fills_the_memory(name, tmp_path):
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    app.git("worktree", "add", "-q", str(tmp_path / "beside"))
+    beside, new = Repo(tmp_path / "beside"), app.sha("main")
+    file = app.path / ".git" / name
+    file.parent.mkdir(exist_ok=True)
+    file.touch()
+    os.truncate(file, 0)
+    os.truncate(file, 60 * 10**6)  # zeros, which take no room on the disk
+    tracemalloc.start()
+    with pytest.raises(RepoError, match=f"{file.name} is larger than 1 MB"):
+        beside.set_branch("stabilized", new)
+        beside.export(new, tmp_path / "copy")
+    most = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert most < 30 * 10**6
+
+
+@pytest.mark.parametrize(("project", "person"), [("sha1", "sha256"), ("sha256", "sha1")])
+def test_a_project_is_read_whatever_names_the_person_has_chosen_for_new_ones(project, person, tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_DEFAULT_HASH", project)
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    monkeypatch.setenv("GIT_DEFAULT_HASH", person)
+    old = app.sha("main")
+    copy = app.export(old, tmp_path / "copy")
+    (copy / "main.py").write_text("2\n")
+    new = app.commit(old, copy, "Fix it")
+    assert app.changes(old, new) == [("100644", "main.py")] and app.diff(old, new).endswith("\n-1\n+2\n")
+
+
 def test_the_name_of_a_commit_is_never_an_option_for_git(repo, tmp_path):
     old, option = repo.sha("main"), f"--output={tmp_path}/written"
     steps = [lambda: repo.changes(option, old), lambda: repo.changes(old, option)]
@@ -717,6 +880,21 @@ def test_paths_with_spaces_and_accents_survive(repo, tmp_path):
     tree = repo.export(old, tmp_path / "copy")
     (tree / "app/a bé.py").write_text("1\n")
     assert repo.changes(old, repo.commit(old, tree, "Add a file")) == [("100644", "app/a bé.py")]
+
+
+def test_a_fix_does_not_rename_a_file(tmp_path):
+    """An accent can be a character of its own, and on a Mac git likes to write it in the other way."""
+    app = checkout(tmp_path / "app", {"main.py": b"1\n"})
+    entry = f"100644,{app.git('rev-parse', 'main:main.py').strip()},cafe\u0301.txt"
+    subprocess.run(
+        ["git", "-C", app.path, "-c", "core.precomposeUnicode=false", "update-index", "--add", "--cacheinfo", entry],
+        check=True,
+    )
+    subprocess.run(["git", "-C", app.path, "commit", "-q", "-m", "A file from another computer"], check=True)
+    old = app.sha("main")
+    copy = app.export(old, tmp_path / "copy")
+    (copy / "main.py").write_text("2\n")
+    assert app.changes(old, app.commit(old, copy, "Fix it")) == [("100644", "main.py")]
 
 
 def test_knows_what_was_never_committed(repo, tmp_path):

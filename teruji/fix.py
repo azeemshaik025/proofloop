@@ -11,6 +11,7 @@ from teruji.agents import ModelError, outlived
 from teruji.check import falsifiable, unnoticed
 from teruji.kit import Result
 from teruji.loop import LOOKS_WRONG, BadBuild, Loop
+from teruji.repo import TooLarge
 
 MAX_LINES = 400
 MAX_TRIES = 15
@@ -364,7 +365,10 @@ class Fixer:
         folder = self.folder(loop, attempt)
         message = subject(answer.data["commit_message"], bug["rule"])
         head = loop.repo.commit(bug["head"], folder / "src", message)
-        diff = loop.repo.diff(bug["head"], head)
+        try:
+            diff = loop.repo.diff(bug["head"], head)
+        except TooLarge as exc:  # any other error is not the fixer's: it ends the run, and the bug stays open
+            return {"state": "failed", "reason": str(exc), "session": session}
         (folder / "change.diff").write_text(diff)
         lines = line_count(diff)
         if not lines or lines > MAX_LINES:
