@@ -126,11 +126,11 @@ def test_failed_tests_stand_under_the_promise_that_they_break(run):
         "One mistake in the code can make several tests fail.\n"
     )
     assert (
-        "## Not fixed: Only its author can see a draft.\n\nFrom docs/api.md (private). 2 tests failed.\n\n"
+        "## Broken: Only its author can see a draft.\n\nFrom docs/api.md (private). 2 tests failed.\n\n"
         "- private--visitor: status should be 422, but is 200\n  - Evidence: runs/private--visitor\n"
         "- private--list (hidden test, last search): status should be 422, but is 200\n"
     ) in text
-    assert "## Not fixed: Always say thanks.\n\nIn your own words (polite). 1 test failed.\n" in text
+    assert "## Broken: Always say thanks.\n\nIn your own words (polite). 1 test failed.\n" in text
     assert "  - Fails in 40% of its runs\n" in text
     assert NO_FIXER not in text and "parked" not in text and "bug" not in text.split("## ", 1)[1]
 
@@ -166,7 +166,7 @@ def test_a_run_that_was_cut_off_says_what_is_open(run):
     store.update("runs", "r1", fix=0)  # a run that only looks has no fix to finish
     text = report(store, "r1")
     assert "\n1 promise is broken. 1 test failed. This run only looked for bugs, " in text
-    assert "## Not fixed: Always say thanks." in text
+    assert "## Broken: Always say thanks." in text
 
 
 def test_the_default_folder_is_not_named_in_the_command_that_continues(tmp_path, monkeypatch):

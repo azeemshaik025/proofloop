@@ -250,7 +250,7 @@ def report(store: Store, run_id: str) -> str:
         if rule:
             source = "In your own words" if rule["source"] == "person" else f"From {rule['source']}"
             source += f" ({rule_id}). "
-        title = TITLES[state(broken)] if run["fix"] else STATES["parked"]  # only looking leaves no fix unfinished
+        title = TITLES[state(broken)] if run["fix"] else "broken"  # only looking leaves no fix unfinished
         out += [
             "",
             f"## {title.capitalize()}: {squash(rule['quote']) if rule else rule_id}",
