@@ -7,11 +7,10 @@ from pathlib import Path
 
 from teruji.fix import marked
 from teruji.github import origin
-from teruji.kit import CACHE
 from teruji.loop import NO_FIXER, Settings
 from teruji.pack import Pack, PackError, profile_of, squash
 from teruji.repo import Repo, RepoError
-from teruji.report import STATES, ended, headline, plain, stage, to_continue, to_fix, to_pull
+from teruji.report import STATES, ended, headline, is_try, plain, stage, to_fix, to_go_on, to_pull
 from teruji.store import Store
 from teruji.suggest import standing
 
@@ -112,9 +111,9 @@ def failed_test(row, state: str, tests: dict, now: dict) -> dict:
 def fix_with(run, folder: Path) -> dict | None:
     """The command that also fixes, for a run that only looked and found something, and the cost that stops it.
 
-    None for `teruji try`: most people start it with uvx, and have no `teruji` that could be called.
+    `teruji try` gets none, because most people have no `teruji` then.
     """
-    if folder.parent == (CACHE / "try").resolve():
+    if is_try(folder):
         return {"command": None, "limit": json.loads(run["settings"])["max_usd"]}
     try:
         return {"command": to_fix(run, folder, Repo(run["repo"])), "limit": Settings.max_usd}
@@ -273,7 +272,7 @@ def gathered(store: Store, run_id: str) -> dict:
             {"role": c["role"], "model": c["model"], "turns": c["turns"], "usd": c["usd"], "test": c["scenario"]}
             for c in costs
         ],
-        "again": to_continue(run_id, folder),
+        "go_on": to_go_on(store, run_id, how) if state == "stopped" else None,
         "to_fix": fix_with(run, folder) if state == "done" and grouped and not fixing else None,
         "to_pull": to_pull(run_id, folder) if merged and state != "working" and origin(Repo(run["repo"])) else None,
         "repo": run["repo"],

@@ -175,16 +175,13 @@ def source(promise: dict) -> str:
 
 
 def ending(facts: dict) -> list[str]:
-    """Why a run ended early, and the command that continues it."""
-    again = facts["again"]
+    """Why a run ended early, and how to go on with it."""
     if facts["outcome"] == "money limit":
-        limit = money(facts["limit"])
-        return [f"It reached its limit of {limit}. To continue, use `{again} --max-usd` and a higher number."]
+        return [f"It reached its limit of {money(facts['limit'])}. {facts['go_on']}"]
     if facts["outcome"] == "time limit":
-        limit = f"{facts['hours']:g} hours"
-        return [f"It reached its limit of {limit}. To continue, use `{again} --max-hours` and a higher number."]
+        return [f"It reached its limit of {facts['hours']:g} hours. {facts['go_on']}"]
     if facts["outcome"] == "interrupted":
-        return [f"The run was stopped before it was done. To continue, use `{again}`."]
+        return [f"The run was stopped before it was done. {facts['go_on']}"]
     if facts["state"] == "stopped":
         return [f"The run stopped: {facts['why'].partition(chr(10))[0]}"]
     return []
@@ -195,10 +192,9 @@ def repair(facts: dict) -> list:
     if facts["outcome"] != "stopped":
         return []
     log, error = facts["why"].partition("\n")[2], facts["error"]
-    after = f"When that is repaired, `{facts['again']}` goes on from here."
     return [
         el("pre", log) if log else None,
-        el("p", prose(f"{after} If the repair changed your app, start a new run instead.")),
+        el("p", prose(facts["go_on"])),
         el("p", prose(f"The whole error is in `{error}`."), class_="soft") if error else None,
     ]
 
