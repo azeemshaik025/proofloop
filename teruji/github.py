@@ -74,23 +74,22 @@ def shown(text: str) -> str:
 
 
 @contextmanager
-def as_sent(repo: Repo, base: str) -> Iterator[tuple[Repo, dict[str, str]]]:
+def as_sent(repo: Repo, base: str, head: str) -> Iterator[tuple[Repo, dict[str, str]]]:
     """A repository of our own with the commits of a run as GitHub gets them, and what makes git work there.
 
     The project's own can hide a commit or show another in its place, and its settings can name a proxy, which would
     read the login.
     """
-    with repo.plain() as (own, env):
-        # The history ends at the tested commit, because GitHub has that one. Else git would send all of it again as
-        # soon as GitHub has a commit that this project does not know
-        (own.path / "shallow").write_text(f"{base}\n")
-        yield own, env
+    # The history ends at the tested commit, because GitHub has that one. Else git would send all of it again as soon as
+    # GitHub has a commit that this project does not know
+    with repo.taken(head, since=base) as sent:
+        yield sent
 
 
 def commits(repo: Repo, base: str, head: str) -> list[dict]:
     """The fixes of a run: the commits between the one that it started from and the last one that it kept."""
     base = repo.sha(base)
-    with as_sent(repo, base) as (own, env):
+    with as_sent(repo, base, head) as (own, env):
         log = own.git("log", "--reverse", "-z", "--format=%H%n%an <%ae>%n%cn <%ce>%n%s", f"{base}..{head}", env=env)
     found = (entry.split("\n") for entry in log.split("\0") if entry)
     return [
@@ -101,7 +100,7 @@ def commits(repo: Repo, base: str, head: str) -> list[dict]:
 
 def changed(repo: Repo, base: str, head: str) -> str:
     """The files that these commits change, as git lists them."""
-    with as_sent(repo, base) as (own, env):
+    with as_sent(repo, base, head) as (own, env):
         return own.git("-c", "core.quotePath=true", "diff", "--stat", base, head, env=env)
 
 
@@ -181,7 +180,7 @@ def place(repo: Repo, run) -> dict:
     # Everyone can open one from their own copy of the project, with a branch that has this name too
     ours = [pull for pull in there["pullRequests"]["nodes"] if not pull["isCrossRepository"]]
     # GitHub runs those of the fixed commit, and those that its main branch got since
-    with as_sent(repo, base) as (own, env):
+    with as_sent(repo, base, head) as (own, env):
         actions = there["workflows"] or own.git("ls-tree", "--name-only", head, ".github/workflows/", env=env)
     return {"repository": name, "public": not there["isPrivate"], "into": into, "login": login, "branch": branch,
             "base": base, "pushed": bool(there["ref"]), "earlier": ours[-1] if ours else None,
@@ -254,7 +253,7 @@ def send(repo: Repo, to: dict, head: str, title: str, body: str) -> str:
     """Pushes one commit as a branch of its own, and opens a pull request for it, unless one is open. Its address."""
     name, branch = to["repository"], to["branch"]
     address = PUSH.format(login=in_url(to["login"], safe=""), name=name)
-    with as_sent(repo, to["base"]) as (_, env):
+    with as_sent(repo, to["base"], head) as (_, env):
         pushed = ask(
             ["git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
              # The person's settings count. They can turn this address into another, or into a login nobody was shown

@@ -309,6 +309,19 @@ def test_the_person_reads_what_is_pushed_whatever_the_project_says_about_its_com
     assert "left 2 commits on your local branch" in said[1] and pull() == said
 
 
+def test_nothing_is_sent_when_github_would_get_other_lines_than_the_person_reads(shop, pull):
+    store, repo, _, remote = shop
+    base, head = store.row("select base, head from runs")
+    before, after = (repo.git("rev-parse", f"{sha}:app/main.py").strip() for sha in (base, head))
+    file = repo.path / "objects" / before[:2] / before[2:]
+    file.unlink()
+    shutil.copy(repo.path / "objects" / after[:2] / after[2:], file)
+    for given in ((), ("--yes",)):
+        code, _, error = pull(*given)
+        assert code == 2 and "cannot read all of commit" in error
+    assert list(branches(remote)) == ["refs/heads/main"]
+
+
 def test_a_folder_with_a_colon_in_its_name_is_one_folder(shop, pull, tmp_path):
     store, repo, _, remote = shop
     (tmp_path / "my:shop").mkdir()
