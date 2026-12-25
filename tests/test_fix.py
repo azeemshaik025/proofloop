@@ -38,11 +38,10 @@ def fixing_one_at_a_time(repo, tmp_path, *broken):
 def failing_beside(repo, tmp_path, bugs, name, turns, **settings):
     """A run in which `name` failed at the same moment as b, whose bug is the first."""
     loop, agents = make_fixing_loop(repo, tmp_path, bugs, turns, workers=1, **settings)
-    while not loop.store.row("select * from results where not passed"):
-        loop.step()
-    loop.store.add("results", run_id="r1", head=loop.head, scenario=name, passed=0, seconds=1, evidence="",
-                   purpose="search" if name in loop.hidden else "clean",
-                   failures=[{"validator": "scenario", "message": "wrong"}])  # fmt: skip
+    for failed in ("b", name):  # saved here, because tests that finish together are saved in any order
+        loop.store.add("results", run_id="r1", head=loop.head, scenario=failed, passed=0, seconds=1, evidence="",
+                       purpose="search" if failed in loop.hidden else "clean",
+                       failures=[{"validator": "scenario", "message": "wrong"}])  # fmt: skip
     return loop, agents
 
 
