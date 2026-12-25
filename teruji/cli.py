@@ -25,7 +25,7 @@ from teruji.profile.check import changed
 from teruji.profile.draft import no_links
 from teruji.repo import Repo, RepoError
 from teruji.report import exit_code, report, some, state_for, to_fix
-from teruji.runs import facts
+from teruji.runs import facts, marked
 from teruji.store import Store, StoreError, database
 from teruji.suggest import Suggester
 from teruji.tools import ready
@@ -284,7 +284,9 @@ def cmd_pull_request(args) -> int:
     print(f"Run {args.run} left {some(len(fixes), 'commit')} {where}:")
     print("\n".join(f"  {fix['sha'][:12]} {fix['subject']}" for fix in fixes))
     print(f"\n{github.changed(repo, base, head)}")
-    print(f"See the {'fix' if one else 'fixes'}: {git} log -p {base[:12]}..{head[:12]}\n")
+    # No git command for it, because the person's own git can show other lines than GitHub gets
+    for before, fix in zip([base, *(fix["sha"] for fix in fixes)], fixes, strict=False):
+        print(f"{fix['sha'][:12]} {fix['subject']}\n{marked(repo.diff(before, fix['sha']).encode())}")
 
     to = github.place(repo, run)
     text = github.words(facts(store, args.run), fixes, version())

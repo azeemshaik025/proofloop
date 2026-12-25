@@ -154,7 +154,8 @@ def test_nothing_is_sent_before_a_yes(shop, pull):
         "pushes these 2 commits by Ann <ann@example.com> to github.com/octocat/shop as the new branch teruji-r1, and "
         "opens this pull request into main with your GitHub login octocat:\n\nFix 2 bugs that Teruji found\n",
         "\nOpen this pull request on github.com/octocat/shop? [y/N] ",
-        "> `Be right, always.`", "app/main.py | 2 +-", " log -p ",
+        "> `Be right, always.`", "app/main.py | 2 +-",
+        '\n-BUGS = {"b": 1, "c": 1}\n', '\n+BUGS = {"c": 1}\n', '\n-BUGS = {"c": 1}\n', "\n+BUGS = {}\n",
     ):  # fmt: skip
         assert part in out  # all that others would read
     assert list(branches(remote)) == ["refs/heads/main"] and not (there / "asked").exists()
@@ -299,6 +300,7 @@ def test_the_person_reads_what_is_pushed_whatever_the_project_says_about_its_com
     base, head = store.row("select base, head from runs")
     said = pull()
     if lie == "refs/replace":
+        repo.git("replace", *(repo.git("rev-parse", f"{sha}:app/main.py").strip() for sha in (f"{head}^", base)))
         workflows = tmp_path / "other/.github/workflows"
         workflows.mkdir(parents=True)
         (workflows / "tests.yml").write_text("on: push\n")
@@ -493,15 +495,16 @@ def test_what_others_wrote_is_code_in_the_pull_request(shop):
     assert found == {"sha": strange, "subject": "Fix\\u202e it", "by": by}
 
 
-def test_the_name_of_a_changed_file_cannot_turn_the_writing_around(shop, pull, tmp_path):
+def test_no_changed_line_and_no_name_of_a_file_can_turn_the_writing_around(shop, pull, tmp_path):
     store, repo, _, _ = shop
     repo.git("config", "core.quotePath", "false")  # many people set this, to read names in their own writing
     folder = repo.export(store.row("select * from runs")["head"], tmp_path / "strange")
-    (folder / "a\u202eb.py").touch()
+    (folder / "a\u202eb.py").write_text("ok = 1  # \u202e\x1b[2K\n")
     store.update("runs", "r1", head=repo.commit("stabilized", folder, "Keep it right"))
     repo.git("remote", "remove", "origin")  # the files are listed before GitHub is asked
     out = pull()[1]
-    assert "a\\342\\200\\256b.py" in out and "\u202e" not in out
+    assert "a\\342\\200\\256b.py" in out and "\n+ok = 1  # <U+202E><U+001B>[2K\n" in out
+    assert "\u202e" not in out and "\x1b" not in out
 
 
 @pytest.mark.parametrize(
