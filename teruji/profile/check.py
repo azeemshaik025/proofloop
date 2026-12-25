@@ -40,6 +40,7 @@ NOTHING = "|-: =~^\"'`*+#._"  # the frame of a table, a line across the page, th
 ITEM = r"\s*(?:[-*+]|#\.|\d+[.)])\s+"
 FEW = 3  # words that a quote may leave out of a sentence
 MOST = 5  # questions that a person answers before a run
+REMEMBERED = 100_000  # tests that passed, each once for every commit. After more, a check takes as long as the first
 STATUS = {str(int(s)) for s in HTTPStatus if 200 <= s < 500}
 # What app.yaml may hold besides `format`, `kind`, `stack`, `without` and `docs`. Nothing reads another key
 SHAPES = {
@@ -495,6 +496,8 @@ def check_profile(
         ),
     ])  # fmt: skip
     settled = set(memory.get("settled", []))
+    if len(settled) > REMEMBERED:
+        settled = set()
     if not result.must and not waiting:
         try:
             run(result, folder, source, app, repo, promises, settled, workers, found, memory, say)
